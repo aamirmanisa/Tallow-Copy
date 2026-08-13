@@ -304,6 +304,7 @@ pub async fn generate_cookies(
     page: &Page,
     domain: &str,
     cookie_type: &CookieType,
+    proxy_url: Option<&str>,
 ) -> Result<Vec<AntiBotCookie>, BrowserError> {
     let url = format!("https://{domain}");
 
@@ -411,7 +412,11 @@ pub async fn generate_cookies(
                     .unwrap_or(false),
                 generated_at: now,
                 ttl,
-                source_proxy: None,
+                // Bind this cookie to the ACTIVE egress proxy actually in use, so
+                // replay validation can guarantee it is never sent over a
+                // different IP (a _abck/_px3 bound to another egress IP is an
+                // instant bot flag).
+                source_proxy: proxy_url.map(|p| p.to_string()),
                 source_ua: ua.clone(),
             };
 
@@ -435,6 +440,7 @@ impl CookieFarm {
         page: &Page,
         domain: &str,
         cookie_type: Option<CookieType>,
+        proxy_url: Option<&str>,
     ) -> Result<Vec<AntiBotCookie>, BrowserError> {
         // Auto-detect anti-bot type if not provided
         let types = cookie_type
@@ -443,11 +449,12 @@ impl CookieFarm {
 
         let primary_type = types.first().copied().unwrap_or(CookieType::Session);
 
-        let cookies = generate_cookies(page, domain, &primary_type).await?;
+        let cookies = generate_cookies(page, domain, &primary_type, proxy_url).await?;
 
-        // Store in jar
+        // Store in jar, recording the proxy/UA affinity used to generate them.
         let jar = self.jar(domain);
         jar.antibot_type = Some(primary_type);
+        jar.proxy_url = proxy_url.map(|p| p.to_string());
         for cookie in &cookies {
             jar.set_cookie(cookie.clone());
         }
@@ -468,14 +475,15 @@ impl CookieFarm {
         &mut self,
         page: &Page,
     ) -> Vec<String> {
-        // Collect domains needing refresh (80% TTL threshold)
-        let domains_to_refresh: Vec<(String, CookieType)> = self
+        // Collect domains needing refresh (80% TTL threshold), carrying the
+        // proxy each jar is bound to so regenerated cookies keep affinity.
+        let domains_to_refresh: Vec<(String, CookieType, Option<String>)> = self
             .jars
             .iter()
             .filter_map(|(domain, jar)| {
                 if jar.needs_refresh() {
                     let ct = jar.antibot_type.unwrap_or(CookieType::Session);
-                    Some((domain.clone(), ct))
+                    Some((domain.clone(), ct, jar.proxy_url.clone()))
                 } else {
                     None
                 }
@@ -493,11 +501,12 @@ impl CookieFarm {
 
         let mut refreshed = Vec::new();
 
-        for (domain, cookie_type) in domains_to_refresh {
-            match generate_cookies(page, &domain, &cookie_type).await {
+        for (domain, cookie_type, proxy_url) in domains_to_refresh {
+            match generate_cookies(page, &domain, &cookie_type, proxy_url.as_deref()).await {
                 Ok(cookies) => {
                     let jar = self.jar(&domain);
                     jar.antibot_type = Some(cookie_type);
+                    jar.proxy_url = proxy_url;
                     for cookie in &cookies {
                         jar.set_cookie(cookie.clone());
                     }
@@ -515,6 +524,105 @@ impl CookieFarm {
 
         refreshed
     }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Cookie replay with TTL + proxy/UA affinity validation
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Outcome of a cookie-jar replay into a live page.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ReplayResult {
+    /// Number of cookies that passed validation and were injected.
+    pub replayed: usize,
+    /// Number of cookies skipped (expired or bound to a different proxy/UA).
+    pub skipped: usize,
+}
+
+impl ReplayResult {
+    /// Total cookies examined.
+    pub fn total(&self) -> usize {
+        self.replayed + self.skipped
+    }
+}
+
+/// Whether a cookie can be safely replayed over the active proxy/UA session.
+///
+/// A cookie may be replayed only if:
+/// - its TTL has not expired, and
+/// - it is not bound to a *different* proxy than the active session, and
+/// - it is not bound to a *different* User-Agent than the active session.
+///
+/// An unbound cookie (`source_proxy == None`) passes the proxy-affinity check so
+/// legacy cookies remain compatible, but a cookie bound to a specific proxy only
+/// passes for that exact proxy (never a foreign egress IP).
+pub fn cookie_valid_for_proxy(
+    cookie: &AntiBotCookie,
+    proxy_url: Option<&str>,
+    ua: Option<&str>,
+) -> bool {
+    // TTL gate: never replay an expired cookie.
+    if !cookie.is_valid() {
+        return false;
+    }
+    // Proxy affinity: a bound cookie must match the active proxy exactly.
+    if let Some(bound_proxy) = &cookie.source_proxy {
+        match proxy_url {
+            Some(active) if active == bound_proxy => {}
+            _ => return false, // bound to a proxy we are not currently using
+        }
+    }
+    // UA affinity: `source_ua` is always populated, so require an exact match
+    // when the active UA is known.
+    if let Some(active_ua) = ua {
+        if active_ua != cookie.source_ua {
+            return false;
+        }
+    }
+    true
+}
+
+/// Validate-and-inject a cookie jar into a live page.
+///
+/// Only cookies that pass [`cookie_valid_for_proxy`] (TTL valid AND proxy/UA
+/// affinity matching the active session) are injected via CDP `Network.setCookie`.
+/// Cookies that are expired or bound to a different proxy/UA are **skipped** —
+/// the caller should regenerate them with `generate_for_domain` rather than
+/// replay a stale or foreign cookie. Cookie fidelity (domain/path/secure/httpOnly)
+/// is preserved instead of force-rewriting attributes.
+pub async fn replay_cookie_jar(
+    page: &Page,
+    jar: &DomainCookieJar,
+    proxy_url: Option<&str>,
+    ua: Option<&str>,
+) -> Result<ReplayResult, BrowserError> {
+    let mut result = ReplayResult::default();
+
+    for cookie in &jar.cookies {
+        if !cookie_valid_for_proxy(cookie, proxy_url, ua) {
+            result.skipped += 1;
+            continue;
+        }
+
+        let params = json!({
+            "name": cookie.name,
+            "value": cookie.value,
+            "domain": cookie.domain,
+            "path": cookie.path,
+            "httpOnly": cookie.http_only,
+            "secure": cookie.secure,
+            // AntiBotCookie models expiry via an Instant-based TTL (validated on
+            // each replay), so we inject as a session cookie and rely on TTL gate.
+        });
+
+        page.client
+            .send_command_with_session("Network.setCookie", Some(params), &page.session_id)
+            .await?;
+
+        result.replayed += 1;
+    }
+
+    Ok(result)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -633,6 +741,71 @@ mod tests {
         assert!(jar.has_valid_abck());
         assert!(!jar.needs_refresh());
         assert!(jar.cookie_header().contains("_abck=abc~0~def"));
+    }
+
+    #[test]
+    fn cookie_replay_affinity_validation() {
+        // Build a cookie bound to a specific proxy/UA with a live TTL.
+        let cookie = AntiBotCookie {
+            name: "_abck".into(),
+            value: "abc~0~def".into(),
+            domain: ".walmart.com".into(),
+            path: "/".into(),
+            secure: true,
+            http_only: true,
+            generated_at: Instant::now(),
+            ttl: Duration::from_secs(300),
+            source_proxy: Some("res-us-texas:9000".into()),
+            source_ua: "Chrome/131".into(),
+        };
+
+        // Valid TTL + matching proxy + matching UA → replayable.
+        assert!(cookie_valid_for_proxy(
+            &cookie,
+            Some("res-us-texas:9000"),
+            Some("Chrome/131")
+        ));
+
+        // Wrong proxy → must be rejected (never replay a bound cookie over a
+        // different egress IP).
+        assert!(!cookie_valid_for_proxy(
+            &cookie,
+            Some("res-de-berlin:9000"),
+            Some("Chrome/131")
+        ));
+
+        // Wrong UA → must be rejected.
+        assert!(!cookie_valid_for_proxy(
+            &cookie,
+            Some("res-us-texas:9000"),
+            Some("Firefox/135")
+        ));
+
+        // Missing proxy in the active session → bound cookie must not replay.
+        assert!(!cookie_valid_for_proxy(&cookie, None, Some("Chrome/131")));
+
+        // Unbound legacy cookie (source_proxy None) is compatible with any proxy.
+        let unbound = AntiBotCookie {
+            source_proxy: None,
+            ..cookie.clone()
+        };
+        assert!(cookie_valid_for_proxy(
+            &unbound,
+            Some("some-other-proxy:9000"),
+            Some("Chrome/131")
+        ));
+
+        // Expired cookie → rejected regardless of affinity.
+        let expired = AntiBotCookie {
+            ttl: Duration::from_millis(1),
+            ..cookie
+        };
+        std::thread::sleep(Duration::from_millis(5));
+        assert!(!cookie_valid_for_proxy(
+            &expired,
+            Some("res-us-texas:9000"),
+            Some("Chrome/131")
+        ));
     }
 
     #[test]

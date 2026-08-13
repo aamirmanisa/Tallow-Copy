@@ -1,0 +1,28 @@
+name: HackTheCart Uptime Monitor
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+jobs:
+  synthetic-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      HACKTHECART_WEB_BASE: https://hackthecart.com
+      HACKTHECART_API_BASE: https://api.hackthecart.com
+    steps:
+      - name: Web homepage
+        run: curl -fsS "$HACKTHECART_WEB_BASE/" > /dev/null
+
+      - name: Public audit artifact
+        run: curl -fsS "$HACKTHECART_WEB_BASE/honesty-audit.json" > /dev/null
+
+      - name: API health
+        run: |
+          curl -fsS "$HACKTHECART_API_BASE/health" > /dev/null || \
+          curl -fsS "$HACKTHECART_WEB_BASE/api/v1/health" > /dev/null
+
+      - name: Status page
+        run: curl -fsS "$HACKTHECART_WEB_BASE/status" > /dev/null

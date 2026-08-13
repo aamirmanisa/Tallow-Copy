@@ -3,11 +3,12 @@
 //! Provides a priority-based job queue that deduplicates URLs and supports
 //! checkpoint save/load for crash recovery via JSON serialization.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 /// A single crawl job with URL, priority, retry tracking, and domain info.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -73,6 +74,26 @@ impl CrawlJob {
 struct QueueCheckpoint {
     seen: Vec<String>,
     queue: Vec<CrawlJob>,
+    /// Per-URL HTTP cache metadata (ETag / Last-Modified / content hash).
+    cache: Vec<(String, UrlCacheEntry)>,
+}
+
+/// HTTP cache metadata tracked per URL to enable delta / incremental crawls.
+///
+/// On a re-crawl, if `content_hash` is unchanged the caller can skip
+/// re-extraction. When `etag`/`last_modified` are present, the caller can issue
+/// a conditional GET (`If-None-Match` / `If-Modified-Since`) and receive a
+/// cheap `304 Not Modified` instead of the full body.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UrlCacheEntry {
+    /// ETag from the last response (for `If-None-Match`).
+    pub etag: Option<String>,
+    /// Last-Modified from the last response (for `If-Modified-Since`).
+    pub last_modified: Option<String>,
+    /// `sha256(body)` of the last fetched body (for change detection).
+    pub content_hash: Option<String>,
+    /// Unix timestamp of the last successful fetch.
+    pub fetched_at_epoch: Option<i64>,
 }
 
 /// Persistent URL queue with deduplication and priority ordering.
@@ -86,6 +107,8 @@ pub struct CrawlQueue {
     queue: VecDeque<CrawlJob>,
     /// Maximum queue size (0 = unlimited).
     max_size: usize,
+    /// Per-URL HTTP cache metadata (ETag / Last-Modified / content hash).
+    cache: HashMap<String, UrlCacheEntry>,
 }
 
 impl CrawlQueue {
@@ -95,6 +118,7 @@ impl CrawlQueue {
             seen: HashSet::new(),
             queue: VecDeque::new(),
             max_size: 0,
+            cache: HashMap::new(),
         }
     }
 
@@ -104,6 +128,7 @@ impl CrawlQueue {
             seen: HashSet::new(),
             queue: VecDeque::new(),
             max_size,
+            cache: HashMap::new(),
         }
     }
 
@@ -189,6 +214,93 @@ impl CrawlQueue {
         self.seen.insert(normalize_url(url));
     }
 
+    // ── HTTP cache: content-hash change detection + ETag/304 ────────────────
+    //
+    // Enables delta / incremental crawls: store `sha256(body)` + `etag` +
+    // `last_modified` per URL; on re-crawl, an unchanged hash means re-extraction
+    // can be skipped, and a conditional GET (`If-None-Match`/`If-Modified-Since`)
+    // yields a cheap 304 instead of a full body.
+
+    /// Record a fetched response for a URL and return the content hash.
+    ///
+    /// Computes `sha256(body)` and stores it alongside the optional `etag` and
+    /// `last_modified` for later change detection / conditional GETs.
+    pub fn record_response(
+        &mut self,
+        url: &str,
+        etag: Option<&str>,
+        last_modified: Option<&str>,
+        body: &str,
+    ) -> String {
+        let hash = sha256_hex(body);
+        let entry = UrlCacheEntry {
+            etag: etag.map(|s| s.to_string()).filter(|s| !s.is_empty()),
+            last_modified: last_modified.map(|s| s.to_string()).filter(|s| !s.is_empty()),
+            content_hash: Some(hash.clone()),
+            fetched_at_epoch: Some(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs() as i64)
+                    .unwrap_or(0),
+            ),
+        };
+        self.cache.insert(normalize_url(url), entry);
+        hash
+    }
+
+    /// Last recorded `sha256(body)` for a URL, if any.
+    pub fn last_content_hash(&self, url: &str) -> Option<&str> {
+        self.cache
+            .get(&normalize_url(url))
+            .and_then(|e| e.content_hash.as_deref())
+    }
+
+    /// Whether a freshly-fetched body hash matches the last recorded hash.
+    ///
+    /// Returns `true` (unchanged → skip re-extraction) only when a prior hash
+    /// exists and equals `new_hash`. Returns `false` when there is no prior
+    /// record (first crawl) or the content actually changed.
+    pub fn is_unchanged(&self, url: &str, new_hash: &str) -> bool {
+        self.last_content_hash(url)
+            .map(|h| h == new_hash)
+            .unwrap_or(false)
+    }
+
+    /// Stored ETag for a URL, if any.
+    pub fn etag(&self, url: &str) -> Option<&str> {
+        self.cache
+            .get(&normalize_url(url))
+            .and_then(|e| e.etag.as_deref())
+    }
+
+    /// Stored Last-Modified value for a URL, if any.
+    pub fn last_modified(&self, url: &str) -> Option<&str> {
+        self.cache
+            .get(&normalize_url(url))
+            .and_then(|e| e.last_modified.as_deref())
+    }
+
+    /// Build conditional-GET headers (`If-None-Match` / `If-Modified-Since`)
+    /// from the last response metadata for a URL.
+    ///
+    /// Empty if no cache metadata exists. Callers should attach these to the
+    /// outgoing request and treat a `304` as "unchanged".
+    pub fn conditional_headers(&self, url: &str) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        if let Some(etag) = self.etag(url) {
+            out.push(("If-None-Match".to_string(), etag.to_string()));
+        }
+        if let Some(lm) = self.last_modified(url) {
+            out.push(("If-Modified-Since".to_string(), lm.to_string()));
+        }
+        out
+    }
+
+    /// Number of URLs with cached response metadata.
+    pub fn cached_url_count(&self) -> usize {
+        self.cache.len()
+    }
+
     /// Drain all jobs for a specific domain.
     pub fn drain_domain(&mut self, domain: &str) -> Vec<CrawlJob> {
         let mut domain_jobs = Vec::new();
@@ -212,9 +324,13 @@ impl CrawlQueue {
 
     /// Save the current queue state to a JSON checkpoint file.
     pub fn save_checkpoint(&self, path: &str) -> Result<(), std::io::Error> {
+        let mut cache: Vec<(String, UrlCacheEntry)> =
+            self.cache.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        cache.sort_by(|a, b| a.0.cmp(&b.0));
         let checkpoint = QueueCheckpoint {
             seen: self.seen.iter().cloned().collect(),
             queue: self.queue.iter().cloned().collect(),
+            cache,
         };
         let json = serde_json::to_string_pretty(&checkpoint)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
@@ -232,10 +348,12 @@ impl CrawlQueue {
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
         let seen: HashSet<String> = checkpoint.seen.into_iter().collect();
         let queue: VecDeque<CrawlJob> = checkpoint.queue.into_iter().collect();
+        let cache: HashMap<String, UrlCacheEntry> = checkpoint.cache.into_iter().collect();
         Ok(Self {
             seen,
             queue,
             max_size: 0,
+            cache,
         })
     }
 
@@ -254,6 +372,23 @@ impl Default for CrawlQueue {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Compute the lowercase hex `sha256` of a UTF-8 body string.
+///
+/// Used for content-hash change detection (delta / incremental crawls).
+pub fn hash_body(body: &str) -> String {
+    sha256_hex(body)
+}
+
+/// Compute the lowercase hex `sha256` of a UTF-8 body string.
+///
+/// Used for content-hash change detection (delta / incremental crawls).
+fn sha256_hex(body: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(body.as_bytes());
+    let digest = hasher.finalize();
+    digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Normalize a URL for deduplication: remove fragment, trailing slash,
@@ -297,7 +432,7 @@ fn normalize_url(url: &str) -> String {
 }
 
 /// Extract the domain from a URL string.
-fn extract_domain(url: &str) -> String {
+pub fn extract_domain(url: &str) -> String {
     let without_scheme = url
         .find("://")
         .map(|i| &url[i + 3..])

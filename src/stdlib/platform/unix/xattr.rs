@@ -18,7 +18,8 @@ pub fn copy_xattrs(src: &Path, dst: &Path) -> Result<usize, String> {
 
     let mut count: usize = 0;
 
-    for attr in &attrs {
+    let attr_list: Vec<_> = attrs.into_iter().collect();
+    for attr in &attr_list {
         // Read the attribute value
         let value = match xattr::get(src, attr) {
             Ok(Some(v)) => v,

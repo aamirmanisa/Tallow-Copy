@@ -1,0 +1,137 @@
+name: Tallow Search Production Gates
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main, master]
+    paths:
+      - "tallow-search/**"
+      - "src/browser/**"
+      - "scripts/check_tallow_search_policy.sh"
+      - ".github/workflows/tallow-search-production-gates.yml"
+  push:
+    branches: [main, master]
+    paths:
+      - "tallow-search/**"
+      - "src/browser/**"
+      - "scripts/check_tallow_search_policy.sh"
+      - ".github/workflows/tallow-search-production-gates.yml"
+
+permissions:
+  contents: read
+  checks: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  web-check:
+    name: Web Check
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tallow-search/web
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: tallow-search/web/package-lock.json
+
+      - name: Install web dependencies
+        run: npm ci
+
+      - name: Run web check
+        run: npm run check
+
+  api-gates:
+    name: API Cargo Gates
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tallow-search/api
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Tallow source policy gate
+        working-directory: .
+        env:
+          POLICY_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: bash scripts/check_tallow_search_policy.sh
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            tallow-search/api
+
+      - name: Cargo check (release feature set)
+        run: cargo check --release --no-default-features --features browser --all-targets
+
+      - name: Forbid dev_seed in production feature set
+        run: |
+          set -euo pipefail
+          if cargo tree -e features -p tallow-search-api --no-default-features --features browser | grep -q '\bdev_seed\b'; then
+            echo "::error title=Production gate::dev_seed feature must be disabled in production checks."
+            exit 1
+          fi
+
+      - name: Contract, migration, and quality regression gates
+        run: |
+          set -euo pipefail
+          # Contract drift blockers
+          cargo test --features browser --test level_contract_wiring
+          cargo test --features browser --test finance_contracts
+          cargo test --features browser --test extractor_top_domains_regression
+          cargo test --features browser --test policy_router_contracts
+          cargo test --features browser --test policy_registry_load
+
+          # Quality gate regression blockers
+          cargo test --features browser --test quality_gate_regressions
+          cargo test --features browser --test engine_modes
+          cargo test --features browser --test execute_level_network canonical_level_resolution_matches_helper_logic
+
+          # Migration drift blockers
+          cargo test --features browser --test migrations_schema_contract
+
+  ci-required-check-status:
+    name: CI Required Check Status
+    runs-on: ubuntu-latest
+    needs: [web-check, api-gates]
+    if: always()
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Collect deterministic required-check status artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pwsh -NoLogo -NoProfile -File scripts/collect_ci_required_checks.ps1 \
+            -RepoRoot "$GITHUB_WORKSPACE" \
+            -Repository "${{ github.repository }}" \
+            -Ref "${{ github.sha }}" \
+            -RequiredChecksPath "$GITHUB_WORKSPACE/tallow-search/docs/signoff/ci_required_checks_expected.json" \
+            -OutputJsonPath "$GITHUB_WORKSPACE/tallow-search/docs/signoff/ci_required_checks_latest.json" \
+            -OutputTextPath "$GITHUB_WORKSPACE/tallow-search/docs/signoff/ci_required_checks_latest.txt" \
+            -ReportOnly
+
+      - name: Upload CI required-check status artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-required-checks-status-tallow-search-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            tallow-search/docs/signoff/ci_required_checks_latest.json
+            tallow-search/docs/signoff/ci_required_checks_latest.txt
+          if-no-files-found: warn

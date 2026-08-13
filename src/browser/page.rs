@@ -3,7 +3,22 @@
 //! Provides the Page type representing a browser tab/target, with methods
 //! for navigation, lifecycle event waiting, and element querying.
 
+use std::io::Read;
+use std::sync::Arc;
 use std::time::Duration;
+
+/// Random delay between min_ms and max_ms (tokio sleep).
+async fn random_delay(min_ms: u64, max_ms: u64) {
+    let ms = min_ms + (rand_u32() as u64 % (max_ms - min_ms + 1));
+    tokio::time::sleep(Duration::from_millis(ms)).await;
+}
+
+/// Fast non-cryptographic random u32 (not secure, just for jitter).
+fn rand_u32() -> u32 {
+    use std::time::SystemTime;
+    let nanos = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    (nanos ^ (nanos >> 17) ^ (nanos << 31)) as u32
+}
 
 use serde_json::{json, Value};
 
@@ -101,18 +116,29 @@ pub struct Page {
     /// When Some, this Page represents an iframe and queries are scoped
     /// to the iframe's content document via Runtime.callFunctionOn.
     pub(crate) iframe_doc_object_id: Option<String>,
+    /// Pool index for BrowserPool.release — None if created via Browser.launch
+    pub(crate) pool_index: Option<usize>,
+    /// Reference back to the BrowserPool that owns this page (enables pool.release)
+    pub(crate) pool: Option<Arc<super::pool::BrowserPool>>,
 }
 
 impl Page {
     /// Create a Page from an existing CDP client and session ID.
     /// Used by BrowserPool to wrap acquired pool handles as Page objects.
-    pub fn from_cdp(client: CdpClient, session_id: String) -> Self {
+    pub fn from_cdp(
+        client: CdpClient,
+        session_id: String,
+        pool_index: Option<usize>,
+        pool: Option<Arc<super::pool::BrowserPool>>,
+    ) -> Self {
         Self {
             client,
             session_id,
             frame_id: String::new(),
             timeout: Duration::from_secs(30),
             iframe_doc_object_id: None,
+            pool_index,
+            pool,
         }
     }
 
@@ -121,6 +147,42 @@ impl Page {
         &self,
         url: &str,
         wait_until: WaitUntil,
+    ) -> Result<NavigationResult, BrowserError> {
+        self.navigate_internal(url, wait_until, false).await
+    }
+
+    /// Navigate to a URL and wait for the lifecycle event, but on timeout
+    /// return a partial result instead of an error. Used for sites protected
+    /// by JS challenges (Wordfence) that never fire DOMContentLoaded.
+    pub async fn navigate_soft(
+        &self,
+        url: &str,
+        wait_until: WaitUntil,
+    ) -> Result<NavigationResult, BrowserError> {
+        // Use a shorter timeout by creating a temp page variant
+        let mut page = self.clone();
+        page.timeout = Duration::from_secs(8);
+        page.navigate_internal(url, wait_until, true).await
+    }
+
+    /// Navigate with a custom timeout in seconds. Returns partial result
+    /// on timeout (same behavior as navigate_soft).
+    pub async fn navigate_timed(
+        &self,
+        url: &str,
+        timeout_secs: u64,
+    ) -> Result<NavigationResult, BrowserError> {
+        let mut page = self.clone();
+        page.timeout = Duration::from_secs(timeout_secs);
+        page.navigate_internal(url, WaitUntil::DomContentLoaded, true).await
+    }
+
+    /// Internal navigation implementation shared by navigate() and navigate_soft().
+    async fn navigate_internal(
+        &self,
+        url: &str,
+        wait_until: WaitUntil,
+        soft_timeout: bool,
     ) -> Result<NavigationResult, BrowserError> {
         // Enable lifecycle events
         self.client
@@ -135,6 +197,11 @@ impl Page {
         self.client
             .send_command_with_session("Network.enable", None, &self.session_id)
             .await?;
+
+        // NOTE: `Runtime.enable` is intentionally NOT sent here. It is a strong
+        // CDP-automation signal for anti-bot systems, and `Runtime.evaluate`
+        // works without it (only `Runtime.*` event delivery requires enable).
+        // Console capture opts in lazily via `Page::console_messages()`.
 
         // Subscribe to events before navigating
         let mut events = self.client.subscribe();
@@ -218,6 +285,15 @@ impl Page {
                     events = self.client.subscribe();
                 }
                 Err(_) => {
+                    if soft_timeout {
+                        // Return partial result — page loaded but lifecycle event never fired
+                        // (e.g. Wordfence JS challenge spinner prevents DOMContentLoaded)
+                        return Ok(NavigationResult {
+                            url: url.to_string(),
+                            frame_id,
+                            status_code,
+                        });
+                    }
                     return Err(BrowserError::Timeout {
                         operation: "navigate",
                         detail: format!("waiting for {target_event}"),
@@ -776,6 +852,13 @@ impl Page {
     /// for m in &msgs { println!("[{}] {}", m.level, m.text); }
     /// ```
     pub async fn console_messages(&self) -> Vec<ConsoleMessage> {
+        // Opt-in: lazily enable the Runtime domain on this target's session and
+        // on the client, so console capture works without emitting the
+        // `Runtime.enable` automation signal during normal stealth navigation.
+        let _ = self
+            .client
+            .send_command_with_session("Runtime.enable", None, &self.session_id)
+            .await;
         self.client.get_console_messages().await
     }
 
@@ -863,17 +946,85 @@ impl Page {
         Ok(())
     }
 
-    /// Scroll the page to the very bottom.
+    /// Scroll the page to the very bottom using humanized mouseWheel events.
     ///
-    /// Uses `window.scrollTo(0, document.body.scrollHeight)`.
+    /// Instead of a `Runtime.evaluate window.scrollTo` instant JS teleport
+    /// (which emits zero scroll events and is a classic bot tell), this reads
+    /// the page's scrollable height once, then emits a stream of
+    /// `Input.dispatchMouseEvent` mouseWheel events with momentum-style
+    /// deceleration (velocity decaying 0.92x per frame, matching trackpad
+    /// physics), so real wheel/scroll events fire all the way down.
     pub async fn scroll_to_bottom(&self) -> Result<(), BrowserError> {
-        self.client
+        // Read the max scrollable distance (single read; no scrolling here).
+        let result = self
+            .client
             .send_command_with_session(
                 "Runtime.evaluate",
-                Some(json!({"expression": "window.scrollTo(0, document.body.scrollHeight)"})),
+                Some(json!({
+                    "expression": "(function(){var se=document.scrollingElement||document.documentElement;return Math.max(0,(se.scrollHeight||se.clientHeight)-(window.innerHeight||se.clientHeight));})()",
+                    "returnByValue": true
+                })),
                 &self.session_id,
             )
             .await?;
+        let total = result
+            .get("result")
+            .and_then(|r| r.get("value"))
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0);
+        if total <= 0.0 {
+            return Ok(());
+        }
+
+        // Humanized momentum wheel loop: start fast, decay 0.92x per frame.
+        // Use a cursor near the right-center where users typically hover.
+        let cx = 500.0 + (rand_u32() % 400) as f64;
+        let cy = 300.0 + (rand_u32() % 400) as f64;
+        let mut scrolled = 0.0;
+        let mut velocity = 120.0 + (rand_u32() % 80) as f64;
+        while scrolled < total && velocity >= 1.0 {
+            let remaining = total - scrolled;
+            let delta = velocity.min(remaining);
+            self.client
+                .send_command_with_session(
+                    "Input.dispatchMouseEvent",
+                    Some(json!({
+                        "type": "mouseWheel",
+                        "x": cx,
+                        "y": cy,
+                        "deltaX": 0,
+                        "deltaY": delta.round(),
+                        "modifiers": 0
+                    })),
+                    &self.session_id,
+                )
+                .await?;
+            scrolled += delta;
+            velocity *= 0.92;
+            // Inter-frame delay shrinks with velocity, with occasional pause.
+            let base = (60.0 / (velocity / 40.0).max(1.0)) as u64;
+            let delay = base.max(12) + rand_u32() as u64 % 25;
+            tokio::time::sleep(Duration::from_millis(delay)).await;
+        }
+
+        // Final nudge to guarantee the very bottom (still a wheel event).
+        if scrolled < total {
+            let nudge = (total - scrolled).max(1.0);
+            self.client
+                .send_command_with_session(
+                    "Input.dispatchMouseEvent",
+                    Some(json!({
+                        "type": "mouseWheel",
+                        "x": cx,
+                        "y": cy,
+                        "deltaX": 0,
+                        "deltaY": nudge.round(),
+                        "modifiers": 0
+                    })),
+                    &self.session_id,
+                )
+                .await?;
+        }
         Ok(())
     }
 
@@ -981,6 +1132,8 @@ impl Page {
             frame_id: iframe_frame_id,
             iframe_doc_object_id: Some(doc_obj_id),
             timeout: self.timeout,
+            pool_index: self.pool_index,
+            pool: self.pool.clone(),
         })
     }
 
@@ -1274,7 +1427,277 @@ impl Page {
             total_links: result["total_links"].as_u64().unwrap_or(0) as usize,
         }))
     }
+} // end impl Page
 
+// ---------------------------------------------------------------------------
+// End-to-end pagination iteration (paginate_collect)
+// ---------------------------------------------------------------------------
+
+/// Options controlling [`paginate_collect`].
+    #[derive(Debug, Clone)]
+    pub struct PaginateOptions {
+        /// Maximum number of distinct pages to visit (sentinel: `MaxPages`).
+        pub max_pages: usize,
+        /// Stop once this many items have been collected (sentinel: `MaxItems`).
+        pub max_items: usize,
+        /// Navigation timeout in seconds for each page.
+        pub navigation_timeout_secs: u64,
+        /// Number of `scroll_to_bottom` + `wait_for_stable` passes to attempt
+        /// for `infinite_scroll` pages before giving up.
+        pub infinite_scroll_scrolls: usize,
+        /// Consecutive scroll passes that yield no new items before treating an
+        /// infinite scroll as exhausted.
+        pub infinite_scroll_idle_limit: usize,
+        /// Mutation-quiesce window (ms) for `wait_for_stable`.
+        pub stable_quiesce_ms: u64,
+        /// Total time budget for `wait_for_stable`.
+        pub stable_timeout: Duration,
+    }
+
+    impl Default for PaginateOptions {
+        fn default() -> Self {
+            Self {
+                max_pages: 50,
+                max_items: 100_000,
+                navigation_timeout_secs: 30,
+                infinite_scroll_scrolls: 20,
+                infinite_scroll_idle_limit: 3,
+                stable_quiesce_ms: 500,
+                stable_timeout: Duration::from_secs(10),
+            }
+        }
+    }
+
+    /// Result of one page visit, returned by the `on_page` callback to
+    /// [`paginate_collect`].
+    #[derive(Debug, Clone)]
+    pub struct PageVisitResult {
+        /// Number of items collected on this page / scroll pass.
+        pub items_collected: usize,
+        /// Set to `false` to stop pagination early (`CallbackStop`).
+        pub continue_crawling: bool,
+    }
+
+    impl PageVisitResult {
+        /// Continue pagination after collecting `n` items.
+        pub fn collected(n: usize) -> Self {
+            Self {
+                items_collected: n,
+                continue_crawling: true,
+            }
+        }
+    }
+
+    /// Reason an end-to-end pagination run stopped.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub enum PaginateStopReason {
+        /// No next page detected, or the next URL was empty/unavailable.
+        NoMorePages,
+        /// `PaginateOptions::max_pages` reached.
+        MaxPages,
+        /// `PaginateOptions::max_items` collected.
+        MaxItems,
+        /// The next URL repeated a previously seen URL (cycle guard).
+        RepeatedUrl(String),
+        /// Navigation or pagination-detection failed.
+        Error(String),
+        /// The `on_page` callback asked to stop.
+        CallbackStop,
+    }
+
+    /// Summary returned by [`paginate_collect`].
+    #[derive(Debug, Clone)]
+    pub struct PaginateSummary {
+        /// Number of pages visited (for infinite scroll, this counts scroll passes).
+        pub pages_visited: usize,
+        /// Total items reported collected across all pages/passes.
+        pub total_items: usize,
+        /// Why the run ended.
+        pub stop_reason: PaginateStopReason,
+        /// URL of the last visited page.
+        pub last_url: Option<String>,
+    }
+
+    /// End-to-end pagination iterator.
+    ///
+    /// Navigates from `start_url`, detects the pagination strategy via
+    /// [`Page::detect_pagination`] (numbered / next_button / infinite_scroll),
+    /// visits each subsequent page, and calls `on_page` so the caller can
+    /// collect that page's items. Iteration stops on the first sentinel reached:
+    /// no next page, `max_pages`, `max_items`, a repeated URL (dedup/cycle
+    /// guard), or the callback returning `continue_crawling: false`.
+    ///
+    /// Infinite-scroll pages are handled by repeatedly calling
+    /// [`Page::scroll_to_bottom`] + [`Page::wait_for_stable`] + re-detect while
+    /// staying on the same URL, collecting newly loaded items each pass, until
+    /// the sentinel disappears or a cap is hit.
+    ///
+    /// The callback receives `(&Page, total_items_so_far)` and must return a
+    /// [`PageVisitResult`]; a `Result::Err` propagates out of this function.
+    ///
+    /// # Example
+    /// ```ignore
+    /// let opts = paginate::PaginateOptions::default();
+    /// let summary = paginate::paginate_collect(&page, "https://shop.example/list",
+    ///     &opts, |p, _| {
+    ///         let items = collect_from_dom(p).await?;
+    ///         Ok(paginate::PageVisitResult::collected(items.len()))
+    ///     }).await?;
+    /// ```
+    pub async fn paginate_collect<F, E>(
+        page: &Page,
+        start_url: &str,
+        opts: &PaginateOptions,
+        mut on_page: F,
+    ) -> Result<PaginateSummary, E>
+    where
+        F: FnMut(&Page, usize) -> Result<PageVisitResult, E>,
+        E: std::fmt::Display,
+    {
+        let mut summary = PaginateSummary {
+            pages_visited: 0,
+            total_items: 0,
+            stop_reason: PaginateStopReason::NoMorePages,
+            last_url: None,
+        };
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut current = start_url.trim().to_string();
+
+        if current.is_empty() {
+            summary.stop_reason = PaginateStopReason::Error("empty start_url".to_string());
+            return Ok(summary);
+        }
+
+        // Navigate to the starting page.
+        if page
+            .navigate_timed(&current, opts.navigation_timeout_secs)
+            .await
+            .is_err()
+        {
+            summary.stop_reason =
+                PaginateStopReason::Error(format!("navigate failed for {current}"));
+            return Ok(summary);
+        }
+
+        loop {
+            // Cycle guard: skip a URL we have already visited.
+            if !seen.insert(current.clone()) {
+                summary.stop_reason = PaginateStopReason::RepeatedUrl(current.clone());
+                break;
+            }
+
+            let pagination = match page.detect_pagination().await {
+                Ok(p) => p,
+                Err(e) => {
+                    summary.stop_reason =
+                        PaginateStopReason::Error(format!("detect_pagination: {e}"));
+                    break;
+                }
+            };
+
+            let is_infinite = pagination
+                .as_ref()
+                .map(|p| p.strategy == "infinite_scroll")
+                .unwrap_or(false);
+
+            // ---- Infinite scroll: same URL, scroll + wait + re-detect ----
+            if is_infinite {
+                let mut idle_passes = 0usize;
+                let mut done = false;
+                for _ in 0..opts.infinite_scroll_scrolls {
+                    if page.scroll_to_bottom().await.is_err() {
+                        break;
+                    }
+                    let _ = page
+                        .wait_for_stable(opts.stable_timeout, opts.stable_quiesce_ms)
+                        .await;
+
+                    let result = on_page(page, summary.total_items)?;
+                    summary.pages_visited += 1;
+                    summary.total_items += result.items_collected;
+                    summary.last_url = Some(current.clone());
+
+                    if !result.continue_crawling {
+                        summary.stop_reason = PaginateStopReason::CallbackStop;
+                        done = true;
+                        break;
+                    }
+                    if result.items_collected == 0 {
+                        idle_passes += 1;
+                        if idle_passes >= opts.infinite_scroll_idle_limit {
+                            break;
+                        }
+                    } else {
+                        idle_passes = 0;
+                    }
+                    if summary.total_items >= opts.max_items {
+                        summary.stop_reason = PaginateStopReason::MaxItems;
+                        done = true;
+                        break;
+                    }
+                    // Re-detect: stop once the infinite-scroll sentinel vanishes.
+                    match page.detect_pagination().await {
+                        Ok(Some(p2)) if p2.strategy == "infinite_scroll" => {}
+                        _ => break,
+                    }
+                }
+                if !done {
+                    summary.stop_reason = PaginateStopReason::NoMorePages;
+                }
+                break;
+            }
+
+            // ---- Numbered / next-button: collect, then advance ----
+            let result = on_page(page, summary.total_items)?;
+            summary.pages_visited += 1;
+            summary.total_items += result.items_collected;
+            summary.last_url = Some(current.clone());
+
+            if !result.continue_crawling {
+                summary.stop_reason = PaginateStopReason::CallbackStop;
+                break;
+            }
+            if summary.pages_visited >= opts.max_pages {
+                summary.stop_reason = PaginateStopReason::MaxPages;
+                break;
+            }
+            if summary.total_items >= opts.max_items {
+                summary.stop_reason = PaginateStopReason::MaxItems;
+                break;
+            }
+
+            let next_url = match pagination {
+                None => None,
+                Some(p) => match p.strategy.as_str() {
+                    "numbered" | "next_button" => p.next_url.filter(|u| !u.is_empty()),
+                    _ => None,
+                },
+            };
+
+            match next_url {
+                Some(url) => {
+                    if page
+                        .navigate_timed(&url, opts.navigation_timeout_secs)
+                        .await
+                        .is_err()
+                    {
+                        summary.stop_reason =
+                            PaginateStopReason::Error(format!("navigate failed for {url}"));
+                        break;
+                    }
+                    current = url;
+                }
+                None => {
+                    summary.stop_reason = PaginateStopReason::NoMorePages;
+                    break;
+                }
+            }
+        }
+
+        Ok(summary)
+}
+
+impl Page {
     // -----------------------------------------------------------------------
     // Cookie consent auto-handler (Phase 48-01)
     // -----------------------------------------------------------------------
@@ -1643,7 +2066,9 @@ impl Page {
                             frame_id: String::new(),
                             timeout: self.timeout,
                             iframe_doc_object_id: None,
-                        });
+                            pool_index: self.pool_index,
+                            pool: self.pool.clone(),
+                            });
                     }
                 }
                 Ok(Err(_)) => {
@@ -1756,6 +2181,659 @@ impl Page {
             .await?;
         Ok(())
     }
+
+    // ── DOM Domain Methods (bypass Runtime.evaluate monitoring) ──────────
+    /// These methods use the CDP DOM and Input domains instead of Runtime.evaluate.
+    /// WAFs like Wordfence monitor Runtime.evaluate calls but NOT DOM/Input calls.
+    /// State-level technique: manipulate page entirely through DOM without JS eval.
+
+    /// Find an element by CSS selector via DOM.querySelector (no Runtime.evaluate).
+    /// Returns the nodeId which can be used with other DOM methods.
+    pub async fn dom_query_selector(&self, selector: &str) -> Result<i64, BrowserError> {
+        // Get fresh document — node IDs change after page modifications
+        let doc = self
+            .client
+            .send_command_with_session("DOM.getDocument", Some(serde_json::json!({"depth": 1})), &self.session_id)
+            .await?;
+        let root_id = doc["root"]["nodeId"].as_i64().unwrap_or(0);
+
+        let result = self
+            .client
+            .send_command_with_session(
+                "DOM.querySelector",
+                Some(serde_json::json!({
+                    "nodeId": root_id,
+                    "selector": selector,
+                })),
+                &self.session_id,
+            )
+            .await?;
+        Ok(result["nodeId"].as_i64().unwrap_or(0))
+    }
+
+    /// Set an attribute on a DOM node (e.g., set input value, change class, etc.)
+    pub async fn dom_set_attribute(&self, node_id: i64, name: &str, value: &str) -> Result<(), BrowserError> {
+        self.client
+            .send_command_with_session(
+                "DOM.setAttributeValue",
+                Some(serde_json::json!({
+                    "nodeId": node_id,
+                    "name": name,
+                    "value": value,
+                })),
+                &self.session_id,
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Get outer HTML of a DOM node (read element content without Runtime.evaluate).
+    pub async fn dom_get_outer_html(&self, node_id: i64) -> Result<String, BrowserError> {
+        let result = self
+            .client
+            .send_command_with_session(
+                "DOM.getOuterHTML",
+                Some(serde_json::json!({
+                    "nodeId": node_id,
+                })),
+                &self.session_id,
+            )
+            .await?;
+        Ok(result["outerHTML"].as_str().unwrap_or("").to_string())
+    }
+
+    /// Focus a DOM element (brings it into view for input).
+    pub async fn dom_focus(&self, node_id: i64) -> Result<(), BrowserError> {
+        self.client
+            .send_command_with_session(
+                "DOM.focus",
+                Some(serde_json::json!({
+                    "nodeId": node_id,
+                })),
+                &self.session_id,
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Click a DOM element via DOM.getBoxModel + Input.dispatchMouseEvent.
+    /// This is indistinguishable from a real user click — no Runtime.evaluate.
+    pub async fn dom_click(&self, selector: &str) -> Result<(), BrowserError> {
+        // First get the element's box model for coordinates
+        let node_id = self.dom_query_selector(selector).await?;
+        if node_id == 0 {
+            return Err(BrowserError::ElementNotFound { selector: selector.to_string() });
+        }
+
+        let box_model = self
+            .client
+            .send_command_with_session(
+                "DOM.getBoxModel",
+                Some(serde_json::json!({"nodeId": node_id})),
+                &self.session_id,
+            )
+            .await?;
+
+        // Extract center coordinates from content quad
+        let quad = box_model["model"]["content"]
+            .as_array()
+            .ok_or_else(|| BrowserError::ConnectionFailed("no box model for element".to_string()))?;
+
+        let x = (quad[0].as_f64().unwrap_or(0.0) + quad[4].as_f64().unwrap_or(0.0)) / 2.0;
+        let y = (quad[1].as_f64().unwrap_or(0.0) + quad[5].as_f64().unwrap_or(0.0)) / 2.0;
+
+        // Simulate human-like click: move → press → release
+        for (event_type, ex, ey) in [
+            ("mouseMoved", x - 2.0, y - 1.0),
+            ("mouseMoved", x, y),
+            ("mousePressed", x, y),
+            ("mouseReleased", x, y),
+        ] {
+            self.client
+                .send_command_with_session(
+                    "Input.dispatchMouseEvent",
+                    Some(serde_json::json!({
+                        "type": event_type,
+                        "x": ex,
+                        "y": ey,
+                        "button": "left",
+                        "buttons": if event_type == "mouseReleased" { 0 } else { 1 },
+                        "clickCount": 1,
+                    })),
+                    &self.session_id,
+                )
+                .await?;
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        }
+
+        Ok(())
+    }
+
+    /// Type text into a focused element via Input.insertText (no Runtime.evaluate).
+    pub async fn dom_type(&self, text: &str) -> Result<(), BrowserError> {
+        self.client
+            .send_command_with_session(
+                "Input.insertText",
+                Some(serde_json::json!({"text": text})),
+                &self.session_id,
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Get page title via DOM.getDocument (no Runtime.evaluate).
+    pub async fn dom_get_title(&self) -> Result<String, BrowserError> {
+        let result = self
+            .client
+            .send_command_with_session(
+                "DOM.getDocument",
+                Some(serde_json::json!({"depth": 1})),
+                &self.session_id,
+            )
+            .await?;
+        // Traverse to find <title>
+        if let Some(title) = result["root"]["children"]
+            .as_array()
+            .and_then(|children| {
+                children.iter().find(|c| c["localName"].as_str() == Some("html"))
+            })
+            .and_then(|html| html["children"].as_array())
+            .and_then(|head_body| {
+                head_body.iter().find(|c| c["localName"].as_str() == Some("head"))
+            })
+            .and_then(|head| head["children"].as_array())
+            .and_then(|head_children| {
+                head_children.iter().find(|c| c["localName"].as_str() == Some("title"))
+            })
+            .and_then(|title| title["children"].as_array())
+            .and_then(|title_children| title_children.first())
+            .and_then(|text_node| text_node["nodeValue"].as_str())
+        {
+            return Ok(title.to_string());
+        }
+        Ok(String::new())
+    }
+
+    // ── State-Level Human Behavior Simulation ─────────────────────────────
+    /// Pattern: APT29 / Sandworm — add realistic human timing to evade
+    /// behavioral detection. Wordfence and similar WAFs analyze interaction
+    /// patterns (click timing, mouse movement, typing cadence, scroll behavior)
+    /// to distinguish bots from humans. These methods add randomized jitter.
+
+    /// Click an element with human-like mouse movement (bezier curve to target).
+    pub async fn human_click(&self, selector: &str) -> Result<(), BrowserError> {
+        let node_id = self.dom_query_selector(selector).await?;
+        if node_id == 0 {
+            return Err(BrowserError::ElementNotFound { selector: selector.to_string() });
+        }
+        let box_model = self
+            .client
+            .send_command_with_session(
+                "DOM.getBoxModel",
+                Some(serde_json::json!({"nodeId": node_id})),
+                &self.session_id,
+            )
+            .await?;
+        let quad = box_model["model"]["content"].as_array()
+            .ok_or_else(|| BrowserError::ConnectionFailed("no box model".to_string()))?;
+        let tx = (quad[0].as_f64().unwrap_or(0.0) + quad[4].as_f64().unwrap_or(0.0)) / 2.0;
+        let ty = (quad[1].as_f64().unwrap_or(0.0) + quad[5].as_f64().unwrap_or(0.0)) / 2.0;
+
+        // Move from random start position with jittered steps
+        let sx = 100.0 + (rand_u32() as f64 % 500.0);
+        let sy = 100.0 + (rand_u32() as f64 % 400.0);
+        let steps = 3 + (rand_u32() % 5) as usize;
+        for i in 0..steps {
+            let t = (i + 1) as f64 / steps as f64;
+            let x = sx + (tx - sx) * t + ((rand_u32() as f64 % 10.0) - 5.0);
+            let y = sy + (ty - sy) * t + ((rand_u32() as f64 % 10.0) - 5.0);
+            self.client
+                .send_command_with_session(
+                    "Input.dispatchMouseEvent",
+                    Some(serde_json::json!({
+                        "type": "mouseMoved", "x": x, "y": y,
+                    })),
+                    &self.session_id,
+                ).await?;
+            random_delay(20, 80).await;
+        }
+
+        // Press with natural delay, then release
+        self.client.send_command_with_session("Input.dispatchMouseEvent", Some(serde_json::json!({
+            "type": "mousePressed", "x": tx, "y": ty, "button": "left", "clickCount": 1,
+        })), &self.session_id).await?;
+        random_delay(60, 200).await;
+        self.client.send_command_with_session("Input.dispatchMouseEvent", Some(serde_json::json!({
+            "type": "mouseReleased", "x": tx, "y": ty, "button": "left", "clickCount": 1,
+        })), &self.session_id).await?;
+        Ok(())
+    }
+
+    /// Type text with human-like variable delays between keystrokes.
+    /// Real humans type at 150-400ms per key with occasional longer pauses.
+    pub async fn human_type(&self, selector: &str, text: &str) -> Result<(), BrowserError> {
+        // Focus the element first
+        let node_id = self.dom_query_selector(selector).await?;
+        if node_id == 0 {
+            return Err(BrowserError::ElementNotFound { selector: selector.to_string() });
+        }
+        self.dom_focus(node_id).await?;
+        random_delay(100, 300).await;
+
+        for ch in text.chars() {
+            let key_str = ch.to_string();
+            // Simulate keyDown → char → keyUp with variable timing
+            self.client.send_command_with_session("Input.dispatchKeyEvent", Some(serde_json::json!({
+                "type": "keyDown", "key": key_str, "text": key_str,
+            })), &self.session_id).await?;
+            random_delay(10, 30).await;
+            self.client.send_command_with_session("Input.dispatchKeyEvent", Some(serde_json::json!({
+                "type": "char", "key": key_str, "text": key_str,
+            })), &self.session_id).await?;
+            random_delay(30, 60).await;
+            self.client.send_command_with_session("Input.dispatchKeyEvent", Some(serde_json::json!({
+                "type": "keyUp", "key": key_str,
+            })), &self.session_id).await?;
+
+            // Variable inter-key delay: 80-350ms typical, occasional 500-800ms pause
+            let delay = if rand_u32() % 10 == 0 { 400 + (rand_u32() % 400) } else { 80 + (rand_u32() % 270) };
+            tokio::time::sleep(std::time::Duration::from_millis(delay as u64)).await;
+        }
+        Ok(())
+    }
+
+    /// Scroll with human-like acceleration and deceleration.
+    pub async fn human_scroll(&self, distance: f64) -> Result<(), BrowserError> {
+        let steps = 5 + (rand_u32() % 4) as usize;
+        for i in 0..steps {
+            let t = i as f64 / steps as f64;
+            // Ease-in-out curve
+            let factor = if t < 0.5 { 2.0 * t * t } else { 1.0 - (-2.0 * t + 2.0).powi(2) / 2.0 };
+            let dy = distance * factor / steps as f64;
+            self.client.send_command_with_session("Input.dispatchMouseEvent", Some(serde_json::json!({
+                "type": "mouseWheel", "x": 500.0, "y": 400.0, "deltaX": 0.0, "deltaY": dy,
+            })), &self.session_id).await?;
+            random_delay(20, 60).await;
+        }
+        Ok(())
+    }
+
+    // ── Anti-Detection / Stealth (Phase: auth-bypass) ────────────────────
+
+    /// Run a full human-behavior simulation session over this page.
+    ///
+    /// Delegates to the `BehaviorSimulator` engine (bezier mouse with
+    /// overshoot + micro-correction, gaussian typing cadence, scroll momentum
+    /// with direction reversal, idle micro-jitter, occasional tab-switch).
+    /// Dispatches genuine CDP `Input` events — the same primitives a real
+    /// user produces.
+    pub async fn simulate_human_session(&self) -> Result<(), BrowserError> {
+        let mut sim = super::behavior::BehaviorSimulator::new(
+            self.client.clone(),
+            self.session_id.clone(),
+        );
+        sim.simulate_human_session().await
+    }
+
+    /// Enable Fetch domain interception — allows modifying requests/responses
+    /// at the CDP level before they reach the page. Critical for bypassing
+    /// JS challenges (Wordfence, Cloudflare) by intercepting the challenge
+    /// page response and replacing it with the real content.
+    ///
+    /// When enabled, each matching request triggers a CDP Fetch.requestPaused
+    /// event that must be handled (continue, fulfill, or fail) to proceed.
+    pub async fn enable_request_interception(
+        &self,
+        url_pattern: &str,
+    ) -> Result<(), BrowserError> {
+        self.client
+            .send_command_with_session("Fetch.enable", Some(serde_json::json!({
+                "patterns": [{
+                    "requestStage": "Response",
+                    "resourceType": "Document",
+                    "urlPattern": url_pattern,
+                }],
+                "handleAuthRequests": false,
+            })), &self.session_id)
+            .await?;
+        Ok(())
+    }
+
+    /// Disable Fetch domain interception.
+    pub async fn disable_request_interception(&self) -> Result<(), BrowserError> {
+        self.client
+            .send_command_with_session("Fetch.disable", None, &self.session_id)
+            .await?;
+        Ok(())
+    }
+
+    /// Inject JavaScript that runs in EVERY frame before any other script.
+    /// Uses CDP Page.addScriptToEvaluateOnNewDocument — the same mechanism
+    /// Puppeteer uses for page.evaluateOnNewDocument().
+    ///
+    /// This is the KEY technique for bypassing bot detection (Wordfence,
+    /// Cloudflare, Datadome, etc.) because the injected script runs BEFORE
+    /// the challenge/detection scripts.
+    ///
+    /// Returns a script identifier that can be used to remove the script later.
+    pub async fn add_init_script(&self, script: &str) -> Result<String, BrowserError> {
+        let result = self
+            .client
+            .send_command_with_session(
+                "Page.addScriptToEvaluateOnNewDocument",
+                Some(serde_json::json!({
+                    "source": script,
+                    "runImmediately": true
+                })),
+                &self.session_id,
+            )
+            .await?;
+        Ok(result
+            .get("identifier")
+            .and_then(|v| v.as_str())
+            .unwrap_or("unknown")
+            .to_string())
+    }
+
+    /// Apply standard anti-detection evasions to bypass bot detection.
+    /// Injects scripts that:
+    /// - Hide navigator.webdriver flag
+    /// - Fake navigator.plugins length
+    /// - Override chrome.runtime (headless detection vector)
+    /// - Patch permissions API
+    /// - Fix WebGL vendor renderer strings
+    pub async fn apply_stealth_evasions(&self) -> Result<(), BrowserError> {
+        let evasions = r#"
+// Hide webdriver flag — this is the #1 detection vector
+Object.defineProperty(navigator, 'webdriver', {get: () => undefined});
+
+// Fake plugins — headless Chrome has 0 plugins, real Chrome has 5+
+Object.defineProperty(navigator, 'plugins', {
+    get: () => {
+        const plugins = [
+            {name: 'Chrome PDF Plugin', filename: 'internal-pdf-viewer', description: 'Portable Document Format'},
+            {name: 'Chrome PDF Viewer', filename: 'mhjfbmdgcfjbbpaeojofohoefgiehjai', description: ''},
+            {name: 'Native Client', filename: 'internal-nacl-plugin', description: ''},
+            {name: 'Widevine Content Decryption Module', filename: 'widevinecdmadapter.dll', description: 'Widevine Content Decryption Module'},
+            {name: 'Microsoft Edge PDF Viewer', filename: 'mhjfbmdgcfjbbpaeojofohoefgiehjai', description: ''},
+        ];
+        plugins.item = (i) => plugins[i] || null;
+        plugins.namedItem = (name) => plugins.find(p => p.name === name) || null;
+        plugins.refresh = () => {};
+        Object.setPrototypeOf(plugins, PluginArray.prototype);
+        return plugins;
+    }
+});
+
+// Fix languages — headless often returns empty
+Object.defineProperty(navigator, 'languages', {get: () => ['en-US', 'en']});
+
+// Fix hardware concurrency
+Object.defineProperty(navigator, 'hardwareConcurrency', {get: () => 8});
+
+// Fix device memory
+Object.defineProperty(navigator, 'deviceMemory', {get: () => 8});
+
+// Override permissions API
+const originalQuery = window.navigator.permissions?.query;
+if (originalQuery) {
+    window.navigator.permissions.query = (parameters) => (
+        parameters.name === 'notifications' ?
+        Promise.resolve({state: Notification.permission}) :
+        originalQuery(parameters)
+    );
+}
+
+// Hide Chrome automation extension
+Object.defineProperty(document, 'hidden', {get: () => false});
+Object.defineProperty(document, 'visibilityState', {get: () => 'visible'});
+
+// Fix WebGL vendor strings (headless shows different values)
+const getParameter = WebGLRenderingContext.prototype.getParameter;
+WebGLRenderingContext.prototype.getParameter = function(parameter) {
+    if (parameter === 37445) return 'Intel Inc.';
+    if (parameter === 37446) return 'Intel Iris OpenGL Engine';
+    return getParameter.call(this, parameter);
+};
+"#;
+        self.add_init_script(evasions).await?;
+        Ok(())
+    }
+
+    /// Remove a previously injected initialization script by identifier.
+    pub async fn remove_init_script(&self, identifier: &str) -> Result<(), BrowserError> {
+        self.client
+            .send_command_with_session(
+                "Page.removeScriptToEvaluateOnNewDocument",
+                Some(serde_json::json!({"identifier": identifier})),
+                &self.session_id,
+            )
+            .await?;
+        Ok(())
+    }
+
+    // ── APT-Grade Cookie Farm ────────────────────────────────────────────
+    /// Persist cookies to disk for cross-session replay. APT groups maintain
+    /// access for months by storing session cookies in cookie jars.
+    /// Format: JSON array of {name, value, domain, path, expires, ...}
+    pub async fn save_cookies_to_file(&self, file_path: &str) -> Result<(), BrowserError> {
+        let cookies = self.get_cookies().await?;
+        let json = serde_json::to_string_pretty(&cookies).unwrap_or_default();
+        std::fs::write(file_path, json)
+            .map_err(|e| BrowserError::ConnectionFailed(format!("cookie save failed: {e}")))?;
+        Ok(())
+    }
+
+    /// Load cookies from a previously saved cookie jar and inject them.
+    /// This is how APT groups maintain persistent access across sessions.
+    pub async fn load_cookies_from_file(
+        &self,
+        file_path: &str,
+        url_for_context: &str,
+    ) -> Result<(), BrowserError> {
+        let json = std::fs::read_to_string(file_path)
+            .map_err(|e| BrowserError::ConnectionFailed(format!("cookie load failed: {e}")))?;
+
+        let cookies: Vec<super::session::CdpCookie> = serde_json::from_str(&json)
+            .map_err(|e| BrowserError::ConnectionFailed(format!("cookie parse failed: {e}")))?;
+
+        let domain = url_for_context
+            .trim_start_matches("https://")
+            .trim_start_matches("http://")
+            .split('/')
+            .next()
+            .unwrap_or(url_for_context);
+
+        for cookie in &cookies {
+            self.client
+                .send_command_with_session(
+                    "Network.setCookie",
+                    Some(serde_json::json!({
+                        "name": cookie.name,
+                        "value": cookie.value,
+                        "domain": cookie.domain,
+                        "url": url_for_context,
+                        "path": cookie.path,
+                        "httpOnly": cookie.http_only,
+                        "secure": cookie.secure,
+                        "sameSite": cookie.same_site,
+                    })),
+                    &self.session_id,
+                )
+                .await?;
+        }
+        Ok(())
+    }
+
+    // ── Cookie Session Bridge (Phase: auth-bypass) ────────────────────────
+
+    /// Inject cookies via CDP Network.setCookie. Sets cookies BEFORE navigation
+    /// so that WAF challenges (Wordfence, Cloudflare) see them and skip the
+    /// challenge. Accepts cookie strings like "name=value; name2=value2".
+    /// The domain is extracted from url_for_context (e.g., "https://ghraonline.com").
+    pub async fn inject_cookies(
+        &self,
+        cookie_str: &str,
+        url_for_context: &str,
+    ) -> Result<(), BrowserError> {
+        let domain = url_for_context
+            .trim_start_matches("https://")
+            .trim_start_matches("http://")
+            .split('/')
+            .next()
+            .unwrap_or(url_for_context);
+
+        for cookie in cookie_str.split(';') {
+            let cookie = cookie.trim();
+            if cookie.is_empty() || !cookie.contains('=') {
+                continue;
+            }
+            let mut parts = cookie.splitn(2, '=');
+            let name = parts.next().unwrap_or("").trim();
+            let value = parts.next().unwrap_or("").trim();
+
+            self.client
+                .send_command_with_session(
+                    "Network.setCookie",
+                    Some(serde_json::json!({
+                        "name": name,
+                        "value": value,
+                        "domain": domain,
+                        "url": url_for_context,
+                        "path": "/",
+                        "httpOnly": false,
+                        "secure": true,
+                        "sameSite": "Lax",
+                    })),
+                    &self.session_id,
+                )
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Retrieve all cookies from the browser context via CDP Network.getCookies.
+    pub async fn get_cookies(&self) -> Result<Vec<super::session::CdpCookie>, BrowserError> {
+        super::session::get_cookies(&self.client, &self.session_id).await
+    }
+
+    /// Generate a Cookie header string from browser cookies for a given URL.
+    pub async fn cookie_string(&self, url: &str) -> Result<String, BrowserError> {
+        let cookies = self.get_cookies().await?;
+        let domain = extract_domain_from_url(url);
+        let relevant: Vec<String> = cookies
+            .iter()
+            .filter(|c| {
+                c.domain == domain
+                    || c.domain == format!(".{domain}")
+                    || domain.ends_with(&c.domain.trim_start_matches('.'))
+            })
+            .map(|c| format!("{}={}", c.name, c.value))
+            .collect();
+        Ok(relevant.join("; "))
+    }
+
+    /// Set cookies from a Cookie header string into the browser.
+    pub async fn set_cookies_from_header(
+        &self,
+        cookie_header: &str,
+        domain: &str,
+        path: &str,
+    ) -> Result<(), BrowserError> {
+        let cookies: Vec<super::session::CdpCookie> = cookie_header
+            .split(';')
+            .filter_map(|pair| {
+                let pair = pair.trim();
+                if pair.is_empty() {
+                    return None;
+                }
+                let mut parts = pair.splitn(2, '=');
+                let name = parts.next()?.trim().to_string();
+                let value = parts.next().unwrap_or("").trim().to_string();
+                if name.is_empty() {
+                    return None;
+                }
+                Some(super::session::CdpCookie {
+                    name,
+                    value,
+                    domain: domain.to_string(),
+                    path: path.to_string(),
+                    expires: 0.0,
+                    http_only: false,
+                    secure: false,
+                    same_site: "Lax".to_string(),
+                    size: None,
+                })
+            })
+            .collect();
+
+        if !cookies.is_empty() {
+            super::session::set_cookies(&self.client, &self.session_id, &cookies).await?;
+        }
+        Ok(())
+    }
+
+    /// Make an authenticated HTTP GET using the browser's cookies (cookie bridge).
+    pub async fn authenticated_get(&self, url: &str) -> Result<(u16, String), BrowserError> {
+        self.authenticated_request(url, "GET", "").await
+    }
+
+    /// Core cookie bridge: HTTP request with browser cookies injected as Cookie header.
+    pub async fn authenticated_request(
+        &self,
+        url: &str,
+        method: &str,
+        body: &str,
+    ) -> Result<(u16, String), BrowserError> {
+        let cookie_header = self.cookie_string(url).await?;
+
+        let agent = ureq::Agent::new_with_defaults();
+
+        let response = match method.to_uppercase().as_str() {
+            "GET" => agent
+                .get(url)
+                .header(
+                    "User-Agent",
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                )
+                .header("Accept", "*/*")
+                .header("Cookie", &cookie_header)
+                .header("X-Requested-With", "XMLHttpRequest")
+                .call(),
+            "POST" => agent
+                .post(url)
+                .header(
+                    "User-Agent",
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                )
+                .header("Accept", "*/*")
+                .header("Cookie", &cookie_header)
+                .header("X-Requested-With", "XMLHttpRequest")
+                .send(body.as_bytes()),
+            other => {
+                return Err(BrowserError::CdpError {
+                    code: -1,
+                    message: format!("unsupported HTTP method: {other}"),
+                });
+            }
+        };
+
+        let response = response.map_err(|e| BrowserError::CdpError {
+            code: -1,
+            message: format!("HTTP request failed: {e}"),
+        })?;
+
+        let status = response.status().as_u16();
+        let body = response
+            .into_body()
+            .read_to_string()
+            .map_err(|e| BrowserError::CdpError {
+                code: -1,
+                message: format!("failed to read response body: {e}"),
+            })?;
+
+        Ok((status, body))
+    }
 }
 
 /// Extract a string value from a Runtime.evaluate result.
@@ -1773,6 +2851,14 @@ pub(crate) fn escape_js_string(s: &str) -> String {
         .replace('\'', "\\'")
         .replace('\n', "\\n")
         .replace('\r', "\\r")
+}
+
+/// Extract the domain from a URL for cookie matching.
+fn extract_domain_from_url(url: &str) -> String {
+    url::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.to_string()))
+        .unwrap_or_else(|| url.to_string())
 }
 
 #[cfg(test)]

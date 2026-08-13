@@ -20,6 +20,9 @@ fn make_manifest(name: &str, version: &str, deps: Vec<(&str, &str)>) -> Manifest
         license: None,
         dependencies,
         workspace: None,
+        licenses: None,
+        policy: None,
+        registries: Vec::new(),
     }
 }
 

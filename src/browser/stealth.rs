@@ -392,16 +392,33 @@ pub fn canvas_evasion_script(profile: &StealthProfile) -> String {
     format!(
         r#"
 (() => {{
-    // Deterministic PRNG (xorshift64)
-    let seed = {seed}n;
-    function xorshift() {{
-        seed ^= seed << 13n;
-        seed ^= seed >> 7n;
-        seed ^= seed << 17n;
-        return Number((seed < 0n ? -seed : seed) % 1000000n) / 1000000.0;
+    // STABLE-PER-READ noise: the PRNG is never advanced across calls. Instead,
+    // noise is a PURE function of (canvas content hash, per-profile seed), so
+    // two toDataURL() reads of an unchanged canvas return IDENTICAL bytes
+    // (a stateful PRNG that changes the image on every read is a detector tell).
+    const TALLOW_SEED = {seed}n;
+
+    // FNV-1a hash of the sampled content -> 32-bit. Deterministic.
+    function __tallowHash(buf) {{
+        let h = 0x811c9dc5;
+        for (let i = 0; i < buf.length; i++) {{
+            h ^= buf[i];
+            h = Math.imul(h, 0x01000193);
+        }}
+        return h >>> 0;
     }}
 
-    // Override toDataURL to add imperceptible noise
+    // Pure PRNG seeded from a 32-bit value; same seed -> same stream.
+    function __tallowRng(a) {{
+        return function() {{
+            a |= 0; a = a + 0x6D2B79F5 | 0;
+            let t = Math.imul(a ^ a >>> 15, 1 | a);
+            t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+            return ((t ^ t >>> 14) >>> 0) / 4294967296;
+        }};
+    }}
+
+    // Override toDataURL to add imperceptible, content-keyed noise
     const origToDataURL = HTMLCanvasElement.prototype.toDataURL;
     HTMLCanvasElement.prototype.toDataURL = function(type, quality) {{
         try {{
@@ -410,8 +427,11 @@ pub fn canvas_evasion_script(profile: &StealthProfile) -> String {
                 const w = this.width, h = this.height;
                 if (w > 0 && h > 0) {{
                     const imgData = ctx.getImageData(0, 0, Math.min(w, 16), Math.min(h, 16));
+                    // Content-hash XOR per-profile seed -> SAME noise on every read.
+                    const key = (__tallowHash(imgData.data) ^ Number(TALLOW_SEED)) >>> 0;
+                    const rng = __tallowRng(key);
                     for (let i = 0; i < imgData.data.length; i += 4) {{
-                        imgData.data[i] = (imgData.data[i] + (xorshift() > 0.5 ? 1 : -1)) & 0xFF;
+                        imgData.data[i] = (imgData.data[i] + (rng() > 0.5 ? 1 : -1)) & 0xFF;
                     }}
                     ctx.putImageData(imgData, 0, 0);
                 }}
@@ -540,10 +560,12 @@ pub async fn inject_stealth_scripts(
         client
             .send_command_with_session(
                 "Page.addScriptToEvaluateOnNewDocument",
+                // Inject into the MAIN world (omit `worldName`) so that
+                // page fingerprinters (FingerprintJS, DataDome, PX, Akamai)
+                // actually observe the overrides. Isolated-world injection
+                // leaves main-world probes unpatched.
                 Some(json!({
                     "source": source,
-                    "worldName": "tallow-stealth",
-                    "includeCommandLineAPI": false,
                 })),
                 session_id,
             )
@@ -561,8 +583,6 @@ pub async fn inject_stealth_scripts(
             "Page.addScriptToEvaluateOnNewDocument",
             Some(json!({
                 "source": v2_script,
-                "worldName": "tallow-stealth",
-                "includeCommandLineAPI": false,
             })),
             session_id,
         )
@@ -570,6 +590,24 @@ pub async fn inject_stealth_scripts(
         .map_err(|e| BrowserError::CdpError {
             code: -1,
             message: format!("failed to inject stealth v2 script: {}", e),
+        })?;
+
+    // ── Stealth V3: advanced anti-detection (toString cloaking, Error.stack
+    //    sanitization, $cdc_/CDP leak cleanup, perf-entry filtering, hasFocus,
+    //    Notification permission) — targets DataDome/CreepJS/FingerprintJS ──
+    let v3_script = super::stealth_v3::stealth_v3_script(profile);
+    client
+        .send_command_with_session(
+            "Page.addScriptToEvaluateOnNewDocument",
+            Some(json!({
+                "source": v3_script,
+            })),
+            session_id,
+        )
+        .await
+        .map_err(|e| BrowserError::CdpError {
+            code: -1,
+            message: format!("failed to inject stealth v3 script: {}", e),
         })?;
 
     Ok(())
@@ -841,14 +879,43 @@ mod tests {
     }
 
     #[test]
-    fn canvas_evasion_contains_xorshift_and_webgl() {
+    fn canvas_evasion_contains_content_keyed_rng_and_webgl() {
         let p = StealthProfile::chrome_windows();
         let script = canvas_evasion_script(&p);
-        assert!(script.contains("xorshift"), "should contain PRNG");
+        // Noise must be keyed on a content hash + profile seed, NOT a stateful
+        // PRNG that advances per call (stateful noise is a detector tell).
+        assert!(script.contains("__tallowHash"), "should hash canvas content");
+        assert!(script.contains("__tallowRng"), "should contain pure PRNG");
         assert!(script.contains("toDataURL"), "should override toDataURL");
         assert!(script.contains("NVIDIA"), "should contain WebGL renderer");
         assert!(script.contains("0x1F00"), "should check WebGL VENDOR param");
         assert!(script.contains("0x9246"), "should check UNMASKED_RENDERER param");
+    }
+
+    #[test]
+    fn canvas_noise_is_stable_per_read() {
+        // Two toDataURL() calls on the same canvas must produce identical bytes.
+        // Because noise is a pure function of (content hash, per-profile seed),
+        // the emitted override re-derives the SAME key on every read instead of
+        // advancing a shared RNG. Assert the script derives its PRNG seed from a
+        // content hash XOR the profile seed (stable), not from a mutable counter.
+        let p = StealthProfile::chrome_windows();
+        let script = canvas_evasion_script(&p);
+        // The key is recomputed from the sampled content each call -> identical
+        // noise on every read of an unchanged canvas.
+        assert!(
+            script.contains("__tallowHash(imgData.data)"),
+            "noise key must be a pure function of canvas content"
+        );
+        assert!(
+            script.contains("__tallowHash(imgData.data) ^ Number(TALLOW_SEED)"),
+            "noise key must fold in the per-profile seed"
+        );
+        // Reject the old stateful design: a mutable seed advanced on every call.
+        assert!(
+            !script.contains("seed ^= seed << 13n"),
+            "must not use a stateful xorshift advanced per read"
+        );
     }
 
     #[test]

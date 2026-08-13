@@ -106,6 +106,119 @@ impl Page {
     fn scroll_to_bottom(self) -> Result<()> {
         // Runtime: evaluates window.scrollTo(0, document.body.scrollHeight) via CDP
     }
+
+    // ── Cookie Session Bridge ──
+
+    /// Extract all browser cookies via CDP Network.getCookies.
+    /// Returns an array of CdpCookie structs.
+    fn get_cookies(self) -> Result<[]CdpCookie> {
+        // Runtime: CDP Network.getCookies → Vec<CdpCookie>
+    }
+
+    /// Generate a Cookie header string for the given URL from the browser's cookie jar.
+    /// Filters cookies by domain match, returns "name=value; name2=value2".
+    fn cookie_string(self, url: String) -> Result<String> {
+        // Runtime: get_cookies() → domain filter → join
+    }
+
+    /// Set cookies in the browser from a Cookie header string.
+    /// domain: the domain to set cookies for (e.g. "ghraonline.com")
+    /// path: the cookie path (default "/")
+    fn set_cookies_from_header(self, header: String, domain: String, path: String = "/") -> Result<()> {
+        // Runtime: parse header → CdpCookie → Network.setCookie
+    }
+
+    /// Make an authenticated HTTP GET request using browser cookies.
+    /// Extracts cookies from the browser and sends via ureq with Cookie header.
+    /// Returns {status: Int, body: String}.
+    fn authenticated_get(self, url: String) -> Result<AuthenticatedResponse> {
+        // Runtime: cookie_string() → ureq GET with Cookie header
+    }
+
+    /// Make an authenticated HTTP request with browser cookies.
+    /// method: "GET", "POST", etc. body: request body string.
+    /// Returns {status: Int, body: String}.
+    fn authenticated_request(self, url: String, method: String = "GET", body: String = "") -> Result<AuthenticatedResponse> {
+        // Runtime: cookie_string() → ureq with Cookie header
+    }
+}
+
+/// A CDP cookie as returned by Page.get_cookies().
+struct CdpCookie {
+    name:      String,
+    value:     String,
+    domain:    String,
+    path:      String,
+    expires:   Float,
+    http_only: Bool,
+    secure:    Bool,
+    same_site: String,
+}
+
+/// Response from an authenticated HTTP request.
+struct AuthenticatedResponse {
+    status: Int,
+    body:   String,
+}
+
+// ── Wordfence Bypass ──
+
+/// Check if the current page is a Wordfence JS challenge page ("One moment, please...").
+fn page_is_wordfence_challenge(self) -> Result<Bool> {
+    // Runtime: checks document.title for "One moment, please..."
+}
+
+/// Bypass the Wordfence JS challenge on the current page.
+/// Executes the challenge JS and waits for auto-redirect.
+/// Returns the final URL after bypass.
+fn page_bypass_wordfence(self) -> Result<String> {
+    // Runtime: executes WF JS challenge, waits for redirect
+}
+
+/// Navigate to a URL automatically bypassing Wordfence if encountered.
+/// Combines page.goto() + wordfence detection + auto-bypass.
+fn page_navigate_bypass_wordfence(self, url: String) -> Result<String> {
+    // Runtime: navigate → detect WF → bypass → return final URL
+}
+
+// ── WordPress Auth Automation ──
+
+/// Extract the WordPress REST API nonce (wp_rest) from the current page.
+/// Returns nil if not found (not logged in, or not an admin page).
+fn page_wp_extract_rest_nonce(self) -> Result<WpNonce?> {
+    // Runtime: evaluates wpApiSettings.nonce, hidden _wpnonce fields
+}
+
+/// Check if the browser is currently logged into WordPress.
+/// Detects admin bar, logged-in body class, or logout links.
+fn page_wp_is_logged_in(self) -> Result<Bool> {
+    // Runtime: checks for #wpadminbar, .logged-in, logout links
+}
+
+/// Attempt WordPress login via wp-login.php form.
+/// Navigates to login page, fills form, submits, detects outcome.
+/// Returns LoginResult with status: "success", "2fa_required", "failed", or "unknown".
+fn page_wp_login(self, username: String, password: String) -> Result<LoginResult> {
+    // Runtime: full wp-login.php flow → detect 2FA/success/failure
+}
+
+/// Extract ALL WordPress nonces from the current page.
+/// Returns array of WpNonce structs (REST, admin, etc.).
+fn page_wp_extract_all_nonces(self) -> Result<[]WpNonce> {
+    // Runtime: evaluates all nonce sources on page
+}
+
+/// A WordPress nonce extracted from a page.
+struct WpNonce {
+    value:  String,
+    source: String,
+    action: String,
+}
+
+/// Result of a WordPress login attempt.
+struct LoginResult {
+    status: String,
+    detail: String,
 }
 
 /// Navigation result returned by page.goto() and page.navigate().

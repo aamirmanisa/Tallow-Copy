@@ -66,6 +66,9 @@ pub struct PoolConfig {
     pub browser_config: BrowserConfig,
     /// Proxy URLs for IPPool-style routing (empty = no proxy).
     pub proxies: Vec<String>,
+    /// Optional ProxyPool (Layer 4, tiered rotation). When set, it takes
+    /// priority over the static `proxies` list (Layer 1) in `proxy_for_index`.
+    pub proxy_pool: Option<Arc<std::sync::Mutex<super::proxy::ProxyPool>>>,
     /// Route browser traffic through Tor (default: false).
     pub tor_enabled: bool,
     /// Number of Tor instances to spawn for pool rotation (default: 1).
@@ -81,9 +84,94 @@ impl Default for PoolConfig {
             max_tasks_per_instance: 100,
             browser_config: BrowserConfig::default(),
             proxies: Vec::new(),
+            proxy_pool: None,
             tor_enabled: false,
             tor_instances: 1,
             recycle_on_release: true,
+        }
+    }
+}
+
+/// A point-in-time load signal consumed by [`BrowserPool::autoscale`].
+///
+/// Values are supplied by the caller (typically the scheduler/worker on a
+/// tick). CPU and memory headroom are ratios in `[0.0, 1.0]` where `1.0`
+/// means fully idle/sufficient and `0.0` means saturated. Pass `f32::NAN`
+/// to indicate headroom that could not be measured; autoscaling treats an
+/// unknown headroom as *sufficient* so it never stalls growth on a probe
+/// failure.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LoadSignal {
+    /// Number of jobs waiting in the queue (backlog depth).
+    pub queue_depth: u32,
+    /// Number of currently in-flight (active) browser instances.
+    pub in_flight: u32,
+    /// Available CPU headroom as a ratio in `[0.0, 1.0]` (NaN = unknown).
+    pub cpu_headroom: f32,
+    /// Available memory headroom as a ratio in `[0.0, 1.0]` (NaN = unknown).
+    pub mem_headroom: f32,
+}
+
+impl Default for LoadSignal {
+    fn default() -> Self {
+        Self {
+            queue_depth: 0,
+            in_flight: 0,
+            cpu_headroom: f32::NAN,
+            mem_headroom: f32::NAN,
+        }
+    }
+}
+
+/// Scaling policy for CPU/memory-aware browser-pool autoscaling
+/// (a Crawlee `AutoscaledPool`-style policy).
+///
+/// Autoscaling is **disabled by default**: when [`Self::enabled`] is `false`
+/// the pool falls back to the fixed [`PoolConfig::max_size`] capacity exactly
+/// as before. When enabled, the pool grows toward [`Self::autoscale_max`]
+/// (never past the hard [`Self::hard_cap`]) when demand is high **and** the
+/// host has sufficient CPU/memory headroom, and shrinks toward [`Self::min_size`]
+/// when demand is low. The decision logic mirrors `perf_engine::AdaptiveConcurrency`
+/// (AIMD): additive increase in steps, multiplicative decrease by a factor.
+#[derive(Debug, Clone)]
+pub struct ScalingPolicy {
+    /// Enable dynamic scaling (default: false — fixed `max_size`).
+    pub enabled: bool,
+    /// Lower bound the pool never shrinks below (default: 1).
+    pub min_size: usize,
+    /// Largest size autoscaling may grow to. Must be `<= hard_cap`.
+    pub autoscale_max: usize,
+    /// Absolute hard ceiling on pool size. Must be `>= autoscale_max`.
+    pub hard_cap: usize,
+    /// Demand ratio (`(in_flight + queue_depth) / target_size`) at or above
+    /// which the pool grows (AIMD additive-increase trigger).
+    pub scale_up_threshold: f32,
+    /// Demand ratio at or below which the pool shrinks (AIMD decrease trigger).
+    pub scale_down_threshold: f32,
+    /// CPU headroom ratio required to allow a scale-up (default: 0.25).
+    pub cpu_headroom_ratio: f32,
+    /// Memory headroom ratio required to allow a scale-up (default: 0.15).
+    pub mem_headroom_ratio: f32,
+    /// Instances added per scale-up step (AIMD additive-increase step).
+    pub increase_step: usize,
+    /// Factor applied to the target size on scale-down (AIMD multiplicative
+    /// decrease factor; e.g. 0.5 halves the target each idle tick).
+    pub decrease_factor: f64,
+}
+
+impl Default for ScalingPolicy {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            min_size: 1,
+            autoscale_max: 8,
+            hard_cap: 16,
+            scale_up_threshold: 0.8,
+            scale_down_threshold: 0.2,
+            cpu_headroom_ratio: 0.25,
+            mem_headroom_ratio: 0.15,
+            increase_step: 1,
+            decrease_factor: 0.5,
         }
     }
 }
@@ -172,6 +260,11 @@ pub struct BrowserPool {
     instances: Arc<Mutex<Vec<Option<PooledBrowser>>>>,
     semaphore: Arc<Semaphore>,
     stats: Arc<PoolStats>,
+    /// Autoscaling policy. `None` (default) keeps the fixed `max_size`.
+    scaling: Option<ScalingPolicy>,
+    /// Current desired pool size when autoscaling is enabled; otherwise equals
+    /// `max_size`. Atomic so `scale_up`/`scale_down` can be driven from any task.
+    target_size: Arc<AtomicU32>,
 }
 
 impl fmt::Debug for BrowserPool {
@@ -206,7 +299,26 @@ impl BrowserPool {
             instances: Arc::new(Mutex::new(instances)),
             semaphore: Arc::new(Semaphore::new(max_size)),
             stats: Arc::new(PoolStats::new()),
+            scaling: None,
+            target_size: Arc::new(AtomicU32::new(max_size as u32)),
         })
+    }
+
+    /// Enable autoscaling with `policy` for this pool (builder-style).
+    ///
+    /// When `policy.enabled` is `true` the pool's target size is set to
+    /// `policy.min_size` and [`Self::autoscale`] / [`Self::scale_up`] can grow
+    /// it beyond `max_size` (up to `hard_cap`). When disabled the pool keeps
+    /// its fixed `max_size` fallback.
+    pub fn with_scaling(mut self, policy: ScalingPolicy) -> Self {
+        let target = if policy.enabled {
+            policy.min_size.max(1) as u32
+        } else {
+            self.config.max_size as u32
+        };
+        self.scaling = Some(policy);
+        self.target_size.store(target, Ordering::Relaxed);
+        self
     }
 
     /// Acquire a browser instance from the pool.
@@ -283,6 +395,18 @@ impl BrowserPool {
         // No idle instance found -- find an empty slot and launch a new browser
         let empty_index = instances.iter().position(|slot| slot.is_none());
         if let Some(idx) = empty_index {
+            // Autoscaling backpressure: when enabled, do not launch beyond the
+            // current target size. High demand is met by raising the target via
+            // `autoscale()` (driven by the scheduler on a tick), not by
+            // blowing past `target_size`. Returns `PoolExhausted` as the
+            // backpressure signal so callers can trigger a scale-up and retry.
+            if self.is_scaling_enabled() {
+                let live = instances.iter().filter(|s| s.is_some()).count();
+                let target = self.target_size.load(Ordering::Relaxed) as usize;
+                if live >= target && target < self.hard_cap() {
+                    return Err(BrowserError::PoolExhausted);
+                }
+            }
             let new_inst = self.launch_instance(idx).await?;
             let handle = PoolHandle {
                 client: new_inst.client.clone(),
@@ -419,6 +543,147 @@ impl BrowserPool {
         }
     }
 
+    /// Returns `true` when autoscaling is enabled for this pool.
+    pub fn is_scaling_enabled(&self) -> bool {
+        self.scaling.as_ref().map(|s| s.enabled).unwrap_or(false)
+    }
+
+    /// Absolute hard ceiling on pool size. With autoscaling disabled this is
+    /// the fixed [`PoolConfig::max_size`].
+    pub fn hard_cap(&self) -> usize {
+        match &self.scaling {
+            Some(p) if p.enabled => p.hard_cap,
+            _ => self.config.max_size,
+        }
+    }
+
+    /// Lower bound the pool never shrinks below (autoscaling only).
+    pub fn min_size(&self) -> usize {
+        match &self.scaling {
+            Some(p) if p.enabled => p.min_size.max(1),
+            _ => self.config.max_size,
+        }
+    }
+
+    /// Largest size autoscaling may grow to (autoscaling only).
+    pub fn autoscale_max(&self) -> usize {
+        match &self.scaling {
+            Some(p) if p.enabled => p.autoscale_max.min(p.hard_cap),
+            _ => self.config.max_size,
+        }
+    }
+
+    /// Current target pool size (equals `max_size` when autoscaling is off).
+    pub fn target_size(&self) -> usize {
+        self.target_size.load(Ordering::Relaxed) as usize
+    }
+
+    /// Number of currently materialized (launched) browser instances.
+    ///
+    /// Public introspection helper; internal scale logic computes the live
+    /// count inline to avoid double-locking the instance mutex.
+    #[allow(dead_code)]
+    async fn live_count(&self) -> usize {
+        let instances = self.instances.lock().await;
+        instances.iter().filter(|s| s.is_some()).count()
+    }
+
+    /// Grow the pool by `step` instances, up to `autoscale_max`/`hard_cap`.
+    ///
+    /// Grows the instance vector and semaphore capacity so [`Self::acquire`]
+    /// can launch more browsers. Returns the new target size. No-op (returns
+    /// current target) when autoscaling is disabled — the fixed `max_size`
+    /// fallback applies.
+    pub async fn scale_up(&self, step: usize) -> usize {
+        let cap = self.autoscale_max();
+        let current = self.target_size.load(Ordering::Relaxed) as usize;
+        let next = current.saturating_add(step).min(cap);
+        if next <= current {
+            return current;
+        }
+        let added = next - current;
+
+        let mut instances = self.instances.lock().await;
+        self.semaphore.add_permits(added);
+        for _ in 0..added {
+            instances.push(None);
+        }
+        self.target_size.store(next as u32, Ordering::Relaxed);
+        next
+    }
+
+    /// Shrink the pool toward `min_size` by a multiplicative `factor`,
+    /// killing idle instances first (active instances are never interrupted).
+    ///
+    /// Returns the new target size. No-op when autoscaling is disabled.
+    pub async fn scale_down(&self, factor: f64) -> usize {
+        let min_size = self.min_size();
+        let current = self.target_size.load(Ordering::Relaxed) as usize;
+        let mut next = ((current as f64) * factor).floor() as usize;
+        if next < min_size {
+            next = min_size;
+        }
+        if next >= current {
+            return current;
+        }
+
+        let mut instances = self.instances.lock().await;
+        let mut live = instances.iter().filter(|s| s.is_some()).count();
+        // Kill idle instances (from the tail) until the live count <= target.
+        for slot in instances.iter_mut().rev() {
+            if live <= next {
+                break;
+            }
+            if let Some(inst) = slot {
+                if inst.state == BrowserState::Idle {
+                    inst.process.kill();
+                    *slot = None;
+                    self.stats.idle.fetch_sub(1, Ordering::Relaxed);
+                    live -= 1;
+                }
+            }
+        }
+        self.target_size.store(next as u32, Ordering::Relaxed);
+        next
+    }
+
+    /// Inspect a [`LoadSignal`] and grow or shrink the pool toward the target.
+    ///
+    /// Growth is gated on **both** high demand **and** sufficient CPU/memory
+    /// headroom; the pool never exceeds `autoscale_max`/`hard_cap`. Shrinking
+    /// drives the pool toward `min_size` when demand is low. Decision logic
+    /// mirrors `perf_engine::AdaptiveConcurrency` (AIMD): additive increase in
+    /// steps, multiplicative decrease by a factor. Returns the new target size.
+    ///
+    /// No-op when autoscaling is disabled (returns the fixed target).
+    pub async fn autoscale(&self, load: LoadSignal) -> usize {
+        let Some(policy) = self.scaling.clone() else {
+            return self.target_size.load(Ordering::Relaxed) as usize;
+        };
+        if !policy.enabled {
+            return self.target_size.load(Ordering::Relaxed) as usize;
+        }
+
+        let current = self.target_size.load(Ordering::Relaxed) as usize;
+        let demand = load.in_flight.saturating_add(load.queue_depth) as f32;
+        let demand_ratio = demand / current.max(1) as f32;
+
+        // Unknown headroom (NaN) is treated as *sufficient* so a probe failure
+        // never stalls growth; only a measured deficit blocks scale-up.
+        let cpu_ok =
+            load.cpu_headroom.is_nan() || load.cpu_headroom >= policy.cpu_headroom_ratio;
+        let mem_ok =
+            load.mem_headroom.is_nan() || load.mem_headroom >= policy.mem_headroom_ratio;
+
+        if demand_ratio >= policy.scale_up_threshold && cpu_ok && mem_ok && current < policy.autoscale_max {
+            self.scale_up(policy.increase_step).await
+        } else if demand_ratio <= policy.scale_down_threshold && current > policy.min_size {
+            self.scale_down(policy.decrease_factor).await
+        } else {
+            current
+        }
+    }
+
     /// Shut down the pool, killing all browser processes.
     pub async fn shutdown(&self) -> Result<(), BrowserError> {
         let mut instances = self.instances.lock().await;
@@ -456,11 +721,29 @@ impl BrowserPool {
     /// Returns `None` if no proxies are configured.
     /// Uses round-robin: `proxies[index % proxies.len()]`.
     pub fn proxy_for_index(&self, index: usize) -> Option<String> {
+        // Layer 4 (ProxyPool, tiered rotation) takes priority over Layer 1
+        // (static proxies). The ProxyPool resolves the best-tier proxy for a
+        // synthetic routing domain; its sticky-session state is guarded by the
+        // std Mutex.
+        if let Some(pool) = &self.config.proxy_pool {
+            if let Ok(mut guard) = pool.lock() {
+                if let Some(entry) = guard.get_proxy("__resolve__") {
+                    return Some(entry.url.clone());
+                }
+            }
+        }
         if self.config.proxies.is_empty() {
             None
         } else {
             Some(self.config.proxies[index % self.config.proxies.len()].clone())
         }
+    }
+
+    /// Async alias for [`Self::proxy_for_index`] — resolves the proxy for an
+    /// instance index, preferring the ProxyPool (Layer 4) over the static list
+    /// (Layer 1). Returns `None` for a direct connection.
+    pub async fn resolve_proxy(&self, index: usize) -> Option<String> {
+        self.proxy_for_index(index)
     }
 
     /// Return the proxy assignment for each occupied instance slot.
@@ -596,9 +879,228 @@ impl BrowserPool {
     }
 }
 
+/// Best-effort sample of the host's current CPU and memory headroom.
+///
+/// Reads Linux `/proc/stat` and `/proc/meminfo`. Returns `(cpu, mem)` ratios
+/// in `[0.0, 1.0]` (`1.0` = fully idle / plenty of memory). Either (or both)
+/// may be `None` when the host doesn't expose procfs (non-Linux) or on parse
+/// failure — callers should treat `None` as "unknown = sufficient" so a probe
+/// failure never stalls autoscaling.
+pub fn system_headroom() -> (Option<f32>, Option<f32>) {
+    (read_cpu_headroom(), read_mem_headroom())
+}
+
+/// Fraction of the CPU that is idle (from `/proc/stat`), `None` if unavailable.
+fn read_cpu_headroom() -> Option<f32> {
+    let data = std::fs::read_to_string("/proc/stat").ok()?;
+    let line = data.lines().next()?;
+    let fields: Vec<u64> = line
+        .split_whitespace()
+        .skip(1) // skip the "cpu" label
+        .filter_map(|s| s.parse().ok())
+        .collect();
+    let total: u64 = fields.iter().sum();
+    if total == 0 {
+        return None;
+    }
+    // /proc/stat "cpu" ordering: user nice system idle iowait irq softirq steal ...
+    let idle = fields.get(3).copied().unwrap_or(0) + fields.get(4).copied().unwrap_or(0);
+    Some((idle as f32) / (total as f32))
+}
+
+/// Fraction of memory available (from `/proc/meminfo`), `None` if unavailable.
+fn read_mem_headroom() -> Option<f32> {
+    let data = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let total = parse_meminfo_kb(&data, "MemTotal")?;
+    let avail = parse_meminfo_kb(&data, "MemAvailable")?;
+    if total == 0 {
+        return None;
+    }
+    Some((avail as f32) / (total as f32))
+}
+
+/// Parse a `key: <value> kB` line from `/proc/meminfo`.
+fn parse_meminfo_kb(data: &str, key: &str) -> Option<u64> {
+    for line in data.lines() {
+        if let Some(rest) = line.strip_prefix(key) {
+            let rest = rest.trim_start_matches(':').trim_start();
+            return rest.split_whitespace().next()?.parse().ok();
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn enabled_policy() -> ScalingPolicy {
+        ScalingPolicy {
+            enabled: true,
+            min_size: 1,
+            autoscale_max: 8,
+            hard_cap: 16,
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn test_autoscale_disabled_is_noop() {
+        let pool = BrowserPool::new(PoolConfig::default()).await.unwrap();
+        // Autoscaling disabled by default: fixed max_size fallback.
+        assert_eq!(pool.target_size(), 4);
+        assert!(!pool.is_scaling_enabled());
+        let t = pool
+            .autoscale(LoadSignal {
+                queue_depth: 50,
+                in_flight: 4,
+                cpu_headroom: 1.0,
+                mem_headroom: 1.0,
+            })
+            .await;
+        assert_eq!(t, 4); // unchanged
+        assert_eq!(pool.target_size(), 4);
+    }
+
+    #[tokio::test]
+    async fn test_scale_up_grows_target_and_respects_cap() {
+        let pool = BrowserPool::new(PoolConfig::default())
+            .await
+            .unwrap()
+            .with_scaling(enabled_policy());
+        assert_eq!(pool.target_size(), 1); // starts at min_size
+        assert_eq!(pool.scale_up(3).await, 4); // additive increase
+        assert_eq!(pool.scale_up(100).await, 8); // clamped to autoscale_max
+        assert_eq!(pool.target_size(), 8);
+        assert_eq!(pool.scale_up(10).await, 8); // no growth past autoscale_max
+    }
+
+    #[tokio::test]
+    async fn test_scale_down_respects_min_size() {
+        let pool = BrowserPool::new(PoolConfig::default())
+            .await
+            .unwrap()
+            .with_scaling(enabled_policy());
+        pool.scale_up(7).await; // target 1 -> 8
+        assert_eq!(pool.scale_down(0.5).await, 4); // multiplicative decrease
+        assert_eq!(pool.scale_down(0.5).await, 2);
+        assert_eq!(pool.scale_down(0.5).await, 1); // floored at min_size
+        assert_eq!(pool.target_size(), 1);
+    }
+
+    #[tokio::test]
+    async fn test_autoscale_scales_up_on_high_demand_with_headroom() {
+        let pool = BrowserPool::new(PoolConfig::default())
+            .await
+            .unwrap()
+            .with_scaling(enabled_policy());
+        let t = pool
+            .autoscale(LoadSignal {
+                queue_depth: 10,
+                in_flight: 0,
+                cpu_headroom: 0.9,
+                mem_headroom: 0.9,
+            })
+            .await;
+        assert!(t > 1); // grew from min_size
+    }
+
+    #[tokio::test]
+    async fn test_autoscale_blocked_when_no_headroom() {
+        let pool = BrowserPool::new(PoolConfig::default())
+            .await
+            .unwrap()
+            .with_scaling(enabled_policy());
+        let t = pool
+            .autoscale(LoadSignal {
+                queue_depth: 10,
+                in_flight: 0,
+                cpu_headroom: 0.0, // CPU saturated -> must NOT scale up
+                mem_headroom: 1.0,
+            })
+            .await;
+        assert_eq!(t, 1);
+        assert_eq!(pool.target_size(), 1);
+    }
+
+    #[tokio::test]
+    async fn test_autoscale_unknown_headroom_allows_growth() {
+        let pool = BrowserPool::new(PoolConfig::default())
+            .await
+            .unwrap()
+            .with_scaling(enabled_policy());
+        let t = pool
+            .autoscale(LoadSignal {
+                queue_depth: 10,
+                in_flight: 0,
+                cpu_headroom: f32::NAN,
+                mem_headroom: f32::NAN,
+            })
+            .await;
+        assert!(t > 1); // unknown headroom treated as sufficient
+    }
+
+    #[tokio::test]
+    async fn test_autoscale_scales_down_when_idle() {
+        let pool = BrowserPool::new(PoolConfig::default())
+            .await
+            .unwrap()
+            .with_scaling(enabled_policy());
+        // Grow first.
+        pool.autoscale(LoadSignal {
+            queue_depth: 10,
+            in_flight: 0,
+            cpu_headroom: 0.9,
+            mem_headroom: 0.9,
+        })
+        .await;
+        assert!(pool.target_size() > 1);
+        // Then go idle -> shrink toward min_size.
+        let t = pool
+            .autoscale(LoadSignal {
+                queue_depth: 0,
+                in_flight: 0,
+                cpu_headroom: 0.9,
+                mem_headroom: 0.9,
+            })
+            .await;
+        assert_eq!(t, 1);
+    }
+
+    #[tokio::test]
+    async fn test_with_scaling_disabled_keeps_max_size() {
+        let policy = ScalingPolicy {
+            enabled: false,
+            ..Default::default()
+        };
+        let pool = BrowserPool::new(PoolConfig::default())
+            .await
+            .unwrap()
+            .with_scaling(policy);
+        assert_eq!(pool.target_size(), 4); // fixed max_size fallback
+        assert_eq!(pool.hard_cap(), 4);
+    }
+
+    #[test]
+    fn test_parse_meminfo_kb() {
+        let data = "MemTotal:       16000000 kB\nMemFree:        8000000 kB\nMemAvailable:   12000000 kB\n";
+        assert_eq!(parse_meminfo_kb(data, "MemTotal"), Some(16_000_000));
+        assert_eq!(parse_meminfo_kb(data, "MemAvailable"), Some(12_000_000));
+        assert_eq!(parse_meminfo_kb(data, "Missing"), None);
+    }
+
+    #[test]
+    fn test_system_headroom_ranges() {
+        // On Linux /proc is present; on other hosts it must degrade to None
+        // (never panic). Just assert the return is well-formed.
+        let (cpu, mem) = system_headroom();
+        if let Some(c) = cpu {
+            assert!((0.0..=1.0).contains(&c));
+        }
+        if let Some(m) = mem {
+            assert!((0.0..=1.0).contains(&m));
+        }
+    }
 
     #[test]
     fn test_pool_config_defaults() {
@@ -700,6 +1202,7 @@ mod tests {
             max_tasks_per_instance: 50,
             browser_config: BrowserConfig::default(),
             proxies: vec!["http://proxy:8080".to_string()],
+            proxy_pool: None,
             tor_enabled: false,
             tor_instances: 0,
             recycle_on_release: false,

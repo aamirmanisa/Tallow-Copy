@@ -50,6 +50,13 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
 
 // â”€â”€ HTTP Client â”€â”€
 
+/// TLS fingerprint profile for the `stealth-http` (wreq/BoringSSL) path.
+/// Overridable via `TALLOW_TLS_PROFILE`; defaults to Chrome 136.
+#[cfg(feature = "stealth-http")]
+fn stealth_profile() -> String {
+    std::env::var("TALLOW_TLS_PROFILE").unwrap_or_else(|_| "chrome_136".to_string())
+}
+
 /// Detect proxy from TALLOW_PROXY or TALLOW_TOR env vars.
 fn detect_proxy() -> Option<ureq::Proxy> {
     // Explicit proxy URL: TALLOW_PROXY=socks5://127.0.0.1:9050
@@ -121,6 +128,206 @@ fn get_agent(timeout: Option<Duration>) -> ureq::Agent {
         Some(t) => build_agent(Some(t)),
         None => SHARED_AGENT.clone(),
     }
+}
+
+// ── Governed fetch (rate-limit / backoff / retry) ────────────────────────────
+
+/// A minimal token-bucket governor that paces outbound calls to a fixed
+/// requests-per-second budget. Shared across a process so many call sites
+/// (crt.sh, Wayback, Common Crawl, HIBP, Shodan, ...) collectively honor a
+/// per-provider budget. Mirrors the semantics of `tallow.rate_limit`'s token
+/// bucket so the data-access layer actually enforces one.
+pub struct RateGovernor {
+    rate: f64,
+    tokens: f64,
+    max_tokens: f64,
+    last_refill: Instant,
+}
+
+impl RateGovernor {
+    pub fn new(calls_per_sec: f64) -> Self {
+        let rate = calls_per_sec.max(0.01);
+        RateGovernor {
+            rate,
+            tokens: rate,
+            max_tokens: rate,
+            last_refill: Instant::now(),
+        }
+    }
+    /// Block until a token is available, then consume one.
+    pub fn wait(&mut self) {
+        loop {
+            let now = Instant::now();
+            let elapsed = now.duration_since(self.last_refill).as_secs_f64();
+            self.tokens = (self.tokens + elapsed * self.rate).min(self.max_tokens);
+            self.last_refill = now;
+            if self.tokens >= 1.0 {
+                self.tokens -= 1.0;
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+/// Default budget for keyless/free sources (2 rps) — conservative.
+pub static GOV_DEFAULT: LazyLock<Mutex<RateGovernor>> =
+    LazyLock::new(|| Mutex::new(RateGovernor::new(2.0)));
+/// HIBP Pwned Passwords range API — free, keyless; ~1 req/5s keeps it polite.
+pub static GOV_HIBP: LazyLock<Mutex<RateGovernor>> =
+    LazyLock::new(|| Mutex::new(RateGovernor::new(0.2)));
+/// Shodan free tier is ~1 rps / 10k credits per month.
+pub static GOV_SHODAN: LazyLock<Mutex<RateGovernor>> =
+    LazyLock::new(|| Mutex::new(RateGovernor::new(1.0)));
+
+/// Exponential backoff in ms with ±25% jitter. attempt 0 → 1000ms.
+fn governed_backoff_ms(attempt: u32) -> u64 {
+    let base = 1000u64;
+    let max = 60_000u64;
+    let delay = (base * (1u64 << attempt.min(5))).min(max);
+    let quarter = delay / 4;
+    if quarter == 0 {
+        return delay;
+    }
+    let seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .subsec_nanos() as u64;
+    delay - quarter + (seed % (quarter * 2))
+}
+
+/// A governed GET with rate limiting, exponential backoff + jitter on 429/5xx,
+/// and retry of transient transport errors.
+///
+/// Returns `Ok((status, body, retries, rate_limited))`:
+/// - `status` distinguishes 200/429/5xx distinctly (never collapsed),
+/// - `rate_limited` is true only for 429 (already retried up to `max_retries`),
+/// - `retries` is the number of backoff+retry cycles actually performed.
+/// A persistent transport-level error past `max_retries` returns `Err`.
+pub fn governed_get(
+    url: &str,
+    headers: &[(String, String)],
+    limiter: &Mutex<RateGovernor>,
+    max_retries: u32,
+) -> Result<(u16, String, u32, bool), String> {
+    limiter.lock().unwrap().wait();
+    let mut retries = 0u32;
+    loop {
+        let agent = SHARED_AGENT.clone();
+        let mut req = agent.get(url);
+        for (k, v) in headers {
+            req = req.header(k.as_str(), v.as_str());
+        }
+        match req.call() {
+            Ok(resp) => {
+                let status = resp.status().as_u16();
+                let body = resp.into_body().read_to_string().unwrap_or_default();
+                if retries < max_retries && (status == 429 || (500..=599).contains(&status)) {
+                    std::thread::sleep(Duration::from_millis(governed_backoff_ms(retries)));
+                    retries += 1;
+                    limiter.lock().unwrap().wait();
+                    continue;
+                }
+                return Ok((status, body, retries, status == 429));
+            }
+            Err(ureq::Error::StatusCode(code)) => {
+                let status = code;
+                if retries < max_retries && (status == 429 || (500..=599).contains(&status)) {
+                    std::thread::sleep(Duration::from_millis(governed_backoff_ms(retries)));
+                    retries += 1;
+                    limiter.lock().unwrap().wait();
+                    continue;
+                }
+                return Ok((status, String::new(), retries, status == 429));
+            }
+            Err(e) => {
+                if retries < max_retries {
+                    std::thread::sleep(Duration::from_millis(governed_backoff_ms(retries)));
+                    retries += 1;
+                    limiter.lock().unwrap().wait();
+                    continue;
+                }
+                return Err(format!("governed_get({url}): {e}"));
+            }
+        }
+    }
+}
+
+/// Block briefly on a governor without issuing a request (e.g. pacing a
+/// non-HTTP data-source call such as port-43 WHOIS).
+pub fn paced(limiter: &Mutex<RateGovernor>) {
+    limiter.lock().unwrap().wait();
+}
+
+// ── HIBP Pwned Passwords k-anonymity range (cache + padding) ─────────────────
+
+/// Local HIBP range cache: SHA-1 prefix -> {suffix -> count}. Populated on first
+/// fetch for a prefix and reused across calls to cut repeat range queries.
+static HIBP_RANGE_CACHE: LazyLock<Mutex<HashMap<String, HashMap<String, u64>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Add decoy suffix entries to the cache so an observer of the local cache
+/// cannot infer which specific hash we probed (cache side-channel hardening).
+const HIBP_PADDING: bool = true;
+const HIBP_PADDING_DECOYS: usize = 8;
+
+/// Check a full uppercase SHA-1 hex hash against HIBP using the k-anonymity
+/// range API. Never sends more than the first 5 hex chars. Serves from the
+/// local prefix->suffix cache when the prefix is already known.
+pub fn hibp_range_check(full_hash_hex: &str) -> Result<u64, String> {
+    let upper = full_hash_hex.to_uppercase();
+    let prefix = &upper[..5];
+    let suffix = &upper[5..];
+
+    if let Some(map) = HIBP_RANGE_CACHE.lock().unwrap().get(prefix).cloned() {
+        return Ok(map.get(suffix).copied().unwrap_or(0));
+    }
+
+    let url = format!("https://api.pwnedpasswords.com/range/{prefix}");
+    let (status, body, _retries, rate_limited) =
+        governed_get(&url, &[], &GOV_HIBP, 3)?;
+    if rate_limited {
+        return Err(format!("HIBP rate limited (429) for prefix {prefix}"));
+    }
+    if status != 200 {
+        return Err(format!("HIBP HTTP {status} for prefix {prefix}"));
+    }
+
+    // Parse "SUFFIX:COUNT" lines into the local cache.
+    let mut map: HashMap<String, u64> = HashMap::new();
+    for line in body.lines() {
+        let Some((s, c)) = line.split_once(':') else {
+            continue;
+        };
+        let s = s.trim();
+        if s.len() != 35 {
+            continue;
+        }
+        if let Ok(count) = c.trim().parse::<u64>() {
+            map.insert(s.to_string(), count);
+        }
+    }
+    // Optional padding: inject decoy (suffix,count) entries so the cache's
+    // contents cannot be correlated with the exact hash that was checked.
+    if HIBP_PADDING {
+        let seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .subsec_nanos() as u64;
+        for i in 0..HIBP_PADDING_DECOYS {
+            let decoy = format!(
+                "{:035X}",
+                seed.wrapping_add((i as u64).wrapping_mul(2_654_435_761))
+            );
+            map.entry(decoy)
+                .or_insert((seed as u64 % 5000) + 1);
+        }
+    }
+    HIBP_RANGE_CACHE
+        .lock()
+        .unwrap()
+        .insert(prefix.to_string(), map.clone());
+    Ok(map.get(suffix).copied().unwrap_or(0))
 }
 
 fn build_response_value(
@@ -204,6 +411,29 @@ fn http_get(args: Vec<Value>) -> StdlibResult {
 
     let headers = extract_headers(&args[1..]);
     let timeout = extract_timeout(&args[1..]);
+
+    #[cfg(feature = "stealth-http")]
+    {
+        // Browser-impersonated TLS (wreq/BoringSSL) — P1-1 anti-bot path.
+        let hdrs: Vec<(String, String)> =
+            headers.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let started = Instant::now();
+        match super::stealth_http::get_blocking(&stealth_profile(), &url, &hdrs) {
+            Ok((status, body)) => {
+                return Ok(build_response_value(
+                    status,
+                    body.into_bytes(),
+                    &url,
+                    vec![],
+                    elapsed_ms_since(started),
+                ));
+            }
+            Err(e) => {
+                return Ok(Value::Err(Box::new(Value::String(format!("http.get: {e}")))));
+            }
+        }
+    }
+
     let agent = get_agent(timeout);
 
     let mut req = agent.get(&url);
@@ -240,6 +470,34 @@ fn http_post(args: Vec<Value>) -> StdlibResult {
     let body = args.get(1).map(|v| v.as_string()).unwrap_or_default();
     let headers = extract_headers(&args[2..]);
     let timeout = extract_timeout(&args[2..]);
+
+    #[cfg(feature = "stealth-http")]
+    {
+        // Browser-impersonated TLS (wreq/BoringSSL) — P1-1 anti-bot path.
+        let hdrs: Vec<(String, String)> =
+            headers.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let started = Instant::now();
+        match super::stealth_http::post_blocking(
+            &stealth_profile(),
+            &url,
+            &hdrs,
+            body.as_bytes(),
+        ) {
+            Ok((status, resp_body)) => {
+                return Ok(build_response_value(
+                    status,
+                    resp_body.into_bytes(),
+                    &url,
+                    vec![],
+                    elapsed_ms_since(started),
+                ));
+            }
+            Err(e) => {
+                return Ok(Value::Err(Box::new(Value::String(format!("http.post: {e}")))));
+            }
+        }
+    }
+
     let agent = get_agent(timeout);
 
     let mut req = agent.post(&url);

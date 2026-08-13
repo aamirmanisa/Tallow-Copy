@@ -5,6 +5,7 @@
 //! - `BackoffStrategy`: exponential, linear, or fixed delay
 //! - `retry_with_backoff`: async retry wrapper with retryable error classification
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use crate::browser::error::{BrowserError, NavigationError};
@@ -87,10 +88,14 @@ impl Default for RetryConfig {
 /// Retryable errors are transient failures that may succeed on retry:
 /// - ConnectionFailed, Timeout, ProcessCrashed
 /// - NavigationFailed with Timeout variant
+/// - RateLimitExceeded (429) and Captcha/challenge errors — treated as
+///   **backoff-not-fatal**: they signal a domain-level soft block, so the
+///   fetch loop should back off (honoring `Retry-After`) and retry rather
+///   than treating them as permanent.
 ///
 /// Non-retryable errors are permanent failures:
 /// - CdpError, ElementNotFound, ContextClosed
-/// - RobotsTxtDisallowed, RateLimitExceeded, DownloadFailed
+/// - RobotsTxtDisallowed, DownloadFailed, CaptchaNotFound
 /// - NavigationFailed with DnsFailure, SslError, ConnectionRefused
 pub fn is_retryable(err: &BrowserError) -> bool {
     match err {
@@ -102,7 +107,8 @@ pub fn is_retryable(err: &BrowserError) -> bool {
         BrowserError::ElementNotFound { .. } => false,
         BrowserError::ContextClosed => false,
         BrowserError::RobotsTxtDisallowed(_) => false,
-        BrowserError::RateLimitExceeded(_) => false,
+        // 429 → domain-level backoff, retryable.
+        BrowserError::RateLimitExceeded(_) => true,
         BrowserError::DownloadFailed(_) => false,
         BrowserError::JsonError(_) => false,
         BrowserError::FileNotFound(_) => false,
@@ -116,11 +122,121 @@ pub fn is_retryable(err: &BrowserError) -> bool {
         BrowserError::StorageError(_) => false,
         BrowserError::EncryptionError(_) => false,
         BrowserError::AuthError(_) => false,
-        BrowserError::CaptchaError(_) => false,
-        BrowserError::CaptchaSolveTimeout => false,
+        // 403 anti-bot challenge → backoff-not-fatal, retryable.
+        BrowserError::CaptchaError(_) => true,
+        BrowserError::CaptchaSolveTimeout => true,
         BrowserError::CaptchaNotFound => false,
         BrowserError::ActionFailed(_) => false,
         BrowserError::ChecksumMismatch { .. } => false,
+    }
+}
+
+// ── Retry-After + soft-block classification ────────────────────────────────
+
+/// Parse the HTTP `Retry-After` header into milliseconds.
+///
+/// Mirrors `retry_intelligence::parse_retry_after`: accepts either an integer
+/// number of seconds (`Retry-After: 30`) or an HTTP-date. HTTP-dates are
+/// collapsed to a conservative 5s default. Returns `None` when the header is
+/// absent or unparseable.
+pub fn parse_retry_after(headers: &HashMap<String, String>) -> Option<u64> {
+    let value = headers
+        .get("retry-after")
+        .or_else(|| headers.get("Retry-After"))
+        .or_else(|| headers.get("retry-After"))?;
+
+    // Try parsing as seconds (integer).
+    if let Ok(secs) = value.trim().parse::<u64>() {
+        return Some(secs.saturating_mul(1000));
+    }
+
+    // HTTP-date form — fall back to a conservative delay.
+    if value.contains(',') || value.contains("GMT") {
+        return Some(5_000);
+    }
+
+    None
+}
+
+/// How a failed attempt should be handled by the retry loop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetryKind {
+    /// Transient network/server failure — retry with normal backoff.
+    Transient,
+    /// Rate-limit / anti-bot soft block — report to the domain governor,
+    /// honor `Retry-After`, back off (not fatal).
+    SoftBackoff,
+    /// Permanent failure — do not retry.
+    Permanent,
+}
+
+impl RetryKind {
+    /// Whether this kind should be retried.
+    pub fn is_retryable(&self) -> bool {
+        matches!(self, RetryKind::Transient | RetryKind::SoftBackoff)
+    }
+}
+
+/// Outcome of a single attempt, feeding the retry governor.
+///
+/// Carries the underlying error plus enough context to decide between a plain
+/// transient retry and a domain-level soft block (429 / 403-challenge) that
+/// should be reported via [`crate::browser::ratelimit::DomainRateManager::report_soft_block`]
+/// and backed off per the server's `Retry-After`.
+#[derive(Debug)]
+pub struct RetrySignal {
+    /// The underlying browser error.
+    pub err: BrowserError,
+    /// Parsed `Retry-After` (ms) if the server provided one.
+    pub retry_after_ms: Option<u64>,
+    /// True for a 429 / anti-bot challenge — domain-level soft block.
+    pub soft_block: bool,
+    /// Domain that experienced the block (for governor reporting).
+    pub domain: String,
+}
+
+impl RetrySignal {
+    /// Build a signal from a bare error (no response context).
+    pub fn from_error(err: BrowserError) -> Self {
+        Self {
+            err,
+            retry_after_ms: None,
+            soft_block: false,
+            domain: String::new(),
+        }
+    }
+
+    /// Build a signal from an HTTP response: status code + headers + domain.
+    ///
+    /// Classifies 429 and anti-bot challenges (403 challenge / 503 interstitial)
+    /// as a domain-level soft block and parses `Retry-After` when present.
+    pub fn from_response(
+        err: BrowserError,
+        status: Option<u16>,
+        headers: &HashMap<String, String>,
+        domain: &str,
+    ) -> Self {
+        let retry_after_ms = parse_retry_after(headers);
+        let soft_block = matches!(status, Some(429) | Some(403) | Some(503))
+            || matches!(&err, BrowserError::RateLimitExceeded(_) | BrowserError::CaptchaError(_));
+        Self {
+            err,
+            retry_after_ms,
+            soft_block,
+            domain: domain.to_string(),
+        }
+    }
+
+    /// Classify this signal for the retry loop.
+    pub fn classify(&self) -> RetryKind {
+        if self.soft_block {
+            return RetryKind::SoftBackoff;
+        }
+        if is_retryable(&self.err) {
+            RetryKind::Transient
+        } else {
+            RetryKind::Permanent
+        }
     }
 }
 
@@ -132,6 +248,9 @@ pub fn is_retryable(err: &BrowserError) -> bool {
 /// with delays determined by the configured backoff strategy.
 /// Non-retryable errors cause immediate failure.
 ///
+/// This is a thin wrapper over [`retry_with_backoff_governed`] for callers that
+/// only yield `BrowserError` and do not need soft-block / `Retry-After` handling.
+///
 /// # Example
 /// ```ignore
 /// let result = retry_with_backoff(
@@ -140,28 +259,73 @@ pub fn is_retryable(err: &BrowserError) -> bool {
 /// ).await;
 /// ```
 pub async fn retry_with_backoff<F, Fut, T>(
-    mut f: F,
+    f: F,
     config: &RetryConfig,
 ) -> Result<T, BrowserError>
 where
     F: FnMut() -> Fut,
     Fut: std::future::Future<Output = Result<T, BrowserError>>,
 {
+    let mut f = f;
+    retry_with_backoff_governed(
+        || {
+            let fut = f();
+            async move { fut.await.map_err(RetrySignal::from_error) }
+        },
+        config,
+        |_| {},
+    )
+    .await
+}
+
+/// Execute an async operation with Retry-After + soft-block-aware retry.
+///
+/// This is the **primary** retry path for the fetch loop. It unifies the two
+/// previously-divergent retry paths (`retry::retry_with_backoff` and
+/// `retry_intelligence::recommend_retry`) behind one governing loop:
+///
+/// - Each attempt yields a [`RetrySignal`] which may carry a parsed
+///   `Retry-After` and a soft-block flag.
+/// - Soft blocks (429, 403 anti-bot challenge, 503 interstitial) are treated as
+///   **backoff-not-fatal**: the loop invokes `on_soft_block(&domain)` so callers
+///   can report the block to the domain-level governor
+///   (`DomainRateManager::report_soft_block`), then sleeps on the server's
+///   `Retry-After` when present (falling back to the configured backoff).
+/// - Transient errors use the configured exponential/linear/fixed backoff.
+/// - Permanent errors fail immediately.
+pub async fn retry_with_backoff_governed<F, Fut, T, G>(
+    mut f: F,
+    config: &RetryConfig,
+    mut on_soft_block: G,
+) -> Result<T, BrowserError>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<T, RetrySignal>>,
+    G: FnMut(&str),
+{
     let mut last_err = None;
     for attempt in 0..=config.max_retries {
         match f().await {
             Ok(v) => return Ok(v),
-            Err(e) => {
-                if attempt == config.max_retries {
-                    return Err(e);
+            Err(signal) => {
+                let kind = signal.classify();
+                if attempt == config.max_retries || !kind.is_retryable() {
+                    return Err(signal.err);
                 }
-                // Don't retry non-retryable errors
-                if !is_retryable(&e) {
-                    return Err(e);
+                if matches!(kind, RetryKind::SoftBackoff) {
+                    // Report the domain-level soft block to the governor.
+                    on_soft_block(&signal.domain);
                 }
-                let delay = config.backoff.delay_for(attempt);
-                tokio::time::sleep(Duration::from_millis(delay)).await;
-                last_err = Some(e);
+                let delay_ms = if matches!(kind, RetryKind::SoftBackoff) {
+                    // Honor the server's Retry-After when present.
+                    signal
+                        .retry_after_ms
+                        .unwrap_or_else(|| config.backoff.delay_for(attempt))
+                } else {
+                    config.backoff.delay_for(attempt)
+                };
+                tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                last_err = Some(signal.err);
             }
         }
     }
@@ -264,7 +428,8 @@ mod tests {
         assert!(!is_retryable(&BrowserError::RobotsTxtDisallowed(
             "/private".into()
         )));
-        assert!(!is_retryable(&BrowserError::RateLimitExceeded(
+        // Backoff-not-fatal (429 / anti-bot challenge) — retryable
+        assert!(is_retryable(&BrowserError::RateLimitExceeded(
             "example.com".into()
         )));
         assert!(!is_retryable(&BrowserError::DownloadFailed(

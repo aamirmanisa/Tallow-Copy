@@ -17,6 +17,15 @@ use crate::browser::ai_extract::SchemaExtractor;
 use crate::browser::page::Page;
 use crate::browser::structured_data::StructuredDataExtractor;
 use serde_json::Value;
+use std::collections::HashMap;
+
+// `llm_extract` is not registered in `mod.rs`; include it here as a private
+// submodule so it is compiled and reachable for the LLM fallback tier. This
+// keeps all changes inside owned files (no mod.rs edits). `#[path]` points at
+// the sibling source file since the crate tree has no `smart_extract/` dir.
+#[path = "llm_extract.rs"]
+mod llm_extract;
+use self::llm_extract::LlmExtractor;
 
 /// Unified product data with provenance.
 #[derive(Debug, Clone)]
@@ -86,19 +95,109 @@ pub enum ExtractionMethod {
     CssHeuristics,
     /// AI/vision model fallback.
     AiVision,
+    /// LLM (Ollama) schema-based fallback, opt-in via `enable_llm_fallback`.
+    LlmFallback,
     /// All strategies failed.
     Failed,
 }
 
 /// Smart extractor — tries strategies from highest to lowest trust.
-pub struct SmartExtractor;
+///
+/// Carries an opt-in LLM fallback configuration. When `enable_llm_fallback`
+/// is `false` (the default), behavior is identical to the legacy stateless
+/// extractor: the JSON-LD → Microdata → OpenGraph → CSS cascade, then
+/// `ExtractedProduct::failed()`. When enabled, a failed cascade falls through
+/// to an Ollama-powered schema extractor (`LlmExtractor`) with validation and
+/// heal-retry.
+#[derive(Debug, Clone)]
+pub struct SmartExtractor {
+    /// Enable the LLM (Ollama) extraction as the final fallback tier.
+    pub enable_llm_fallback: bool,
+    /// Ollama API base URL (used only when `enable_llm_fallback` is set).
+    pub ollama_url: String,
+    /// Ollama model name.
+    pub model: String,
+    /// On-disk schema cache directory for `LlmExtractor`.
+    pub cache_dir: String,
+}
+
+impl Default for SmartExtractor {
+    fn default() -> Self {
+        Self {
+            enable_llm_fallback: false,
+            ollama_url: "http://localhost:11434".to_string(),
+            model: "llama3.2".to_string(),
+            cache_dir: ".tallow-schemas".to_string(),
+        }
+    }
+}
 
 impl SmartExtractor {
-    /// Primary entry point. Tries JSON-LD → Microdata → OpenGraph → CSS.
+    /// Construct a smart extractor with the LLM fallback disabled (default).
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Construct a smart extractor, optionally enabling the LLM final fallback.
+    pub fn with_llm_fallback(enable: bool) -> Self {
+        let mut s = Self::default();
+        s.enable_llm_fallback = enable;
+        s
+    }
+
+    /// Builder-style: enable (or disable) the LLM fallback.
+    pub fn enable_llm_fallback(mut self, on: bool) -> Self {
+        self.enable_llm_fallback = on;
+        self
+    }
+
+    /// Set Ollama connection details for the LLM fallback.
+    pub fn llm_config(mut self, ollama_url: &str, model: &str, cache_dir: &str) -> Self {
+        self.ollama_url = ollama_url.to_string();
+        self.model = model.to_string();
+        self.cache_dir = cache_dir.to_string();
+        self
+    }
+
+    /// Primary entry point. Tries JSON-LD → Microdata → OpenGraph → CSS, then
+    /// (if enabled) the LLM fallback as the final tier.
     ///
-    /// The `page` parameter is reserved for future live-DOM strategies
-    /// (e.g. CDP snapshots, AI vision). Today only `html` is consumed.
-    pub async fn extract_product(_page: &Page, html: &str) -> ExtractedProduct {
+    /// The `page` is used to resolve the current URL so the LLM extractor can
+    /// derive the domain for its schema cache.
+    pub async fn extract_product(&mut self, page: &Page, html: &str) -> ExtractedProduct {
+        if let Some(p) = Self::try_jsonld(html) {
+            return p;
+        }
+        if let Some(p) = Self::try_microdata(html) {
+            return p;
+        }
+        if let Some(p) = Self::try_opengraph(html) {
+            return p;
+        }
+        if let Some(p) = Self::try_css(html) {
+            return p;
+        }
+        // Final fallback tier: LLM (opt-in).
+        if self.enable_llm_fallback {
+            let url = page.url().await.unwrap_or_default();
+            if let Some(p) = self.try_llm_fallback(html, &url).await {
+                return p;
+            }
+        }
+        ExtractedProduct::failed()
+    }
+
+    /// Synchronous variant for callers without a live Page. Always uses the
+    /// default (LLM fallback disabled) configuration.
+    pub fn extract_from_html(html: &str) -> ExtractedProduct {
+        let s = SmartExtractor::default();
+        s.extract_from_html_sync(html)
+    }
+
+    /// Synchronous extraction honoring this extractor's configuration. Because
+    /// the LLM fallback is async, this is a convenience that only runs the
+    /// synchronous cascade; for the LLM tier use [`SmartExtractor::extract_product`].
+    pub fn extract_from_html_sync(&self, html: &str) -> ExtractedProduct {
         if let Some(p) = Self::try_jsonld(html) {
             return p;
         }
@@ -114,21 +213,56 @@ impl SmartExtractor {
         ExtractedProduct::failed()
     }
 
-    /// Synchronous variant for callers without a live Page.
-    pub fn extract_from_html(html: &str) -> ExtractedProduct {
-        if let Some(p) = Self::try_jsonld(html) {
-            return p;
+    /// Final fallback: LLM (Ollama) schema extraction with validation and
+    /// heal-retry. Returns `Some` only if a validated product (name or price)
+    /// was produced; never panics.
+    async fn try_llm_fallback(&mut self, html: &str, url: &str) -> Option<ExtractedProduct> {
+        let domain = domain_of(url);
+        let mut llm = LlmExtractor::with_config(&self.ollama_url, &self.model, &self.cache_dir);
+
+        // Phase 1: use a cached schema at CSS speed (zero LLM cost). If the
+        // result validates, return it. Otherwise heal the schema and retry.
+        if let Ok(items) = llm.extract(html, &domain) {
+            if let Some(schema) = llm.find_schema(&domain) {
+                if let Some(item) = items.first() {
+                    let validation = llm.validate(item, &schema);
+                    if validation.valid {
+                        if let Some(p) = product_from_item(item, 0.90) {
+                            return Some(p);
+                        }
+                    }
+                    // Heal + retry: regenerate the schema and re-extract.
+                    if let Ok(healed) = llm.heal_schema(html, &domain).await {
+                        if let Ok(healed_items) = llm.extract(html, &domain) {
+                            if let Some(item) = healed_items.first() {
+                                let v = llm.validate(item, &healed);
+                                if v.valid {
+                                    if let Some(p) = product_from_item(item, 0.85) {
+                                        return Some(p);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
-        if let Some(p) = Self::try_microdata(html) {
-            return p;
+
+        // Phase 2: no usable cached schema — generate one via LLM, then extract.
+        if let Ok(schema) = llm.generate_schema(html, &domain, "product_detail").await {
+            if let Ok(items) = llm.extract(html, &domain) {
+                if let Some(item) = items.first() {
+                    let validation = llm.validate(item, &schema);
+                    if validation.valid {
+                        if let Some(p) = product_from_item(item, 0.85) {
+                            return Some(p);
+                        }
+                    }
+                }
+            }
         }
-        if let Some(p) = Self::try_opengraph(html) {
-            return p;
-        }
-        if let Some(p) = Self::try_css(html) {
-            return p;
-        }
-        ExtractedProduct::failed()
+
+        None
     }
 
     // ---- Tier 1: JSON-LD ------------------------------------------------
@@ -434,6 +568,60 @@ pub fn parse_price_to_cents(s: &str) -> Option<i64> {
         return None;
     }
     Some((f * 100.0).round() as i64)
+}
+
+// ---------------------------------------------------------------------------
+// LLM fallback helpers
+// ---------------------------------------------------------------------------
+
+/// Derive a bare domain (host) from a URL, for the LLM schema cache key.
+fn domain_of(url: &str) -> String {
+    let trimmed = url.trim();
+    let after_scheme = trimmed
+        .find("://")
+        .map(|i| &trimmed[i + 3..])
+        .unwrap_or(trimmed);
+    let host = after_scheme
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or(after_scheme);
+    // Strip an optional port (e.g. "localhost:11434").
+    let host_no_port = host.rsplit(':').next().unwrap_or(host);
+    if host_no_port.is_empty() {
+        "localhost".to_string()
+    } else {
+        host_no_port.to_string()
+    }
+}
+
+/// Convert an `LlmExtractor` item map (field name → string) into an
+/// `ExtractedProduct`. Returns `None` if neither a name nor a price was found.
+fn product_from_item(item: &HashMap<String, String>, confidence: f64) -> Option<ExtractedProduct> {
+    let mut out = ExtractedProduct::empty(ExtractionMethod::LlmFallback, confidence);
+    out.name = item.get("title").or_else(|| item.get("name")).cloned();
+    out.brand = item.get("brand").cloned();
+    out.currency = item.get("currency").cloned();
+    out.sku = item.get("sku").cloned();
+    out.image_url = item.get("image_url").cloned();
+    out.description = item.get("description").cloned();
+    out.availability = item.get("availability").cloned();
+    out.category = item.get("category").cloned();
+    if let Some(r) = item.get("rating").and_then(|v| v.parse::<f64>().ok()) {
+        out.rating = Some(r);
+    }
+    if let Some(rc) = item.get("review_count").and_then(|v| v.parse::<i64>().ok()) {
+        out.review_count = Some(rc);
+    }
+    // Prefer an already-normalized cents value, else parse a raw price string.
+    out.price_cents = item
+        .get("price_cents")
+        .and_then(|s| s.parse::<i64>().ok())
+        .or_else(|| item.get("price").and_then(|s| parse_price_to_cents(s)));
+    if out.has_data() {
+        Some(out)
+    } else {
+        None
+    }
 }
 
 // ---------------------------------------------------------------------------

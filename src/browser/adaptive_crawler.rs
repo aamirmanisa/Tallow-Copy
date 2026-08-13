@@ -29,6 +29,10 @@ pub struct CrawlResult {
     pub source: CrawlSource,
     /// Content-Type header value, if present.
     pub content_type: Option<String>,
+    /// Whether this fetch produced content identical to a prior crawl
+    /// (content-hash unchanged / `304 Not Modified`). When `true` the caller
+    /// may skip re-extraction (delta / incremental crawl).
+    pub unchanged: bool,
 }
 
 /// Adaptive crawler that tries fast HTTP first and falls back to browser
@@ -146,6 +150,7 @@ impl AdaptiveCrawler {
             status,
             source: CrawlSource::Http,
             content_type,
+            unchanged: false,
         })
     }
 
@@ -177,6 +182,7 @@ impl AdaptiveCrawler {
             status,
             source: CrawlSource::Browser,
             content_type: Some("text/html".to_string()),
+            unchanged: false,
         })
     }
 

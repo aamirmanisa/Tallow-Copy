@@ -4,8 +4,11 @@
 //! and exports Prometheus + JSON formats for external dashboards.
 
 use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const MAX_LATENCY_SAMPLES: usize = 1000;
 
@@ -364,6 +367,124 @@ impl Default for ObservabilityDashboard {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Prometheus HTTP /metrics endpoint
+// ---------------------------------------------------------------------------
+
+/// Default TCP port for the Prometheus `/metrics` endpoint.
+pub const DEFAULT_METRICS_PORT: u16 = 9090;
+
+/// A running lightweight Prometheus `/metrics` HTTP server.
+///
+/// Obtained from [`serve_metrics`]. It serves the dashboard's Prometheus
+/// exposition (`export_prometheus`) over plain TCP on `GET /metrics` until
+/// [`MetricsServer::stop`] is called.
+pub struct MetricsServer {
+    /// The bound TCP port (differs from the requested port when `0` was used).
+    pub port: u16,
+    handle: Option<std::thread::JoinHandle<()>>,
+    stop: Arc<AtomicBool>,
+}
+
+impl MetricsServer {
+    /// Request the serving thread to stop. The accept loop notices within one
+    /// poll interval (~10 ms).
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+
+    /// Stop the server and block until the serving thread exits.
+    pub fn join(&mut self) -> std::thread::Result<()> {
+        self.stop();
+        if let Some(h) = self.handle.take() {
+            h.join()
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl Drop for MetricsServer {
+    fn drop(&mut self) {
+        // Ask the serving thread to exit on drop (never block here).
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Start a minimal Prometheus `/metrics` HTTP endpoint for a dashboard.
+///
+/// Binds a `std::net::TcpListener` on `127.0.0.1:{port}` in a background thread
+/// and answers `GET /metrics` with [`ObservabilityDashboard::export_prometheus`]
+/// rendered as `text/plain` (Prometheus exposition format) — a dependency-free
+/// scrape target for Prometheus/Grafana/HPA and other tooling. Any other path
+/// returns `404 Not Found`.
+///
+/// `port == 0` asks the OS for an ephemeral free port; use
+/// [`MetricsServer::port`] to learn the actual bound port.
+pub fn serve_metrics(
+    dashboard: Arc<ObservabilityDashboard>,
+    port: u16,
+) -> std::io::Result<MetricsServer> {
+    let listener = TcpListener::bind(("127.0.0.1", port))?;
+    let bound_port = listener.local_addr()?.port();
+    // Non-blocking so the accept loop can observe the stop flag.
+    listener.set_nonblocking(true)?;
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_worker = Arc::clone(&stop);
+    let handle = std::thread::spawn(move || {
+        while !stop_worker.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((stream, _)) => handle_metrics_connection(stream, &dashboard),
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(_) => std::thread::sleep(Duration::from_millis(10)),
+            }
+        }
+    });
+
+    Ok(MetricsServer {
+        port: bound_port,
+        handle: Some(handle),
+        stop,
+    })
+}
+
+/// Read one small request and write a single response. A per-connection read
+/// timeout keeps a slow/broken client from stalling the serving loop.
+fn handle_metrics_connection(mut stream: std::net::TcpStream, dashboard: &ObservabilityDashboard) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+
+    let mut buf = [0u8; 1024];
+    let n = match stream.read(&mut buf) {
+        Ok(n) if n > 0 => n,
+        _ => return,
+    };
+    let head = String::from_utf8_lossy(&buf[..n]);
+    let request_line = head.lines().next().unwrap_or("");
+
+    let (status, content_type, body) = if request_line.starts_with("GET /metrics") {
+        (
+            "200 OK",
+            "text/plain; version=0.0.4; charset=utf-8",
+            dashboard.export_prometheus(),
+        )
+    } else {
+        (
+            "404 Not Found",
+            "text/plain; charset=utf-8",
+            "not found\n".to_string(),
+        )
+    };
+
+    let response = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let _ = stream.write_all(response.as_bytes());
+}
+
 fn health_color(score: f64) -> String {
     if score >= 0.9 {
         "#22c55e".into()
@@ -440,5 +561,53 @@ mod tests {
             d.record_request("bad", blocked());
         }
         assert!(d.failing_targets().contains(&"bad".to_string()));
+    }
+
+    #[test]
+    fn metrics_http_endpoint_serves_prometheus_text() {
+        let d = Arc::new(ObservabilityDashboard::new());
+        d.record_request("amazon", ok(10.0));
+        let mut server = serve_metrics(Arc::clone(&d), 0).expect("metrics server binds");
+
+        let mut s = std::net::TcpStream::connect(("127.0.0.1", server.port)).expect("connect");
+        s.write_all(b"GET /metrics HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .expect("write request");
+        let mut resp = String::new();
+        s.read_to_string(&mut resp).expect("read response");
+
+        assert!(
+            resp.starts_with("HTTP/1.1 200 OK"),
+            "expected 200 OK, got: {resp}"
+        );
+        assert!(
+            resp.contains("tallow_requests_total"),
+            "prometheus metric missing: {resp}"
+        );
+        assert!(resp.contains("amazon"));
+        assert!(
+            resp.contains("text/plain"),
+            "content type should be text/plain: {resp}"
+        );
+
+        server.join().expect("metrics server thread exits");
+    }
+
+    #[test]
+    fn metrics_http_endpoint_404s_unknown_path() {
+        let d = Arc::new(ObservabilityDashboard::new());
+        let mut server = serve_metrics(Arc::clone(&d), 0).expect("metrics server binds");
+
+        let mut s = std::net::TcpStream::connect(("127.0.0.1", server.port)).expect("connect");
+        s.write_all(b"GET /healthz HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .expect("write request");
+        let mut resp = String::new();
+        s.read_to_string(&mut resp).expect("read response");
+
+        assert!(
+            resp.starts_with("HTTP/1.1 404 Not Found"),
+            "expected 404, got: {resp}"
+        );
+
+        server.join().expect("metrics server thread exits");
     }
 }

@@ -13,6 +13,10 @@ use super::ratelimit::{DomainRateManager, ResponseClass};
 use super::cookie_farm::{CookieFarm, RetailerAntiBot, CookieType};
 use super::page::{Page, NavigationResult, WaitUntil};
 use super::error::BrowserError;
+use super::captcha::{
+    detect_captcha, inject_captcha_solution, solve_captcha, wait_for_manual_solve,
+    CaptchaSolverConfig, CaptchaType,
+};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Anti-Bot Orchestrator
@@ -56,6 +60,10 @@ pub struct AntiBotSettings {
     pub tor_instances: usize,
     /// User-Agent to use.
     pub user_agent: String,
+    /// Optional external CAPTCHA solver configuration. When set, the
+    /// orchestrator auto-detects and solves CAPTCHAs on a soft block instead
+    /// of only rotating the proxy.
+    pub captcha_solver: Option<CaptchaSolverConfig>,
 }
 
 impl Default for AntiBotSettings {
@@ -70,6 +78,7 @@ impl Default for AntiBotSettings {
             tor_fallback: true,
             tor_instances: 2,
             user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36".into(),
+            captcha_solver: None,
         }
     }
 }
@@ -97,7 +106,81 @@ pub struct RetailerConfig {
     pub notes: String,
 }
 
+/// Outcome of an automatic CAPTCHA solve attempt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CaptchaSolveOutcome {
+    /// CAPTCHA was solved and the token injected — retry the same profile.
+    Solved,
+    /// CAPTCHA was solved manually — retry the same profile.
+    ManualSolved,
+    /// No CAPTCHA detected or solve failed — fall back to proxy rotation.
+    Failed,
+}
+
 impl AntiBotOrchestrator {
+    /// Whether a CAPTCHA type can be auto-solved via an external solver +
+    /// DOM token injection (puzzle types). Cookie/header WAF types (AwsWaf,
+    /// DataDome) are handled manually / by escalation instead.
+    fn is_auto_solvable(t: &CaptchaType) -> bool {
+        matches!(
+            t,
+            CaptchaType::ReCaptchaV2
+                | CaptchaType::ReCaptchaV3
+                | CaptchaType::HCaptcha
+                | CaptchaType::Turnstile
+                | CaptchaType::ArkoseLabs
+                | CaptchaType::FunCaptcha
+                | CaptchaType::ImageCaptcha
+                | CaptchaType::GeeTest
+                | CaptchaType::GeeTestV4
+        )
+    }
+
+    /// Detect and solve a CAPTCHA on the current page.
+    ///
+    /// Puzzle types are solved through the external solver and the token is
+    /// injected back into the DOM. Manual/managed (cookie/header WAF) types
+    /// fall back to `wait_for_manual_solve`. Returns an outcome so the caller
+    /// can decide whether to retry the same profile or rotate the proxy.
+    async fn attempt_captcha_autosolve(&self, page: &Page, url: &str) -> CaptchaSolveOutcome {
+        let Some(solver) = &self.settings.captcha_solver else {
+            return CaptchaSolveOutcome::Failed;
+        };
+
+        let Ok(Some(captcha)) = detect_captcha(&page.client, &page.session_id).await else {
+            return CaptchaSolveOutcome::Failed;
+        };
+
+        if Self::is_auto_solvable(&captcha.captcha_type) {
+            // Puzzle type — solve externally (blocking ureq) then inject.
+            let solver_c = solver.clone();
+            let captcha_c = captcha.clone();
+            let url_c = url.to_string();
+            let solved = tokio::task::spawn_blocking(move || {
+                solve_captcha(&solver_c, &captcha_c, &url_c).ok()
+            })
+            .await
+            .unwrap_or(None);
+
+            if let Some(solution) = solved {
+                if inject_captcha_solution(&page.client, &page.session_id, &captcha, &solution)
+                    .await
+                    .is_ok()
+                {
+                    return CaptchaSolveOutcome::Solved;
+                }
+            }
+            CaptchaSolveOutcome::Failed
+        } else {
+            // Manual/managed (cookie/header-based WAF) — wait for a human.
+            let timeout = solver.timeout;
+            match wait_for_manual_solve(&page.client, &page.session_id, &captcha, timeout).await {
+                Ok(true) => CaptchaSolveOutcome::ManualSolved,
+                _ => CaptchaSolveOutcome::Failed,
+            }
+        }
+    }
+
     /// Create a new orchestrator with default settings.
     pub fn new() -> Self {
         Self::with_settings(AntiBotSettings::default())
@@ -511,21 +594,35 @@ impl AntiBotOrchestrator {
                             return Ok(result);
                         }
                         ResponseClass::SoftBlock => {
-                            // Soft block: retry with a different proxy at same tier.
-                            // Invalidate sticky session so next attempt picks fresh proxy.
-                            if let Some(ref purl) = proxy_url {
-                                self.proxy_pool.report_failure(purl, &domain);
+                            // NEW: attempt captcha detect -> solve -> inject ->
+                            // retry the SAME profile before rotating the proxy.
+                            let outcome = self.attempt_captcha_autosolve(page, url).await;
+
+                            match outcome {
+                                CaptchaSolveOutcome::Solved
+                                | CaptchaSolveOutcome::ManualSolved => {
+                                    // CAPTCHA solved on the current page —
+                                    // retry the same profile (no proxy rotation).
+                                    continue;
+                                }
+                                CaptchaSolveOutcome::Failed => {
+                                    // Soft block: retry with a different proxy at same tier.
+                                    // Invalidate sticky session so next attempt picks fresh proxy.
+                                    if let Some(ref purl) = proxy_url {
+                                        self.proxy_pool.report_failure(purl, &domain);
+                                    }
+                                    last_error = Some(BrowserError::ActionFailed(format!(
+                                        "soft block on attempt {} for {} (status {})",
+                                        attempt + 1, domain, status
+                                    )));
+                                    // Short backoff before retry
+                                    let backoff = std::time::Duration::from_millis(
+                                        1000 * 2u64.pow(attempt.min(4))
+                                    );
+                                    tokio::time::sleep(backoff).await;
+                                    continue;
+                                }
                             }
-                            last_error = Some(BrowserError::ActionFailed(format!(
-                                "soft block on attempt {} for {} (status {})",
-                                attempt + 1, domain, status
-                            )));
-                            // Short backoff before retry
-                            let backoff = std::time::Duration::from_millis(
-                                1000 * 2u64.pow(attempt.min(4))
-                            );
-                            tokio::time::sleep(backoff).await;
-                            continue;
                         }
                         ResponseClass::HardBlock => {
                             // Hard block: escalate proxy tier.

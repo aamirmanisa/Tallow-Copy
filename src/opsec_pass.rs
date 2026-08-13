@@ -6,6 +6,25 @@
 //! - Cross-profile function calls produce E0900 errors
 //! - Functions without `@opsec` are unrestricted (callable from any profile)
 //! - Same-profile calls are always allowed
+//!
+//! # Mapping compile-time profiles to runtime campaigns (G8 §1)
+//! The compile-time call-graph isolation (E0900) is one half of
+//! compartmentation; the other is that a function tagged
+//! `@opsec(profile: "X")` must only touch state stamped with the same
+//! identity. Tallow's convention: **`@opsec(profile: "X")` ⟺ runtime
+//! `campaign_id == Some("X")`**. Concretely, a `profile:"X"` function should
+//! pass `"X"` as the campaign to:
+//! - `stdlib::request_queue::RequestQueue.new(name, "X")` (scopes the global
+//!   queue store), and
+//! - `BrowserSession::with_context(...).with_campaign(Some("X"))` (stamps the
+//!   persisted session),
+//! then guard shared state access with [`assert_campaign_isolation`] so no
+//! two different profiles ever touch the same state store.
+//!
+//! The runtime helpers in this module ([`assert_campaign_isolation`],
+//! [`env_guard`]) are the activation-time enforcement layer that the static
+//! pass cannot express; they belong here so the compile-time identity model
+//! and the runtime tenant model live in one module.
 
 use std::collections::HashMap;
 
@@ -285,6 +304,131 @@ impl<'a> OpsecPass<'a> {
             ExprKind::Ident(name) => Some(name.clone()),
             _ => None,
         }
+    }
+}
+
+// ── Runtime compartmentation & environment-conditioned activation ────────────
+//
+// These are the activation-time counterparts to the compile-time `OpsecPass`.
+// They live here so the static identity model (E0900) and the runtime tenant /
+// environment model share one module. They are pure Rust and require no pass
+// plumbing.
+
+/// Observed environment descriptors used by [`env_guard`] (G8 §5).
+#[derive(Debug, Clone, Default)]
+pub struct ObservedEnv {
+    /// Resolved geo descriptor (e.g. ISO 3166-1 alpha-2 "US", or a fuller
+    /// "US-Texas-Houston" style) of the active proxy/egress path.
+    pub geo: Option<String>,
+    /// Host fingerprint derived from `/etc/hostname` (fallback: `$HOSTNAME`).
+    pub host_fingerprint: Option<String>,
+}
+
+/// Sample the observed environment.
+///
+/// - Host fingerprint: first non-empty line of `/etc/hostname`, else `$HOSTNAME`.
+/// - Geo: currently sourced from the `TALLOW_GEO` env var, which a proxy
+///   bootstrap/egress component sets from the active exit node's geolocation
+///   (the actual `geoip` lookup lives in the egress/proxy path; this helper
+///   only reads the resolved value so callers stay dependency-free). A future
+///   `geo` crate could be wired here behind a feature flag.
+pub fn observe_env() -> ObservedEnv {
+    let host_fingerprint = std::fs::read_to_string("/etc/hostname")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| std::env::var("HOSTNAME").ok().filter(|s| !s.is_empty()));
+
+    let geo = std::env::var("TALLOW_GEO").ok().filter(|s| !s.is_empty());
+
+    ObservedEnv { geo, host_fingerprint }
+}
+
+/// Stuxnet-style environment-conditioned activation / anti-misdelivery gate.
+///
+/// Aborts (returns `Err`) unless the *observed* environment matches the
+/// required one. If a requirement is `Some` and the observed value is missing
+/// or mismatched, activation is refused — the unit of work must not proceed to
+/// touch the network or any state store. This is the runtime half of the
+/// `@env_guard(geo:[...], host_fingerprint:[...])` idea from G8 §5: Tallow can
+/// *choose* an exit geo, and this lets it *refuse to run* when its own observed
+/// environment doesn't match — the canonical anti-analysis / anti-misdelivery
+/// control (a build compiled for "US-Texas-Houston" / host `ops-us-01` simply
+/// won't activate on a different host or through a non-US exit).
+///
+/// # Usage
+/// ```no_run
+/// // At the top of a campaign entry point:
+/// tallow::opsec_pass::env_guard(Some("US"), Some("ops-us-01"))
+///     .expect("refusing to activate: environment mismatch");
+/// ```
+pub fn env_guard(
+    required_geo: Option<&str>,
+    required_host_fingerprint: Option<&str>,
+) -> Result<(), String> {
+    let observed = observe_env();
+
+    if let Some(rg) = required_geo {
+        let ok = observed
+            .geo
+            .as_deref()
+            .map(|og| og.eq_ignore_ascii_case(rg))
+            .unwrap_or(false);
+        if !ok {
+            return Err(format!(
+                "env_guard: geo mismatch — required '{rg}', observed {:?}; \
+                 refusing to activate (anti-misdelivery)",
+                observed.geo
+            ));
+        }
+    }
+
+    if let Some(rh) = required_host_fingerprint {
+        let ok = observed.host_fingerprint.as_deref() == Some(rh);
+        if !ok {
+            return Err(format!(
+                "env_guard: host fingerprint mismatch — required '{rh}', observed {:?}; \
+                 refusing to activate",
+                observed.host_fingerprint
+            ));
+        }
+    }
+
+    Ok(())
+}
+
+/// Runtime compartmentation guard: rejects when two distinct `campaign_id`s
+/// would touch the same state store.
+///
+/// Callers pass the campaign bound to the operation about to run and the
+/// campaign already stamped on the target state (session DB, request queue,
+/// trace archive). If both are present and differ, the operation must not
+/// proceed — a single shared artifact would otherwise link the two campaigns
+/// (the APT1 "one recovered artifact unravels the operation" failure mode,
+/// G8 §1).
+///
+/// Returns `Ok(())` when safe (either campaign is `None`, or both equal), and
+/// an actionable `Err` naming both campaigns on a violation.
+///
+/// # Usage
+/// ```no_run
+/// // Before writing a session/queue tagged for campaign B into a store
+/// // that already holds campaign A's data:
+/// tallow::opsec_pass::assert_campaign_isolation(
+///     Some("alpha"),             // this operation's campaign
+///     Some("beta"),              // campaign already bound to the store
+/// ).expect("campaign isolation violation: state leak");
+/// ```
+pub fn assert_campaign_isolation(
+    campaign_a: Option<&str>,
+    campaign_b: Option<&str>,
+) -> Result<(), String> {
+    match (campaign_a, campaign_b) {
+        (Some(a), Some(b)) if a != b => Err(format!(
+            "campaign isolation violation: campaign '{a}' is about to touch \
+             state already owned by campaign '{b}' — refusing to share a state store"
+        )),
+        _ => Ok(()),
     }
 }
 

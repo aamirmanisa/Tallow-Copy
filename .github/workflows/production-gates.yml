@@ -1,0 +1,108 @@
+name: Production Gates (API)
+
+on:
+  pull_request:
+    branches: [main, master]
+    paths:
+      - "tallow-search/**"
+      - "scripts/check_tallow_search_policy.sh"
+      - ".github/workflows/production-gates.yml"
+  push:
+    branches: [main, master]
+    paths:
+      - "tallow-search/**"
+      - "scripts/check_tallow_search_policy.sh"
+      - ".github/workflows/production-gates.yml"
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+permissions:
+  contents: read
+  checks: read
+
+jobs:
+  api-production-gates:
+    name: Tallow Search API Production Gates
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tallow-search/api
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Tallow source policy gate
+        working-directory: .
+        env:
+          POLICY_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: bash scripts/check_tallow_search_policy.sh
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            tallow-search/api
+
+      - name: Cargo check (release profile)
+        run: cargo check --release --no-default-features --features browser --all-targets
+
+      - name: Forbid dev_seed in release feature set
+        run: |
+          set -euo pipefail
+          if cargo tree -e features -p tallow-search-api --no-default-features --features browser | grep -q '\bdev_seed\b'; then
+            echo "::error title=Production gate::dev_seed feature must be disabled in release checks."
+            exit 1
+          fi
+
+      - name: Contract and Runtime Wiring Tests
+        run: |
+          set -euo pipefail
+          cargo test --features browser --test level_contract_wiring
+          cargo test --features browser --test finance_contracts
+          cargo test --features browser --test extractor_top_domains_regression
+          cargo test --features browser --test policy_router_contracts
+          cargo test --features browser --test runtime_wiring_smoke
+          cargo test --features browser --test quality_gate_regressions
+          cargo test --features browser --test migrations_schema_contract
+
+      - name: Route Module Hardening Tests
+        run: |
+          set -euo pipefail
+          cargo test --features browser --bin tallow-search-api execute_artifacts::tests::
+          cargo test --features browser --bin tallow-search-api execute_cookies::tests::
+          cargo test --features browser --bin tallow-search-api execute_network::tests::
+          cargo test --features browser --bin tallow-search-api execute_dual_mode::tests::
+
+  ci-required-check-status:
+    name: CI Required Check Status
+    runs-on: ubuntu-latest
+    needs: [api-production-gates]
+    if: always()
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Collect deterministic required-check status artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pwsh -NoLogo -NoProfile -File scripts/collect_ci_required_checks.ps1 \
+            -RepoRoot "$GITHUB_WORKSPACE" \
+            -Repository "${{ github.repository }}" \
+            -Ref "${{ github.sha }}" \
+            -RequiredChecksPath "$GITHUB_WORKSPACE/tallow-search/docs/signoff/ci_required_checks_expected.json" \
+            -OutputJsonPath "$GITHUB_WORKSPACE/tallow-search/docs/signoff/ci_required_checks_latest.json" \
+            -OutputTextPath "$GITHUB_WORKSPACE/tallow-search/docs/signoff/ci_required_checks_latest.txt" \
+            -ReportOnly
+
+      - name: Upload CI required-check status artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-required-checks-status-production-gates-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            tallow-search/docs/signoff/ci_required_checks_latest.json
+            tallow-search/docs/signoff/ci_required_checks_latest.txt
+          if-no-files-found: warn

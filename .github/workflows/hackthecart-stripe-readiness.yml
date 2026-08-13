@@ -1,0 +1,34 @@
+name: HackTheCart Stripe Readiness Checks
+on:
+  push:
+    paths:
+      - "hackthecart/legal/payments-readiness/**"
+      - "hackthecart/infra/compliance/verify_stripe_operational_readiness.ps1"
+      - ".github/workflows/hackthecart-stripe-readiness.yml"
+  pull_request:
+    paths:
+      - "hackthecart/legal/payments-readiness/**"
+      - "hackthecart/infra/compliance/verify_stripe_operational_readiness.ps1"
+      - ".github/workflows/hackthecart-stripe-readiness.yml"
+
+jobs:
+  stripe-readiness-structure:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate Stripe readiness package structure
+        shell: pwsh
+        run: |
+          ./hackthecart/infra/compliance/verify_stripe_operational_readiness.ps1 `
+            -OutputJsonPath "hackthecart/legal/payments-readiness/checks/stripe_operational_readiness_ci.json" `
+            -OutputTextPath "hackthecart/legal/payments-readiness/checks/stripe_operational_readiness_ci.txt"
+
+      - name: Upload Stripe readiness check artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: hackthecart-stripe-readiness-check
+          path: |
+            hackthecart/legal/payments-readiness/checks/stripe_operational_readiness_ci.json
+            hackthecart/legal/payments-readiness/checks/stripe_operational_readiness_ci.txt
+          if-no-files-found: error

@@ -1,0 +1,89 @@
+name: Tallow Fingerprint Refresh CI
+
+# Verification + fingerprint-refresh CI (G9 §6 verification / §7 observability).
+#
+# Two concerns:
+#   1. OFFLINE gates (always run): `cargo check --lib` and `cargo test --lib`
+#      (including the fingerprint-coherence integration suite) fail closed.
+#   2. LIVE fingerprint refresh (opt-in only): captures fresh JA4 + HTTP/2
+#      fingerprints from a real Chrome via CDP and commits them. CI stays
+#      fully offline by default; set the `TALLOW_RUN_LIVE_FINGERPRINT_REFRESH`
+#      secret to `1` to enable it. Live capture requires network + a Chrome
+#      binary and is intentionally NOT a default gate.
+
+on:
+  pull_request:
+    branches: [main, master]
+    paths:
+      - "Cargo.lock"
+      - "Cargo.toml"
+      - "src/**"
+      - "tests/fingerprint_coherence_suite.rs"
+      - ".github/workflows/fingerprint-refresh-ci.yml"
+  push:
+    branches: [main, master]
+    paths:
+      - "Cargo.lock"
+      - "Cargo.toml"
+      - "src/**"
+      - "tests/fingerprint_coherence_suite.rs"
+      - ".github/workflows/fingerprint-refresh-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Offline by default: never launch a browser, never hit the network.
+  TALLOW_RUN_BROWSER_LIVE_TESTS: "0"
+  TALLOW_RUN_LIVE_BENCHMARKS: "0"
+  # Flip to "1" in the workflow dispatch / secret to enable live capture.
+  TALLOW_RUN_LIVE_FINGERPRINT_REFRESH: "0"
+
+jobs:
+  offline-verification:
+    name: Offline verification gates (fail closed)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo check --lib
+        run: cargo check --lib
+      - name: cargo test --lib (unit + coherence tests)
+        run: cargo test --lib
+      - name: cargo test --test fingerprint_coherence_suite
+        run: cargo test --test fingerprint_coherence_suite
+
+  live-fingerprint-refresh:
+    # Placeholder + documented harness for recapturing JA4 / HTTP-2 fingerprints
+    # from a live Chrome via CDP and committing the refreshed values.
+    #
+    # Current state: this job is a STUB. The capture logic (drive a real
+    # Chrome over CDP, read `Runtime.evaluate`/network stack for the JA4 hash
+    # and header order, then write `src/browser/http2_fingerprint.rs` +
+    # `src/browser/ja4.rs` fingerprint constants and `git commit` them) is not
+    # yet wired to a Tallow subcommand. The job only asserts its preconditions
+    # and is skipped entirely unless `TALLOW_RUN_LIVE_FINGERPRINT_REFRESH=1`.
+    #
+    # To enable: set the `TALLOW_RUN_LIVE_FINGERPRINT_REFRESH` secret to "1"
+    # and add a capture step below that runs the in-progress
+    # `tallow fingerprint refresh` command against a system Chrome.
+    name: Live JA4 / H2 fingerprint refresh (opt-in, offline by default)
+    runs-on: ubuntu-latest
+    if: ${{ env.TALLOW_RUN_LIVE_FINGERPRINT_REFRESH == '1' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Verify opt-in and toolchain
+        run: |
+          echo "Live fingerprint refresh enabled: ${{ env.TALLOW_RUN_LIVE_FINGERPRINT_REFRESH }}"
+          cargo --version
+      # Placeholder: replace with a real CDP-driven capture + commit step, e.g.
+      #   - name: Capture JA4 / H2 from live Chrome
+      #     run: tallow fingerprint refresh --ja4 --h2 --commit
+      - name: Placeholder for CDP capture + commit
+        run: |
+          echo "JA4/H2 capture from live Chrome (CDP) is not yet wired."
+          echo "Skipping capture; no changes committed."

@@ -10,12 +10,17 @@ pub type StdlibResult = Result<Value, String>;
 
 pub mod compress;
 pub mod copy;
+pub mod copy_engine;
 pub mod crypto;
+#[cfg(feature = "stealth-http")]
+pub mod stealth_http;
+pub mod deals;
 pub mod docs;
 pub mod env;
 pub mod filter;
 pub mod forensics;
 pub mod fs;
+pub mod gama_api;
 pub mod html;
 pub mod http;
 pub mod io_backend;
@@ -34,6 +39,18 @@ pub mod time;
 pub mod transfer;
 pub mod transfer_net;
 pub mod url;
+pub mod beehiiv;
+pub mod medium;
+pub mod substack;
+pub mod wordpress;
+pub mod ghost;
+pub mod oauth;
+pub mod jwt;
+pub mod sso;
+pub mod escalation;
+pub mod azure_app_proxy;
+pub mod azure_sql;
+pub mod azure_phish;
 
 /// Dispatch a stdlib function call by module and function name.
 ///
@@ -50,6 +67,7 @@ pub fn dispatch(module: &str, function: &str, args: Vec<Value>) -> Option<Stdlib
         "filter" => filter::dispatch(function, args),
         "forensics" => forensics::dispatch(function, args),
         "fs" => fs::dispatch(function, args),
+        "gama_api" => gama_api::dispatch(function, args),
         "html" => html::dispatch(function, args),
         "http" => http::dispatch(function, args),
         "json" => json::dispatch(function, args),
@@ -96,6 +114,18 @@ pub fn dispatch(module: &str, function: &str, args: Vec<Value>) -> Option<Stdlib
         }
         "url" => url::dispatch(function, args),
         "sync" => sync::dispatch(function, args),
+        "beehiiv" => beehiiv::dispatch(function, args),
+        "medium" => medium::dispatch(function, args),
+        "substack" => substack::dispatch(function, args),
+        "wordpress" => wordpress::dispatch(function, args),
+        "ghost" => ghost::dispatch(function, args),
+        "oauth" => oauth::dispatch(function, args),
+        "jwt" => jwt::dispatch(function, args),
+        "sso" => sso::dispatch(function, args),
+        "escalation" => escalation::dispatch(function, args),
+        "azure_app_proxy" => azure_app_proxy::dispatch(function, args),
+        "azure_sql" => azure_sql::dispatch(function, args),
+        "azure_phish" => azure_phish::dispatch(function, args),
         _ => None,
     }
 }

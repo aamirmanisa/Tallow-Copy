@@ -306,6 +306,74 @@ pub struct BrowserSession {
     pub created_at: i64,
     /// Optional user-agent string that was active during capture.
     pub user_agent: Option<String>,
+    /// Optional persona seed — deterministic per-session behavioral identity
+    /// (coherence-aware; stable across sessions for the same persona).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persona_seed: Option<u64>,
+    /// Optional fingerprint identity id (device profile) this session is bound to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint_id: Option<String>,
+    /// Optional proxy geolocation descriptor this session is bound to (e.g. "US-Texas-Houston").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy_geo: Option<String>,
+    /// Optional IANA timezone this session is bound to (e.g. "America/Chicago").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timezone: Option<String>,
+    /// Optional campaign/tenant id for per-campaign compartmentation (G8 §1).
+    ///
+    /// Sessions sharing the same `campaign_id` belong to the same campaign;
+    /// a recovered artifact attributes to a *campaign* but never to other
+    /// campaigns that use distinct ids. By convention it mirrors the compile
+    /// time `@opsec(profile:"X")` namespace: a function tagged `profile:"X"`
+    /// must produce/consume only sessions with `campaign_id == Some("X")`,
+    /// giving Tallow one identity namespace from the static call-graph (E0900)
+    /// through to the persisted state store. Optional + serde default keeps
+    /// every previously persisted session and every existing construction
+    /// site backward compatible (old records deserialize as `None`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub campaign_id: Option<String>,
+}
+
+impl BrowserSession {
+    /// Create a coherence-aware session bound to a seeded persona, fingerprint
+    /// identity, proxy geolocation, and timezone.
+    ///
+    /// All bindings are optional so this remains fully backward compatible with
+    /// plain captures (which leave them `None`). The stored context lets
+    /// downstream code keep timezone/locale/IP/fingerprint co-varying as one
+    /// seeded unit. Pair with [`bind_session_emulation`] to also apply the
+    /// matching timezone/locale/geolocation/UA to the live browser context.
+    pub fn with_context(
+        id: String,
+        persona_seed: Option<u64>,
+        fingerprint_id: Option<String>,
+        proxy_geo: Option<String>,
+        timezone: Option<String>,
+    ) -> Self {
+        Self {
+            id,
+            cookies: Vec::new(),
+            local_storage: HashMap::new(),
+            session_storage: HashMap::new(),
+            created_at: chrono::Utc::now().timestamp(),
+            user_agent: None,
+            persona_seed,
+            fingerprint_id,
+            proxy_geo,
+            timezone,
+            campaign_id: None,
+        }
+    }
+
+    /// Bind this session to a campaign/tenant id (per-campaign
+    /// compartmentation). Identity-neutral builder: returns the same session
+    /// with the campaign stamp applied, so it composes with
+    /// [`BrowserSession::with_context`]. See the `campaign_id` field docs for
+    /// how this maps to the compile-time `@opsec(profile:"X")` namespace.
+    pub fn with_campaign(mut self, campaign_id: Option<String>) -> Self {
+        self.campaign_id = campaign_id;
+        self
+    }
 }
 
 // ── PQC-encrypted SQLite persistence (BRSS-02, BRSS-03) ─────────────
@@ -582,6 +650,11 @@ pub async fn capture_session(
         session_storage,
         created_at: chrono::Utc::now().timestamp(),
         user_agent: None,
+        persona_seed: None,
+        fingerprint_id: None,
+        proxy_geo: None,
+        timezone: None,
+        campaign_id: None,
     })
 }
 
@@ -610,6 +683,22 @@ pub async fn restore_session(
     }
 
     Ok(())
+}
+
+/// Bind a live browser context to a session's geo identity.
+///
+/// Convenience that applies the timezone, locale, geolocation, and (optionally)
+/// User-Agent derived from a `GeoContext` to the given CDP browser context so
+/// the session's browser environment co-varies with its fingerprint/proxy
+/// identity (session–fingerprint–proxy coherence). Pair with
+/// [`BrowserSession::with_context`] to record the same context on the session.
+pub async fn bind_session_emulation(
+    client: &CdpClient,
+    session_id_cdp: &str,
+    geo: &super::fingerprint_coherence::GeoContext,
+    user_agent: Option<&str>,
+) -> Result<(), BrowserError> {
+    super::emulation::configure_geo_context(client, session_id_cdp, geo, user_agent).await
 }
 
 // ── Tests ────────────────────────────────────────────────────────────
@@ -878,6 +967,11 @@ mod tests {
             session_storage: HashMap::new(),
             created_at: 1700000000,
             user_agent: Some("Tallow/0.1".to_string()),
+            persona_seed: None,
+            fingerprint_id: None,
+            proxy_geo: None,
+            timezone: None,
+            campaign_id: None,
         };
 
         save_session(&conn, &session, secret).unwrap();
@@ -912,6 +1006,11 @@ mod tests {
             session_storage: HashMap::new(),
             created_at: 0,
             user_agent: None,
+            persona_seed: None,
+            fingerprint_id: None,
+            proxy_geo: None,
+            timezone: None,
+            campaign_id: None,
         };
 
         save_session(&conn, &session, b"right-key").unwrap();
@@ -949,6 +1048,11 @@ mod tests {
                 session_storage: HashMap::new(),
                 created_at: 1000 + i as i64,
                 user_agent: None,
+                persona_seed: None,
+                fingerprint_id: None,
+                proxy_geo: None,
+                timezone: None,
+                campaign_id: None,
             };
             save_session(&conn, &session, secret).unwrap();
         }
@@ -984,6 +1088,11 @@ mod tests {
             session_storage: HashMap::new(),
             created_at: 5000,
             user_agent: None,
+            persona_seed: None,
+            fingerprint_id: None,
+            proxy_geo: None,
+            timezone: None,
+            campaign_id: None,
         };
 
         save_session(&conn, &session, secret).unwrap();
@@ -1032,6 +1141,11 @@ mod tests {
             session_storage: ss,
             created_at: 12345,
             user_agent: None,
+            persona_seed: None,
+            fingerprint_id: None,
+            proxy_geo: None,
+            timezone: None,
+            campaign_id: None,
         };
 
         let json = serde_json::to_string(&session).unwrap();
@@ -1041,5 +1155,47 @@ mod tests {
         assert_eq!(deser.local_storage.len(), 1);
         assert_eq!(deser.session_storage.len(), 1);
         assert_eq!(deser.created_at, 12345);
+    }
+
+    #[test]
+    fn test_with_context_binds_coherence() {
+        // Coherence-aware session constructor stores persona/fingerprint/geo/tz.
+        let session = BrowserSession::with_context(
+            "ctx-1".to_string(),
+            Some(0xDEADBEEF),
+            Some("ipad-pro-chrome-131".to_string()),
+            Some("US-Texas-Houston".to_string()),
+            Some("America/Chicago".to_string()),
+        );
+
+        assert_eq!(session.id, "ctx-1");
+        assert_eq!(session.persona_seed, Some(0xDEADBEEF));
+        assert_eq!(session.fingerprint_id, Some("ipad-pro-chrome-131".to_string()));
+        assert_eq!(session.proxy_geo, Some("US-Texas-Houston".to_string()));
+        assert_eq!(session.timezone, Some("America/Chicago".to_string()));
+
+        // Serde round-trip preserves the bindings.
+        let json = serde_json::to_string(&session).unwrap();
+        let deser: BrowserSession = serde_json::from_str(&json).unwrap();
+        assert_eq!(deser.persona_seed, Some(0xDEADBEEF));
+        assert_eq!(deser.timezone, Some("America/Chicago".to_string()));
+    }
+
+    #[test]
+    fn test_with_context_defaults_backward_compatible() {
+        // with_context with all-None bindings stays compatible with plain sessions.
+        let session = BrowserSession::with_context("plain".to_string(), None, None, None, None);
+        assert_eq!(session.id, "plain");
+        assert_eq!(session.persona_seed, None);
+        assert_eq!(session.fingerprint_id, None);
+        assert_eq!(session.proxy_geo, None);
+        assert_eq!(session.timezone, None);
+
+        // Old serialized session (no new fields) still deserializes via serde default.
+        let old_json = r#"{"id":"legacy","cookies":[],"local_storage":{},"session_storage":{},"created_at":0}"#;
+        let deser: BrowserSession = serde_json::from_str(old_json).unwrap();
+        assert_eq!(deser.id, "legacy");
+        assert_eq!(deser.persona_seed, None);
+        assert_eq!(deser.timezone, None);
     }
 }

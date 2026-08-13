@@ -7,6 +7,11 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use rand::Rng;
+use rand::rngs::StdRng;
+use rand::SeedableRng;
+
+use super::behavior::PersonaBehavior;
 use super::error::BrowserError;
 use super::interaction::ClickOptions;
 use super::page::{Page, WaitUntil};
@@ -399,12 +404,28 @@ pub async fn execute_warmup(
     page: &Page,
     sequence: &WarmupSequence,
 ) -> Result<(), BrowserError> {
+    execute_warmup_with_persona(page, sequence, None).await
+}
+
+/// Persona-aware variant of [`execute_warmup`].
+///
+/// When `persona` is `Some`, dwell times and mouse/scroll jitter are drawn from a
+/// seeded `StdRng` derived from the persona seed, so the SAME persona warms up
+/// the same way every session. When `None`, the historical time-based jitter is
+/// used (backward compatible).
+pub async fn execute_warmup_with_persona(
+    page: &Page,
+    sequence: &WarmupSequence,
+    persona: Option<&PersonaBehavior>,
+) -> Result<(), BrowserError> {
     if sequence.steps.is_empty() {
         return Ok(());
     }
 
     let step_count = sequence.steps.len();
     eprintln!("[warmup] starting sequence '{}' ({} steps)", sequence.name, step_count);
+
+    let mut jit = WarmupJitter::new(persona);
 
     for (i, step) in sequence.steps.iter().enumerate() {
         let step_num = i + 1;
@@ -419,7 +440,7 @@ pub async fn execute_warmup(
         }
 
         // ── Randomised dwell time ───────────────────────────────────────
-        let dwell_secs = randomised_dwell(step.dwell_min_secs, step.dwell_max_secs);
+        let dwell_secs = jit.dwell(step.dwell_min_secs, step.dwell_max_secs);
         let dwell = Duration::from_secs_f64(dwell_secs);
 
         // ── Mouse movement (simple jitter via scroll) ───────────────────
@@ -430,7 +451,7 @@ pub async fn execute_warmup(
             for _ in 0..micro_moves {
                 tokio::time::sleep(interval).await;
                 // Small vertical jitter — looks like casual reading
-                let jitter_y = 20.0 + (rand_u32() % 60) as f64;
+                let jitter_y = 20.0 + (jit.next_u32() % 60) as f64;
                 let _ = page.scroll_by(0.0, jitter_y).await;
             }
             // Sleep remaining fraction
@@ -441,10 +462,10 @@ pub async fn execute_warmup(
 
         // ── Scroll down ─────────────────────────────────────────────────
         if step.scroll {
-            let scroll_amount = 300.0 + (rand_u32() % 700) as f64;
+            let scroll_amount = 300.0 + (jit.next_u32() % 700) as f64;
             let _ = page.scroll_by(0.0, scroll_amount).await;
             // Brief pause after scroll
-            tokio::time::sleep(Duration::from_millis(300 + (rand_u32() % 500) as u64)).await;
+            tokio::time::sleep(Duration::from_millis(300 + (jit.next_u32() % 500) as u64)).await;
         }
 
         // ── Optional click ──────────────────────────────────────────────
@@ -454,7 +475,7 @@ pub async fn execute_warmup(
                     if el.click(ClickOptions::default()).await.is_ok() {
                         // Wait a moment for navigation/JS after click
                         tokio::time::sleep(Duration::from_millis(
-                            500 + (rand_u32() % 1000) as u64,
+                            500 + (jit.next_u32() % 1000) as u64,
                         ))
                         .await;
                     }
@@ -557,6 +578,45 @@ fn randomised_dwell(min: f64, max: f64) -> f64 {
     }
     let frac = (rand_u32() % 10000) as f64 / 10000.0;
     min + frac * (max - min)
+}
+
+/// Jitter source for warm-up dwell/timing.
+///
+/// When a persona is present, jitter is drawn from a seeded `StdRng` derived
+/// from the persona seed so warm-up is deterministic per persona. Otherwise it
+/// falls back to the historical time-based `rand_u32()` (backward compatible).
+struct WarmupJitter {
+    rng: Option<StdRng>,
+}
+
+impl WarmupJitter {
+    fn new(persona: Option<&PersonaBehavior>) -> Self {
+        // Mix the persona seed with a fixed salt so the warm-up stream is
+        // distinct from the traffic-morph/behavioral streams of the same persona.
+        let rng = persona.map(|p| StdRng::seed_from_u64(p.seed ^ 0x5EED_11A7));
+        Self { rng }
+    }
+
+    /// Next u32 in the stream.
+    fn next_u32(&mut self) -> u32 {
+        match &mut self.rng {
+            Some(rng) => rng.random_range(0..u32::MAX),
+            None => rand_u32(),
+        }
+    }
+
+    /// Randomised dwell time between min and max seconds.
+    fn dwell(&mut self, min: f64, max: f64) -> f64 {
+        if let Some(rng) = &mut self.rng {
+            if max <= min {
+                return min;
+            }
+            let frac: f64 = rng.random();
+            min + frac * (max - min)
+        } else {
+            randomised_dwell(min, max)
+        }
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

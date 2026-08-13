@@ -26,13 +26,24 @@ use std::sync::OnceLock;
 /// (the LSP uses a multi-thread runtime; browser ops must not nest inside it).
 static BROWSER_RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 
-fn get_browser_runtime() -> &'static tokio::runtime::Runtime {
+pub(crate) fn get_browser_runtime() -> &'static tokio::runtime::Runtime {
     BROWSER_RUNTIME.get_or_init(|| {
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .expect("failed to create browser tokio runtime")
     })
+}
+
+/// Global handle to the live Tor pool created via the `.tl` `TorPool.new` API.
+/// Bridges the synchronous `.tl` dispatcher to the async `crate::tor::TorPool`
+/// (which spawns real Tor daemons and rotates circuits).
+static TOR_POOL: OnceLock<std::sync::Mutex<Option<std::sync::Arc<crate::tor::TorPool>>>> =
+    OnceLock::new();
+
+fn get_tor_pool() -> Option<std::sync::Arc<crate::tor::TorPool>> {
+    let guard = TOR_POOL.get()?.lock().ok()?;
+    guard.clone()
 }
 
 // ── Browser Object Handle ────────────────────────────────────────────────────
@@ -827,6 +838,11 @@ impl Interpreter {
                 | "crypto"
                 | "compress"
                 | "http"
+                | "beehiiv"
+                | "medium"
+                | "substack"
+                | "wordpress"
+                | "ghost"
                 | "net"
                 | "db"
                 | "legal"
@@ -1901,6 +1917,7 @@ impl Interpreter {
                                 "time" => Ok(Value::String("__module_time__".to_string())),
                                 "env" => Ok(Value::String("__module_env__".to_string())),
                                 "fs" => Ok(Value::String("__module_fs__".to_string())),
+                                "gama_api" => Ok(Value::String("__module_gama_api__".to_string())),
                                 "regex" => Ok(Value::String("__module_regex__".to_string())),
                                 "html" => Ok(Value::String("__module_html__".to_string())),
                                 "compress" => Ok(Value::String("__module_compress__".to_string())),
@@ -1917,6 +1934,18 @@ impl Interpreter {
                                 "forensics" => {
                                     Ok(Value::String("__module_forensics__".to_string()))
                                 }
+                                "beehiiv" => Ok(Value::String("__module_beehiiv__".to_string())),
+                                "medium" => Ok(Value::String("__module_medium__".to_string())),
+                                "substack" => Ok(Value::String("__module_substack__".to_string())),
+                                "wordpress" => Ok(Value::String("__module_wordpress__".to_string())),
+                                "ghost" => Ok(Value::String("__module_ghost__".to_string())),
+                                "oauth" => Ok(Value::String("__module_oauth__".to_string())),
+                                "jwt" => Ok(Value::String("__module_jwt__".to_string())),
+                                "sso" => Ok(Value::String("__module_sso__".to_string())),
+                                "escalation" => Ok(Value::String("__module_escalation__".to_string())),
+                                "azure_app_proxy" => Ok(Value::String("__module_azure_app_proxy__".to_string())),
+                                "azure_sql" => Ok(Value::String("__module_azure_sql__".to_string())),
+                                "azure_phish" => Ok(Value::String("__module_azure_phish__".to_string())),
                                 _ => Err(RuntimeError::UndefinedVar(name.clone())),
                             }
                         }
@@ -7801,7 +7830,9 @@ impl Interpreter {
             | "ContentDedup.stats"
             | "MemoryScrub.scrub_page"
             | "MemoryScrub.scrub_session"
-            | "MemoryScrub.policy" => {
+            | "MemoryScrub.policy"
+            | "Scrub.run"
+            | "Scrub.policy" => {
                 return call_browser_enterprise_sentinel(name, positional);
             }
             // ── End Phase 64 sentinels ──
@@ -8145,61 +8176,131 @@ impl Interpreter {
                 });
             }
 
-            // ── TorPool factory methods ──
+            // ── TorPool factory methods (live — wired to crate::tor::TorPool) ──
             "TorPool.new" => {
                 let instances = match positional.first() {
-                    Some(Value::Int(n)) => *n as i128,
+                    Some(Value::Int(n)) => *n as usize,
                     _ => 1,
                 };
-                return Ok(Value::Struct {
-                    name: "TorPool".to_string(),
-                    fields: vec![
-                        ("instances".to_string(), Value::Int(instances)),
-                        (
-                            "rotation".to_string(),
-                            Value::String("per_request".to_string()),
-                        ),
-                        ("status".to_string(), Value::String("created".to_string())),
-                    ],
+                // Optional 2nd arg: rotation policy ("per_request" default,
+                // "per_batch" with optional batch size, or "manual").
+                let rotation = match positional.get(1).map(|v| v.as_string()) {
+                    Some(s) if s == "per_batch" => {
+                        let batch = positional
+                            .get(2)
+                            .and_then(|v| match v {
+                                Value::Int(n) => Some(*n as u32),
+                                _ => None,
+                            })
+                            .unwrap_or(10);
+                        crate::tor::RotationPolicy::PerBatch(batch)
+                    }
+                    Some(s) if s == "manual" => crate::tor::RotationPolicy::Manual,
+                    _ => crate::tor::RotationPolicy::PerRequest,
+                };
+                let pool = get_browser_runtime().block_on(async {
+                    crate::tor::TorPool::new(instances, rotation.clone()).await
                 });
+                match pool {
+                    Ok(p) => {
+                        let arc = std::sync::Arc::new(p);
+                        let handle =
+                            TOR_POOL.get_or_init(|| std::sync::Mutex::new(None));
+                        *handle.lock().unwrap() = Some(arc);
+                        return Ok(Value::Struct {
+                            name: "TorPool".to_string(),
+                            fields: vec![
+                                ("instances".to_string(), Value::Int(instances as i128)),
+                                (
+                                    "rotation".to_string(),
+                                    Value::String(match rotation {
+                                        crate::tor::RotationPolicy::PerRequest => "per_request",
+                                        crate::tor::RotationPolicy::PerBatch(_) => "per_batch",
+                                        crate::tor::RotationPolicy::Manual => "manual",
+                                        crate::tor::RotationPolicy::PerDuration(_) => "per_duration",
+                                    }
+                                    .to_string()),
+                                ),
+                                ("status".to_string(), Value::String("running".to_string())),
+                            ],
+                        });
+                    }
+                    Err(e) => {
+                        return Ok(Value::Struct {
+                            name: "TorPool".to_string(),
+                            fields: vec![
+                                ("instances".to_string(), Value::Int(0)),
+                                (
+                                    "status".to_string(),
+                                    Value::String(format!("error: {e:?}")),
+                                ),
+                            ],
+                        });
+                    }
+                }
             }
             "TorPool.stop" => {
-                // Stub: returns the pool struct with status set to stopped
+                if let Some(pool) = get_tor_pool() {
+                    get_browser_runtime().block_on(async { pool.stop().await });
+                }
+                if let Some(handle) = TOR_POOL.get() {
+                    *handle.lock().unwrap() = None;
+                }
                 return Ok(Value::Struct {
                     name: "TorPool".to_string(),
                     fields: vec![
                         ("instances".to_string(), Value::Int(0)),
-                        (
-                            "rotation".to_string(),
-                            Value::String("per_request".to_string()),
-                        ),
                         ("status".to_string(), Value::String("stopped".to_string())),
                     ],
                 });
             }
             "TorPool.new_circuit" => {
-                // Stub: returns a struct representing a fresh Tor circuit
-                return Ok(Value::Struct {
-                    name: "TorCircuit".to_string(),
-                    fields: vec![
-                        (
-                            "circuit_id".to_string(),
-                            Value::Int(rand::random::<u32>() as i128),
-                        ),
-                        (
-                            "status".to_string(),
-                            Value::String("established".to_string()),
-                        ),
-                    ],
-                });
+                let pool = match get_tor_pool() {
+                    Some(p) => p,
+                    None => {
+                        return Ok(Value::Struct {
+                            name: "TorCircuit".to_string(),
+                            fields: vec![(
+                                "status".to_string(),
+                                Value::String("no_pool".to_string()),
+                            )],
+                        });
+                    }
+                };
+                match get_browser_runtime().block_on(async { pool.new_circuit().await }) {
+                    Ok(()) => {
+                        return Ok(Value::Struct {
+                            name: "TorCircuit".to_string(),
+                            fields: vec![(
+                                "status".to_string(),
+                                Value::String("established".to_string()),
+                            )],
+                        });
+                    }
+                    Err(e) => {
+                        return Ok(Value::Struct {
+                            name: "TorCircuit".to_string(),
+                            fields: vec![(
+                                "status".to_string(),
+                                Value::String(format!("error: {e:?}")),
+                            )],
+                        });
+                    }
+                }
             }
             "TorPool.exit_ip" => {
                 let idx = match positional.first() {
-                    Some(Value::Int(n)) => *n,
+                    Some(Value::Int(n)) => *n as usize,
                     _ => 0,
                 };
-                // Stub: returns a placeholder exit IP for the given instance index
-                return Ok(Value::String(format!("10.0.0.{}", (idx % 256) as u8)));
+                let pool = match get_tor_pool() {
+                    Some(p) => p,
+                    None => return Ok(Value::String("no_pool".to_string())),
+                };
+                match get_browser_runtime().block_on(async { pool.exit_ip(idx).await }) {
+                    Ok(ip) => return Ok(Value::String(ip.to_string())),
+                    Err(e) => return Ok(Value::String(format!("error: {e:?}"))),
+                }
             }
 
             // ── Search engine utilities ──
@@ -9573,9 +9674,15 @@ impl Interpreter {
                         _ => None,
                     }
                 };
-                let config = crate::browser::config::BrowserFullConfig::resolve_launch_config(
-                    headless_override,
-                );
+                let config = crate::browser::BrowserConfig {
+                    headless: headless_override.unwrap_or(true),
+                    stealth: true,
+                    proxy: named_args
+                        .iter()
+                        .find(|(n, _)| n.as_deref() == Some("proxy"))
+                        .map(|(_, v)| v.as_string()),
+                    ..Default::default()
+                };
                 let rt = get_browser_runtime();
                 match rt.block_on(async {
                     let process = crate::browser::BrowserProcess::launch(&config)?;
@@ -15397,6 +15504,34 @@ impl Interpreter {
                             Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
                         }
                     }
+                    ("Page", "goto_soft") | ("Page", "navigate_soft") => {
+                        let page = bh
+                            .handle
+                            .downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| {
+                                RuntimeError::TypeError("invalid page handle".to_string())
+                            })?;
+                        let raw_url = args.first().map(|v| v.as_string()).unwrap_or_default();
+                        let plugins = crate::browser::plugins::BrowserPlugins::default();
+                        let url = plugins.force_https(&plugins.clean_url(&raw_url));
+                        match rt.block_on(
+                            page.navigate_soft(&url, crate::browser::WaitUntil::DomContentLoaded),
+                        ) {
+                            Ok(nav) => Ok(Value::Ok(Box::new(Value::Struct {
+                                name: "NavigationResult".to_string(),
+                                fields: vec![
+                                    ("url".to_string(), Value::String(nav.url)),
+                                    ("frame_id".to_string(), Value::String(nav.frame_id)),
+                                    (
+                                        "status_code".to_string(),
+                                        Value::Int(nav.status_code.unwrap_or(0) as i128),
+                                    ),
+                                ],
+                            }))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
                     ("Page", "title") => {
                         let page = bh
                             .handle
@@ -15492,20 +15627,12 @@ impl Interpreter {
                             }
                             _ => None,
                         };
-                        match rt.block_on(page.wait_for_selector(&selector, visible, timeout)) {
-                            Ok(()) if visible => match rt.block_on(page.query_selector(&selector)) {
-                                Ok(Some(el)) => {
-                                    let handle: std::sync::Arc<dyn std::any::Any + Send + Sync> =
-                                        std::sync::Arc::new(el);
-                                    Ok(Value::Ok(Box::new(Value::BrowserObject(BrowserHandle {
-                                        kind: "Element".to_string(),
-                                        handle,
-                                    }))))
-                                }
-                                Ok(None) => Ok(Value::Ok(Box::new(Value::Nil))),
-                                Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
-                            },
-                            Ok(()) => Ok(Value::Ok(Box::new(Value::Nil))),
+                        match rt.block_on(page.wait_for_selector(&selector, timeout)) {
+                            Ok(el) if visible => Ok(Value::Ok(Box::new(Value::BrowserObject(BrowserHandle {
+                                kind: "Element".to_string(),
+                                handle: std::sync::Arc::new(el),
+                            })))),
+                            Ok(_) => Ok(Value::Ok(Box::new(Value::Nil))),
                             Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
                         }
                     }
@@ -15583,6 +15710,404 @@ impl Interpreter {
                     ("Page", "apply_stealth") => {
                         // Deferred — return Ok for now
                         Ok(Value::Ok(Box::new(Value::Nil)))
+                    }
+
+                    ("Page", "save_cookies_to_file") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>().ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let path = args.first().map(|v| v.as_string()).unwrap_or_default();
+                        match rt.block_on(page.save_cookies_to_file(&path)) {
+                            Ok(()) => Ok(Value::Ok(Box::new(Value::Nil))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Page", "load_cookies_from_file") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>().ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let path = args.first().map(|v| v.as_string()).unwrap_or_default();
+                        let url = args.get(1).map(|v| v.as_string()).unwrap_or_else(|| "https://www.ghraonline.com".to_string());
+                        match rt.block_on(page.load_cookies_from_file(&path, &url)) {
+                            Ok(()) => Ok(Value::Ok(Box::new(Value::Nil))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // ── Cookie Session Bridge ──
+                    ("Page", "inject_cookies") => {
+                        let page = bh
+                            .handle
+                            .downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| {
+                                RuntimeError::TypeError("invalid page handle".to_string())
+                            })?;
+                        let cookie_str = args.first().map(|v| v.as_string()).unwrap_or_default();
+                        let url = args.get(1).map(|v| v.as_string()).unwrap_or_else(|| "https://www.ghraonline.com".to_string());
+                        match rt.block_on(page.inject_cookies(&cookie_str, &url)) {
+                            Ok(()) => Ok(Value::Ok(Box::new(Value::Nil))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Page", "get_cookies") => {
+                        let page = bh
+                            .handle
+                            .downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| {
+                                RuntimeError::TypeError("invalid page handle".to_string())
+                            })?;
+                        match rt.block_on(page.get_cookies()) {
+                            Ok(cookies) => {
+                                let vals: Vec<Value> = cookies
+                                    .into_iter()
+                                    .map(|c| {
+                                        let mut fields = vec![
+                                            ("name".to_string(), Value::String(c.name)),
+                                            ("value".to_string(), Value::String(c.value)),
+                                            ("domain".to_string(), Value::String(c.domain)),
+                                            ("path".to_string(), Value::String(c.path)),
+                                            ("same_site".to_string(), Value::String(c.same_site)),
+                                        ];
+                                        if c.expires > 0.0 {
+                                            fields.push(("expires".to_string(), Value::Float(c.expires)));
+                                        }
+                                        Value::Struct {
+                                            name: "CdpCookie".to_string(),
+                                            fields,
+                                        }
+                                    })
+                                    .collect();
+                                Ok(Value::Ok(Box::new(Value::Array(vals))))
+                            }
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Page", "cookie_string") => {
+                        let page = bh
+                            .handle
+                            .downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| {
+                                RuntimeError::TypeError("invalid page handle".to_string())
+                            })?;
+                        let url = args.first().map(|v| v.as_string()).unwrap_or_default();
+                        match rt.block_on(page.cookie_string(&url)) {
+                            Ok(header) => Ok(Value::Ok(Box::new(Value::String(header)))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Page", "set_cookies_from_header") => {
+                        let page = bh
+                            .handle
+                            .downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| {
+                                RuntimeError::TypeError("invalid page handle".to_string())
+                            })?;
+                        let header = args.first().map(|v| v.as_string()).unwrap_or_default();
+                        let domain = args.get(1).map(|v| v.as_string()).unwrap_or_default();
+                        let path = args.get(2).map(|v| v.as_string()).unwrap_or_else(|| "/".to_string());
+                        match rt.block_on(page.set_cookies_from_header(&header, &domain, &path)) {
+                            Ok(()) => Ok(Value::Ok(Box::new(Value::Nil))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Page", "authenticated_get") => {
+                        let page = bh
+                            .handle
+                            .downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| {
+                                RuntimeError::TypeError("invalid page handle".to_string())
+                            })?;
+                        let url = args.first().map(|v| v.as_string()).unwrap_or_default();
+                        match rt.block_on(page.authenticated_get(&url)) {
+                            Ok((status, body)) => Ok(Value::Ok(Box::new(Value::Struct {
+                                name: "AuthResponse".to_string(),
+                                fields: vec![
+                                    ("status".to_string(), Value::Int(status as i128)),
+                                    ("body".to_string(), Value::String(body)),
+                                ],
+                            }))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Page", "authenticated_request") => {
+                        let page = bh
+                            .handle
+                            .downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| {
+                                RuntimeError::TypeError("invalid page handle".to_string())
+                            })?;
+                        let url = args.first().map(|v| v.as_string()).unwrap_or_default();
+                        let method = args.get(1).map(|v| v.as_string()).unwrap_or_else(|| "GET".to_string());
+                        let body = args.get(2).map(|v| v.as_string()).unwrap_or_default();
+                        match rt.block_on(page.authenticated_request(&url, &method, &body)) {
+                            Ok((status, resp_body)) => Ok(Value::Ok(Box::new(Value::Struct {
+                                name: "AuthResponse".to_string(),
+                                fields: vec![
+                                    ("status".to_string(), Value::Int(status as i128)),
+                                    ("body".to_string(), Value::String(resp_body)),
+                                ],
+                            }))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // ── DOM Domain (no Runtime.evaluate — bypass WAF monitoring) ──
+                    ("Page", "dom_query_selector") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>().ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let sel = args.first().map(|v| v.as_string()).unwrap_or_default();
+                        match rt.block_on(page.dom_query_selector(&sel)) {
+                            Ok(id) => Ok(Value::Ok(Box::new(Value::Int(id as i128)))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Page", "dom_set_attribute") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>().ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let node_id = args.get(0).and_then(|v| if let Value::Int(i) = v { Some(*i as i64) } else { None }).unwrap_or(0);
+                        let name = args.get(1).map(|v| v.as_string()).unwrap_or_default();
+                        let value = args.get(2).map(|v| v.as_string()).unwrap_or_default();
+                        match rt.block_on(page.dom_set_attribute(node_id, &name, &value)) {
+                            Ok(()) => Ok(Value::Ok(Box::new(Value::Nil))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Page", "dom_get_outer_html") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>().ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let node_id = args.get(0).and_then(|v| if let Value::Int(i) = v { Some(*i as i64) } else { None }).unwrap_or(0);
+                        match rt.block_on(page.dom_get_outer_html(node_id)) {
+                            Ok(html) => Ok(Value::Ok(Box::new(Value::String(html)))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Page", "dom_focus") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>().ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let node_id = args.get(0).and_then(|v| if let Value::Int(i) = v { Some(*i as i64) } else { None }).unwrap_or(0);
+                        match rt.block_on(page.dom_focus(node_id)) {
+                            Ok(()) => Ok(Value::Ok(Box::new(Value::Nil))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Page", "dom_click") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>().ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let sel = args.first().map(|v| v.as_string()).unwrap_or_default();
+                        match rt.block_on(page.dom_click(&sel)) {
+                            Ok(()) => Ok(Value::Ok(Box::new(Value::Nil))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Page", "dom_type") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>().ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let text = args.first().map(|v| v.as_string()).unwrap_or_default();
+                        match rt.block_on(page.dom_type(&text)) {
+                            Ok(()) => Ok(Value::Ok(Box::new(Value::Nil))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Page", "dom_get_title") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>().ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        match rt.block_on(page.dom_get_title()) {
+                            Ok(title) => Ok(Value::Ok(Box::new(Value::String(title)))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // ── State-Level Human Behavior Simulation ──
+                    ("Page", "human_click") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>().ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let sel = args.first().map(|v| v.as_string()).unwrap_or_default();
+                        match rt.block_on(page.human_click(&sel)) {
+                            Ok(()) => Ok(Value::Ok(Box::new(Value::Nil))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Page", "human_type") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>().ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let sel = args.first().map(|v| v.as_string()).unwrap_or_default();
+                        let text = args.get(1).map(|v| v.as_string()).unwrap_or_default();
+                        match rt.block_on(page.human_type(&sel, &text)) {
+                            Ok(()) => Ok(Value::Ok(Box::new(Value::Nil))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Page", "human_scroll") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>().ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let dist = args.first().and_then(|v| if let Value::Float(f) = v { Some(*f) } else { v.as_string().parse::<f64>().ok() }).unwrap_or(300.0);
+                        match rt.block_on(page.human_scroll(dist)) {
+                            Ok(()) => Ok(Value::Ok(Box::new(Value::Nil))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Page", "simulate_human_session") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>().ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        match rt.block_on(page.simulate_human_session()) {
+                            Ok(()) => Ok(Value::Ok(Box::new(Value::Nil))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // ── Anti-Detection / Stealth Evasions ──
+                    ("Page", "add_init_script") => {
+                        let page = bh
+                            .handle
+                            .downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| {
+                                RuntimeError::TypeError("invalid page handle".to_string())
+                            })?;
+                        let script = args.first().map(|v| v.as_string()).unwrap_or_default();
+                        match rt.block_on(page.add_init_script(&script)) {
+                            Ok(id) => Ok(Value::Ok(Box::new(Value::String(id)))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Page", "apply_stealth_evasions") => {
+                        let page = bh
+                            .handle
+                            .downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| {
+                                RuntimeError::TypeError("invalid page handle".to_string())
+                            })?;
+                        match rt.block_on(page.apply_stealth_evasions()) {
+                            Ok(()) => Ok(Value::Ok(Box::new(Value::Nil))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Page", "remove_init_script") => {
+                        let page = bh
+                            .handle
+                            .downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| {
+                                RuntimeError::TypeError("invalid page handle".to_string())
+                            })?;
+                        let id = args.first().map(|v| v.as_string()).unwrap_or_default();
+                        match rt.block_on(page.remove_init_script(&id)) {
+                            Ok(()) => Ok(Value::Ok(Box::new(Value::Nil))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // ── Wordfence Bypass ──
+                    ("Page", "is_wordfence_challenge") => {
+                        let page = bh
+                            .handle
+                            .downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| {
+                                RuntimeError::TypeError("invalid page handle".to_string())
+                            })?;
+                        match rt.block_on(crate::browser::wordfence_bypass::is_wordfence_challenge(page)) {
+                            Ok(is_challenge) => Ok(Value::Ok(Box::new(Value::Bool(is_challenge)))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Page", "bypass_wordfence") => {
+                        let page = bh
+                            .handle
+                            .downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| {
+                                RuntimeError::TypeError("invalid page handle".to_string())
+                            })?;
+                        match rt.block_on(crate::browser::wordfence_bypass::bypass_wordfence_challenge(page)) {
+                            Ok(url) => Ok(Value::Ok(Box::new(Value::String(url)))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Page", "navigate_bypass_wordfence") => {
+                        let page = bh
+                            .handle
+                            .downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| {
+                                RuntimeError::TypeError("invalid page handle".to_string())
+                            })?;
+                        let url = args.first().map(|v| v.as_string()).unwrap_or_default();
+                        match rt.block_on(crate::browser::wordfence_bypass::navigate_bypass_wordfence(page, &url)) {
+                            Ok(final_url) => Ok(Value::Ok(Box::new(Value::String(final_url)))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // ── WordPress Auth Automation ──
+                    ("Page", "wp_extract_rest_nonce") => {
+                        let page = bh
+                            .handle
+                            .downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| {
+                                RuntimeError::TypeError("invalid page handle".to_string())
+                            })?;
+                        match rt.block_on(crate::browser::wordpress_auth::wp_extract_rest_nonce(page)) {
+                            Ok(Some(nonce)) => Ok(Value::Ok(Box::new(Value::Struct {
+                                name: "WpNonce".to_string(),
+                                fields: vec![
+                                    ("value".to_string(), Value::String(nonce.value)),
+                                    ("source".to_string(), Value::String(nonce.source)),
+                                    ("action".to_string(), Value::String(nonce.action)),
+                                ],
+                            }))),
+                            Ok(None) => Ok(Value::Ok(Box::new(Value::Nil))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Page", "wp_is_logged_in") => {
+                        let page = bh
+                            .handle
+                            .downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| {
+                                RuntimeError::TypeError("invalid page handle".to_string())
+                            })?;
+                        match rt.block_on(crate::browser::wordpress_auth::wp_is_logged_in(page)) {
+                            Ok(logged_in) => Ok(Value::Ok(Box::new(Value::Bool(logged_in)))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Page", "wp_login") => {
+                        let page = bh
+                            .handle
+                            .downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| {
+                                RuntimeError::TypeError("invalid page handle".to_string())
+                            })?;
+                        let username = args.first().map(|v| v.as_string()).unwrap_or_default();
+                        let password = args.get(1).map(|v| v.as_string()).unwrap_or_default();
+                        match rt.block_on(crate::browser::wordpress_auth::wp_login(page, &username, &password)) {
+                            Ok(result) => {
+                                let (kind, detail) = match result {
+                                    crate::browser::wordpress_auth::LoginResult::Success { redirect_url } =>
+                                        ("success".to_string(), redirect_url),
+                                    crate::browser::wordpress_auth::LoginResult::TwoFactorRequired { method } =>
+                                        ("2fa_required".to_string(), method),
+                                    crate::browser::wordpress_auth::LoginResult::Failed { reason } =>
+                                        ("failed".to_string(), reason),
+                                    crate::browser::wordpress_auth::LoginResult::Unknown { page_title } =>
+                                        ("unknown".to_string(), page_title),
+                                };
+                                Ok(Value::Ok(Box::new(Value::Struct {
+                                    name: "LoginResult".to_string(),
+                                    fields: vec![
+                                        ("status".to_string(), Value::String(kind)),
+                                        ("detail".to_string(), Value::String(detail)),
+                                    ],
+                                })))
+                            }
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Page", "wp_extract_all_nonces") => {
+                        let page = bh
+                            .handle
+                            .downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| {
+                                RuntimeError::TypeError("invalid page handle".to_string())
+                            })?;
+                        match rt.block_on(crate::browser::wordpress_auth::wp_extract_all_nonces(page)) {
+                            Ok(nonces) => {
+                                let vals: Vec<Value> = nonces
+                                    .into_iter()
+                                    .map(|n| Value::Struct {
+                                        name: "WpNonce".to_string(),
+                                        fields: vec![
+                                            ("value".to_string(), Value::String(n.value)),
+                                            ("source".to_string(), Value::String(n.source)),
+                                            ("action".to_string(), Value::String(n.action)),
+                                        ],
+                                    })
+                                    .collect();
+                                Ok(Value::Ok(Box::new(Value::Array(vals))))
+                            }
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
                     }
 
                     // ── Element methods ──
@@ -16212,7 +16737,7 @@ impl Interpreter {
                                 RuntimeError::TypeError("invalid page handle".to_string())
                             })?;
 
-                        let _output_path = args
+                        let output_path = args
                             .first()
                             .map(|v| v.as_string())
                             .unwrap_or_else(|| "recording.mp4".to_string());
@@ -16247,7 +16772,7 @@ impl Interpreter {
                             ..Default::default()
                         };
 
-                        match rt.block_on(page.stop_recording(config)) {
+                        match rt.block_on(page.stop_recording(&output_path, &config)) {
                             Ok(result) => Ok(Value::Ok(Box::new(Value::Struct {
                                 name: "RecordingResult".to_string(),
                                 fields: vec![
@@ -20686,6 +21211,7 @@ impl Interpreter {
                         ..Default::default()
                     },
                     proxies: Vec::new(),
+                    proxy_pool: None,
                     tor_enabled: false,
                     tor_instances: 0,
                     recycle_on_release: true,
@@ -20716,6 +21242,11 @@ impl Interpreter {
                 let pool = pool_handle
                     .downcast_ref::<crate::browser::BrowserPool>()
                     .expect("BrowserPool handle type mismatch");
+                // Clone the Arc<BrowserPool> to store on the Page for release
+                let pool_arc: std::sync::Arc<crate::browser::BrowserPool> = pool_handle
+                    .clone()
+                    .downcast::<crate::browser::BrowserPool>()
+                    .expect("BrowserPool handle type mismatch");
                 let rt = get_browser_runtime();
                 match rt.block_on(pool.acquire()) {
                     Ok(pool_handle_result) => {
@@ -20723,6 +21254,8 @@ impl Interpreter {
                         let page = crate::browser::Page::from_cdp(
                             pool_handle_result.client.clone(),
                             pool_handle_result.session_id.clone(),
+                            Some(pool_handle_result.index),
+                            Some(pool_arc),
                         );
                         let page_handle: std::sync::Arc<dyn std::any::Any + Send + Sync> =
                             std::sync::Arc::new(page);
@@ -20737,8 +21270,34 @@ impl Interpreter {
                 }
             }
             "BrowserPool.release" => {
-                // Release is handled by dropping the PoolHandle (semaphore permit auto-releases)
-                // For explicit release, we call pool.release(index)
+                // Extract pool + page and actually release the browser instance
+                let page = match positional.first() {
+                    Some(Value::BrowserObject(bh)) if bh.kind == "Page" => {
+                        bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".into()))
+                    }
+                    _ => return Some(Err(RuntimeError::TypeError(
+                        "BrowserPool.release requires a Page".into(),
+                    ))),
+                };
+                let page = match page {
+                    Ok(p) => p,
+                    Err(e) => return Some(Err(e)),
+                };
+                // If this page came from a pool, release it back
+                if let Some(ref pool) = page.pool {
+                    if let Some(index) = page.pool_index {
+                        let rt = get_browser_runtime();
+                        match rt.block_on(pool.release(index)) {
+                            Ok(()) => {}
+                            Err(e) => {
+                                return Some(Err(RuntimeError::Error(
+                                    format!("pool.release failed: {e}"),
+                                )));
+                            }
+                        }
+                    }
+                }
                 Some(Ok(Value::Ok(Box::new(Value::Nil))))
             }
             "BrowserPool.stats" => {
@@ -26162,6 +26721,81 @@ fn call_browser_enterprise_sentinel(
 ) -> Result<Value, RuntimeError> {
     match name {
         // ══════════════════════════════════════════════════════════════
+        // ── Scrub — amnesic / scrub lifecycle teardown ──────────────
+        // ══════════════════════════════════════════════════════════════
+        "Scrub.run" => {
+            let work_dir = positional
+                .first()
+                .map(|v| v.as_string())
+                .unwrap_or_default();
+            let policy_bits = positional
+                .get(1)
+                .and_then(|v| if let Value::Int(i) = v { Some(*i) } else { None })
+                .unwrap_or(crate::browser::scrub::ScrubPolicy::ALL.bits() as i128);
+            let policy = crate::browser::scrub::ScrubPolicy::from_bits(policy_bits as u32);
+            let report = crate::browser::scrub::scrub_files(
+                policy,
+                if work_dir.is_empty() {
+                    None
+                } else {
+                    Some(std::path::Path::new(&work_dir))
+                },
+                &[],
+            );
+            Ok(Value::Struct {
+                name: "ScrubReport".to_string(),
+                fields: vec![
+                    ("temp_shredded".into(), Value::Bool(report.temp_shredded)),
+                    ("traces_deleted".into(), Value::Bool(report.traces_deleted)),
+                    ("profile_rotated".into(), Value::Bool(report.profile_rotated)),
+                    (
+                        "errors".into(),
+                        Value::Array(
+                            report
+                                .errors
+                                .iter()
+                                .map(|e| Value::String(e.clone()))
+                                .collect(),
+                        ),
+                    ),
+                ],
+            })
+        }
+
+        "Scrub.policy" => {
+            let p = crate::browser::scrub::ScrubPolicy::ALL;
+            Ok(Value::Struct {
+                name: "ScrubPolicy".to_string(),
+                fields: vec![
+                    (
+                        "clear_cookies".into(),
+                        Value::Bool(p.has(crate::browser::scrub::ScrubPolicy::CLEAR_COOKIES)),
+                    ),
+                    (
+                        "clear_storage".into(),
+                        Value::Bool(p.has(crate::browser::scrub::ScrubPolicy::CLEAR_STORAGE)),
+                    ),
+                    (
+                        "shred_temp".into(),
+                        Value::Bool(p.has(crate::browser::scrub::ScrubPolicy::SHRED_TEMP)),
+                    ),
+                    (
+                        "delete_traces".into(),
+                        Value::Bool(p.has(crate::browser::scrub::ScrubPolicy::DELETE_TRACES)),
+                    ),
+                    (
+                        "rotate_profile_dir".into(),
+                        Value::Bool(p.has(crate::browser::scrub::ScrubPolicy::ROTATE_PROFILE_DIR)),
+                    ),
+                    (
+                        "scrub_on_exit_default".into(),
+                        Value::Bool(crate::browser::scrub::scrub_on_exit_default()),
+                    ),
+                ],
+            })
+        }
+
+        // ══════════════════════════════════════════════════════════════
         // ── BrowserAudit — BLAKE3-chained audit log ────────────────
         // ══════════════════════════════════════════════════════════════
         "BrowserAudit.log" => {
@@ -29152,7 +29786,7 @@ fn call_browser_enterprise2_sentinel(
     }
 }
 
-fn type_name(val: &Value) -> &'static str {
+pub fn type_name(val: &Value) -> &'static str {
     match val {
         Value::Nil => "nil",
         Value::Bool(_) => "bool",

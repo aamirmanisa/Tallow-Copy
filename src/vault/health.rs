@@ -112,34 +112,16 @@ pub fn check_breach_password(password: &str) -> Result<BreachResult, String> {
 
     let hash = sha1::Sha1::digest(password.as_bytes());
     let hash_hex = hex_encode(&hash).to_uppercase();
-    let prefix = &hash_hex[..5];
-    let suffix = &hash_hex[5..];
 
-    let url = format!("https://api.pwnedpasswords.com/range/{prefix}");
-
-    let response = ureq::get(&url)
-        .call()
+    // k-anonymity range check via the shared helper: never sends more than the
+    // first 5 hex chars, adds a local prefix->suffix cache + optional padding,
+    // and paces the outbound call (backoff/retry on 429/5xx).
+    let count = crate::stdlib::http::hibp_range_check(&hash_hex)
         .map_err(|e| format!("HIBP request failed: {e}"))?;
 
-    let body = response
-        .into_body()
-        .read_to_string()
-        .map_err(|e| format!("failed to read HIBP response: {e}"))?;
-
-    for line in body.lines() {
-        // Each line is "SUFFIX:COUNT"
-        let Some((line_suffix, count_str)) = line.split_once(':') else {
-            continue;
-        };
-        if line_suffix.trim().eq_ignore_ascii_case(suffix) {
-            let count = count_str.trim().parse::<u64>().unwrap_or(1);
-            return Ok(BreachResult { found: true, count });
-        }
-    }
-
     Ok(BreachResult {
-        found: false,
-        count: 0,
+        found: count > 0,
+        count,
     })
 }
 
@@ -173,38 +155,42 @@ pub fn check_breach_email(email: &str) -> Result<Vec<String>, String> {
         url_encode(email)
     );
 
-    let response = ureq::get(&url)
-        .header("hibp-api-key", api_key.as_str())
-        .header("user-agent", "nixe-vault/0.4")
-        .call();
+    let headers = vec![
+        ("hibp-api-key".to_string(), api_key),
+        ("user-agent".to_string(), "nixe-vault/0.4".to_string()),
+    ];
+    let (status, body, _retries, rate_limited) = crate::stdlib::http::governed_get(
+        &url,
+        &headers,
+        &crate::stdlib::http::GOV_HIBP,
+        3,
+    )
+    .map_err(|e| format!("HIBP request failed: {e}"))?;
 
-    match response {
-        Ok(resp) => {
-            let body = resp
-                .into_body()
-                .read_to_string()
-                .map_err(|e| format!("failed to read HIBP response: {e}"))?;
-
-            // Response is a JSON array of breach objects with a "Name" field.
-            // Example: [{"Name":"Adobe"},{"Name":"LinkedIn"}]
-            let parsed: serde_json::Value = serde_json::from_str(&body)
-                .map_err(|e| format!("failed to parse HIBP response: {e}"))?;
-
-            let names = parsed
-                .as_array()
-                .unwrap_or(&Vec::new())
-                .iter()
-                .filter_map(|v| v.get("Name").and_then(|n| n.as_str()).map(String::from))
-                .collect();
-
-            Ok(names)
-        }
-        Err(ureq::Error::StatusCode(404)) => {
-            // 404 = email not found in any breach
-            Ok(Vec::new())
-        }
-        Err(e) => Err(format!("HIBP request failed: {e}")),
+    if rate_limited {
+        return Err(format!("HIBP rate limited (429)"));
     }
+    if status == 404 {
+        // 404 = email not found in any breach
+        return Ok(Vec::new());
+    }
+    if status != 200 {
+        return Err(format!("HIBP request failed: HTTP {status}"));
+    }
+
+    // Response is a JSON array of breach objects with a "Name" field.
+    // Example: [{"Name":"Adobe"},{"Name":"LinkedIn"}]
+    let parsed: serde_json::Value = serde_json::from_str(&body)
+        .map_err(|e| format!("failed to parse HIBP response: {e}"))?;
+
+    let names = parsed
+        .as_array()
+        .unwrap_or(&Vec::new())
+        .iter()
+        .filter_map(|v| v.get("Name").and_then(|n| n.as_str()).map(String::from))
+        .collect();
+
+    Ok(names)
 }
 
 /// Percent-encode characters that are not safe in a URL path segment.

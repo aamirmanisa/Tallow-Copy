@@ -1,0 +1,153 @@
+name: Openclaw Tallow Gates
+
+on:
+  pull_request:
+    paths:
+      - "openclaw-tallow/**"
+      - ".github/workflows/openclaw-tallow-gates.yml"
+  push:
+    paths:
+      - "openclaw-tallow/**"
+      - ".github/workflows/openclaw-tallow-gates.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  openclaw-tallow-gates:
+    name: Openclaw Tallow Gates
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure nixe is available
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Continue"
+
+          function Add-ToPath {
+            param([string]$PathEntry)
+
+            if ([string]::IsNullOrWhiteSpace($PathEntry)) { return }
+            if (-not (Test-Path $PathEntry)) { return }
+
+            $resolved = (Resolve-Path $PathEntry).Path
+            if ($env:PATH -notlike "*$resolved*") {
+              "$resolved" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+              $env:PATH = "$resolved;$env:PATH"
+            }
+          }
+
+          function Test-Nixe {
+            $cmd = Get-Command nixe -ErrorAction SilentlyContinue
+            if ($null -eq $cmd) {
+              return $false
+            }
+
+            Write-Host "nixe found: $($cmd.Source)"
+            & nixe --version
+            return $true
+          }
+
+          if (Test-Nixe) { exit 0 }
+
+          Write-Warning "nixe is missing from PATH. Attempting bootstrap/install."
+
+          Add-ToPath -PathEntry "$env:LOCALAPPDATA\nixe\bin"
+          Add-ToPath -PathEntry "$env:USERPROFILE\.cargo\bin"
+          if (Test-Nixe) { exit 0 }
+
+          if (Get-Command winget -ErrorAction SilentlyContinue) {
+            Write-Host "Attempting nixe install with winget."
+            winget install --id NixeLang.Nixe --exact --silent --accept-package-agreements --accept-source-agreements
+            if ($LASTEXITCODE -ne 0) {
+              Write-Warning "winget install failed with exit code $LASTEXITCODE."
+            }
+            Add-ToPath -PathEntry "$env:LOCALAPPDATA\nixe\bin"
+            if (Test-Nixe) { exit 0 }
+          } else {
+            Write-Host "winget not available; skipping winget install."
+          }
+
+          if (Get-Command choco -ErrorAction SilentlyContinue) {
+            Write-Host "Attempting nixe install with Chocolatey."
+            choco install nixe -y --no-progress
+            if ($LASTEXITCODE -ne 0) {
+              Write-Warning "choco install failed with exit code $LASTEXITCODE."
+            }
+            if (Test-Nixe) { exit 0 }
+          } else {
+            Write-Host "choco not available; skipping Chocolatey install."
+          }
+
+          if (Get-Command scoop -ErrorAction SilentlyContinue) {
+            Write-Host "Attempting nixe install with Scoop."
+            scoop install nixe
+            if ($LASTEXITCODE -ne 0) {
+              Write-Warning "scoop install failed with exit code $LASTEXITCODE."
+            }
+            if (Test-Nixe) { exit 0 }
+          } else {
+            Write-Host "scoop not available; skipping Scoop install."
+          }
+
+          if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
+            if (Get-Command rustup -ErrorAction SilentlyContinue) {
+              Write-Host "Attempting rust toolchain bootstrap via rustup."
+              rustup set profile minimal
+              rustup toolchain install stable
+            } elseif (Get-Command winget -ErrorAction SilentlyContinue) {
+              Write-Host "Attempting rustup install via winget."
+              winget install --id Rustlang.Rustup --exact --silent --accept-package-agreements --accept-source-agreements
+            } elseif (Get-Command choco -ErrorAction SilentlyContinue) {
+              Write-Host "Attempting rust install via Chocolatey."
+              choco install rust -y --no-progress
+            } else {
+              Write-Warning "No rust bootstrap method available."
+            }
+            Add-ToPath -PathEntry "$env:USERPROFILE\.cargo\bin"
+          }
+
+          if (Get-Command cargo -ErrorAction SilentlyContinue) {
+            Write-Host "Attempting source bootstrap via cargo install --path ."
+            cargo install --path . --locked --force
+            if ($LASTEXITCODE -ne 0) {
+              Write-Warning "cargo install failed with exit code $LASTEXITCODE."
+            }
+            Add-ToPath -PathEntry "$env:USERPROFILE\.cargo\bin"
+            if (Test-Nixe) { exit 0 }
+
+            $tallowCmd = Get-Command tallow -ErrorAction SilentlyContinue
+            if ($null -ne $tallowCmd) {
+              $shimDir = Join-Path $env:RUNNER_TEMP "nixe-shim"
+              New-Item -ItemType Directory -Path $shimDir -Force | Out-Null
+              $shimPath = Join-Path $shimDir "nixe.cmd"
+              Set-Content -Path $shimPath -Encoding ascii -Value "@echo off`r`ntallow %*`r`n"
+              Add-ToPath -PathEntry $shimDir
+              if (Test-Nixe) {
+                Write-Host "Using temporary nixe shim backed by tallow."
+                exit 0
+              }
+            }
+          } else {
+            Write-Warning "cargo not available; skipping source bootstrap."
+          }
+
+          Write-Error "::error::nixe is required for openclaw-tallow gates but remains unavailable after bootstrap/install attempts."
+          exit 1
+
+      - name: Run openclaw-tallow gates
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          .\openclaw-tallow\scripts\run_all_gates.ps1 -RepoRoot "${{ github.workspace }}"
+
+      - name: Upload openclaw-tallow reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: openclaw-tallow-reports-${{ github.run_id }}-${{ github.run_attempt }}
+          path: openclaw-tallow/reports/**
+          if-no-files-found: warn

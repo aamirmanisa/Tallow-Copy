@@ -1,0 +1,29 @@
+name: Tallow Scraper Tools CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  powershell-tools:
+    name: PowerShell tools (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check PowerShell version
+        shell: pwsh
+        run: $PSVersionTable.PSVersion.ToString()
+      - name: Run dry-run capable tools
+        shell: pwsh
+        run: |
+          if (Test-Path ./scripts/tallow_doctor.ps1) {
+            ./scripts/tallow_doctor.ps1 -OutputJsonPath ./artifacts/doctor/ci_tallow_doctor_report.json
+          }
+          if (Test-Path ./scripts/prepare_tallow_run_config.ps1) {
+            ./scripts/prepare_tallow_run_config.ps1 -ManifestPath ./configs/tallow/targets.example.json -ScriptPath ./scripts/tallow_max_scraper_graphql_json_parallel_v2.tl -Workers 10 -Connections 500 -OutputConfigPath ./artifacts/ci/config_500.json -DryRun
+          }
+

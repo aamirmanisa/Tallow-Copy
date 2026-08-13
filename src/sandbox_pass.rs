@@ -10,8 +10,14 @@
 //! - E2500: @sandboxed function uses disallowed syscall (call to OS-level fn not in whitelist)
 //! - W2500: @sandboxed without syscall whitelist (no allow list specified)
 //!
-//! This is compile-time validation only. No runtime seccomp-bpf
-//! filter installation — that is deferred to codegen.
+//! This pass performs **compile-time** validation of the allow-list and the
+//! call-graph (E1100/E1101/W1100, E2500/W2500). The **runtime** enforcement —
+//! actually installing a seccomp-BPF / Landlock filter in the process — is the
+//! documented [`install_seccomp_filter`] hook below. Compile-time validation
+//! guarantees the policy is well-formed; the hook is the point where a codegen
+//! backend turns that policy into a kernel-enforced filter. See
+//! [`SeccompPolicy`] for the policy type and [`install_seccomp_filter`] for
+//! the concrete libseccomp/Landlock calls it would make.
 
 use std::collections::{HashMap, HashSet};
 
@@ -411,6 +417,103 @@ impl<'a> SandboxPass<'a> {
             _ => {}
         }
     }
+}
+
+// ── Runtime sandbox enforcement (G8 §8) ─────────────────────────────────────
+//
+// The compile-time pass above validates the syscall allow-list. The runtime
+// half — actually installing a kernel-enforced filter — is defined here as a
+// documented hook. Installing seccomp/Landlock requires linking `libseccomp`
+// (a deliberate system dependency), so the function is a stub that documents
+// the exact calls it would make; wire it behind a feature flag when linked.
+
+/// A syscall allow-list policy, mirroring what the compile-time pass validates
+/// on `@sandbox` / `@sandboxed` (allow + `deny_default`). Syscall names are the
+/// canonical libseccomp / `seccomp_export_bpf(3)` names (e.g. `"read"`,
+/// `"write"`, `"execve"`).
+#[derive(Debug, Clone)]
+pub struct SeccompPolicy {
+    /// Syscall names allowed when `deny_default` is `true` (deny-by-default
+    /// allow-list). Empty + `deny_default: true` = deny everything.
+    pub allowed: Vec<String>,
+    /// When `true`, the default action is `SECCOMP_RET_ERRNO|EPERM` and only
+    /// `allowed` syscalls pass; when `false`, the default action is `ALLOW`
+    /// (permissive).
+    pub deny_default: bool,
+}
+
+impl SeccompPolicy {
+    /// Default deny-everything baseline (only what libseccomp implicitly
+    /// permits — `exit`, `rt_sigreturn` — survives).
+    pub fn deny_all() -> Self {
+        SeccompPolicy { allowed: Vec::new(), deny_default: true }
+    }
+}
+
+/// Install a seccomp-BPF / Landlock filter for the current process (Linux).
+///
+/// **Runtime enforcement hook (G8 §8).** This is the real enforcement step that
+/// `@sandbox` / `@sandboxed` currently only *validate* at compile time. It is
+/// intentionally a *documented stub*: turning it on requires linking the
+/// `libseccomp` crate (a system dependency on `libseccomp-dev`), which the
+/// Tallow build deliberately does not assume. The compile-time pass above
+/// already guarantees `policy` is well-formed; this is the activation point a
+/// codegen backend would call before running a sandboxed unit of work.
+///
+/// ## The real call it would make
+/// With the `libseccomp` crate linked (feature-flag `seccomp`):
+///
+/// ```text
+/// // default action: ERRNO(EPERM) if deny_default, else ALLOW
+/// let ctx = seccomp_init(if policy.deny_default {
+///     ScmpAction::Errno(libc::EPERM)
+/// } else {
+///     ScmpAction::Allow
+/// })?;
+/// for sys in &policy.allowed {
+///     // pseudo-syscalls (rt_sigreturn, exit_group) are handled implicitly
+///     let scmp_sys = libseccomp::ScmpSyscall::from_name(sys)?;
+///     seccomp_rule_add(ctx, ScmpAction::Allow, scmp_sys, 0)?;
+/// }
+/// seccomp_load(ctx)?;   // installs the filter — irreversible for this process
+/// ```
+///
+/// ## Landlock alternative (filesystem-only confinement, Linux >= 5.13)
+///
+/// ```text
+/// landlock_create_ruleset(
+///     handled = ACCESS_FS_READ_FILE | ACCESS_FS_READ_DIR | ACCESS_FS_EXECUTE,
+///     flags = 0,
+/// ) -> ruleset_fd
+/// landlock_add_rule(ruleset_fd, LANDLOCK_RULE_PATH_BENEATH, {path: read-only-root, allowed_access})
+/// landlock_restrict_self(ruleset_fd, 0)   // drops the privileges permanently
+/// ```
+///
+/// ## Operational notes
+/// - Installing a filter is **irreversible** for the current thread/process; a
+///   misconfigured allow-list can lock the process out of `exit`. Prefer
+///   installing it in a forked child (via a `clone`/`fork` gate) right before
+///   the sandboxed unit of work runs.
+/// - This stub deliberately returns `Err` rather than `Ok`, so a caller cannot
+///   silently *believe* sandboxing is active when it is not — the honest
+///   "not yet enforced" signal. No existing code calls this, so nothing breaks.
+/// - Compile-time validation in `SandboxPass` remains fully intact and
+///   unchanged.
+pub fn install_seccomp_filter(policy: &SeccompPolicy) -> Result<(), String> {
+    if !cfg!(target_os = "linux") {
+        return Err("install_seccomp_filter: seccomp/Landlock is Linux-only".to_string());
+    }
+    // Documented stub (see module + fn docs): linking `libseccomp` is a
+    // system-dependency decision deferred by design. Compile-time validation
+    // already guarantees the allow-list is well-formed; wire the libseccomp /
+    // Landlock calls above here behind a `seccomp` feature flag.
+    Err(format!(
+        "install_seccomp_filter: runtime enforcement is a documented stub — \
+         link the `libseccomp` crate (feature flag `seccomp`) and install the filter here. \
+         Policy: {} allowed syscalls, deny_default={}",
+        policy.allowed.len(),
+        policy.deny_default
+    ))
 }
 
 // ── Tests ──────────────────────────────────────────────────────────────────

@@ -35,6 +35,30 @@ fn chain_provenance(existing: &[Value], source: &str, operation: &str) -> Vec<Va
     chain
 }
 
+/// Governed HTTP GET for keyless/free data sources: rate-limited (2 rps),
+/// backoff+retry on 429/5xx, retry of transient transport errors. Returns the
+/// body on 200; returns an error string for any other status or transport
+/// failure so callers surface a clean message.
+fn governed_fetch(url: &str, headers: &[(String, String)]) -> Result<String, String> {
+    governed_fetch_limiter(url, headers, &super::http::GOV_DEFAULT)
+}
+
+/// Governed HTTP GET honoring a specific per-provider rate governor.
+fn governed_fetch_limiter(
+    url: &str,
+    headers: &[(String, String)],
+    limiter: &std::sync::Mutex<super::http::RateGovernor>,
+) -> Result<String, String> {
+    let (status, body, _retries, rate_limited) = super::http::governed_get(url, headers, limiter, 3)?;
+    if rate_limited {
+        return Err(format!("rate limited (429) fetching {url}"));
+    }
+    if status != 200 {
+        return Err(format!("HTTP {status} fetching {url}"));
+    }
+    Ok(body)
+}
+
 // ══════════════════════════════════════════════════════════════════
 // Dispatch entry points
 // ══════════════════════════════════════════════════════════════════
@@ -60,6 +84,14 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
         "ScanDB.query" => Some(scan_db_query(args)),
         "WebArchive.snapshots" => Some(web_archive_snapshots(args)),
         "WebArchive.diff" => Some(web_archive_diff(args)),
+        "WebArchive.save_page_now" => Some(web_archive_save_page_now(args)),
+        "WebArchive.availability" => Some(web_archive_availability(args)),
+        "CommonCrawl.snapshots" => Some(common_crawl_cdx(args)),
+        "UsernameEnum.new" => Some(username_enum_new(args)),
+        "UsernameEnum.check" => Some(username_enum_check_handle(args)),
+        "Target.username" => Some(target_username(args)),
+        "Phone.lookup" => Some(phone_lookup(args)),
+        "rdap_lookup" => Some(rdap_lookup(args)),
         _ => None,
     }
 }
@@ -70,6 +102,15 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
         match name.as_str() {
             "Target" => match method {
                 "enumerate_subdomains" => Some(enumerate_subdomains(object, args)),
+                "username" => Some(target_username_method(object, args)),
+                _ => None,
+            },
+            "UsernameEnum" => match method {
+                "check" => Some(username_enum_check(object, args)),
+                _ => None,
+            },
+            "Phone" => match method {
+                "lookup" => Some(phone_lookup(args)),
                 _ => None,
             },
             "EmailIntel" => match method {
@@ -331,19 +372,7 @@ fn extract_target_fields(target: &Value) -> Result<(String, String, Vec<Value>),
 /// Query crt.sh for certificate transparency log entries.
 fn enumerate_ct_logs(domain: &str) -> Result<Vec<String>, String> {
     let url = format!("https://crt.sh/?q=%.{domain}&output=json");
-    let agent = ureq::Agent::config_builder()
-        .timeout_global(Some(std::time::Duration::from_secs(30)))
-        .build()
-        .new_agent();
-    let resp = agent
-        .get(&url)
-        .call()
-        .map_err(|e| format!("crt.sh request failed: {e}"))?;
-
-    let body = resp
-        .into_body()
-        .read_to_string()
-        .map_err(|e| format!("crt.sh response read failed: {e}"))?;
+    let body = governed_fetch(&url, &[]).map_err(|e| format!("crt.sh request failed: {e}"))?;
 
     // Parse JSON array, extract name_value fields
     let json: serde_json::Value =
@@ -989,6 +1018,10 @@ fn whois_query(server: &str, query: &str) -> Result<String, String> {
     use std::net::TcpStream;
     use std::time::Duration;
 
+    // Pace the port-43 query on the shared governor (WHOIS servers rate-limit
+    // aggressively; never burst).
+    super::http::paced(&super::http::GOV_DEFAULT);
+
     let addr = format!("{server}:43");
     let mut stream = TcpStream::connect_timeout(
         &addr
@@ -1385,39 +1418,17 @@ fn email_intel_check_dmarc(object: &Value) -> StdlibResult {
 fn email_intel_breach_check(object: &Value) -> StdlibResult {
     let email = extract_email_address(object)?;
 
-    // HIBP k-anonymity: SHA1 hash the email, take first 5 chars, query API
+    // HIBP k-anonymity: SHA1 hash the email, never send more than the first 5
+    // hex chars. `hibp_range_check` adds a local prefix->suffix cache, optional
+    // padding, and rate-limiting/backoff on the range fetch.
     use sha1::Digest;
     let mut hasher = sha1::Sha1::new();
     hasher.update(email.to_lowercase().as_bytes());
     let hash_hex = format!("{:X}", hasher.finalize());
-    let prefix = &hash_hex[..5];
-    let suffix = &hash_hex[5..];
 
-    let agent = ureq::Agent::config_builder()
-        .timeout_global(Some(std::time::Duration::from_secs(10)))
-        .build()
-        .new_agent();
-    let url = format!("https://api.pwnedpasswords.com/range/{prefix}");
-    let resp = agent
-        .get(&url)
-        .call()
-        .map_err(|e| format!("HIBP API request failed: {e}"))?;
-
-    let body = resp
-        .into_body()
-        .read_to_string()
-        .map_err(|e| format!("HIBP response read failed: {e}"))?;
-
-    // Count matches -- each line is "SUFFIX:COUNT"
-    let mut count: i128 = 0;
-    for line in body.lines() {
-        if let Some((line_suffix, line_count)) = line.split_once(':') {
-            if line_suffix.trim().eq_ignore_ascii_case(suffix) {
-                count = line_count.trim().parse::<i128>().unwrap_or(0);
-                break;
-            }
-        }
-    }
+    let count: i128 = super::http::hibp_range_check(&hash_hex)
+        .map_err(|e| format!("HIBP API request failed: {e}"))?
+        as i128;
 
     Ok(Value::Struct {
         name: "BreachResult".to_string(),
@@ -1446,20 +1457,11 @@ fn dns_txt_lookup(domain: &str) -> Result<Vec<String>, String> {
         "https://cloudflare-dns.com/dns-query?name={}&type=TXT",
         domain
     );
-    let agent = ureq::Agent::config_builder()
-        .timeout_global(Some(std::time::Duration::from_secs(10)))
-        .build()
-        .new_agent();
-    let resp = agent
-        .get(&url)
-        .header("Accept", "application/dns-json")
-        .call()
-        .map_err(|e| format!("DNS TXT lookup failed for '{domain}': {e}"))?;
-
-    let body = resp
-        .into_body()
-        .read_to_string()
-        .map_err(|e| format!("DNS TXT response read failed: {e}"))?;
+    let body = governed_fetch(
+        &url,
+        &[("Accept".to_string(), "application/dns-json".to_string())],
+    )
+    .map_err(|e| format!("DNS TXT lookup failed for '{domain}': {e}"))?;
 
     let json: serde_json::Value =
         serde_json::from_str(&body).map_err(|e| format!("DNS TXT JSON parse failed: {e}"))?;
@@ -2865,13 +2867,11 @@ fn enrich_ioc(args: Vec<Value>) -> StdlibResult {
 /// Enrich IOC via VirusTotal v3 API.
 fn enrich_virustotal(ioc: &str, api_key: &str) -> StdlibResult {
     let url = format!("https://www.virustotal.com/api/v3/ip_addresses/{ioc}");
-    let body: String = ureq::get(&url)
-        .header("x-apikey", api_key)
-        .call()
-        .map_err(|e| format!("ioc.enrich(virustotal): request failed: {e}"))?
-        .into_body()
-        .read_to_string()
-        .map_err(|e| format!("ioc.enrich(virustotal): read body failed: {e}"))?;
+    let body = governed_fetch(
+        &url,
+        &[("x-apikey".to_string(), api_key.to_string())],
+    )
+    .map_err(|e| format!("ioc.enrich(virustotal): {e}"))?;
 
     // Parse last_analysis_stats
     let parsed: serde_json::Value = serde_json::from_str(&body)
@@ -2895,14 +2895,14 @@ fn enrich_abuseipdb(ioc: &str, api_key: &str) -> StdlibResult {
     let url = format!(
         "https://api.abuseipdb.com/api/v2/check?ipAddress={ioc}&maxAgeInDays=90"
     );
-    let body: String = ureq::get(&url)
-        .header("Key", api_key)
-        .header("Accept", "application/json")
-        .call()
-        .map_err(|e| format!("ioc.enrich(abuseipdb): request failed: {e}"))?
-        .into_body()
-        .read_to_string()
-        .map_err(|e| format!("ioc.enrich(abuseipdb): read body failed: {e}"))?;
+    let body = governed_fetch(
+        &url,
+        &[
+            ("Key".to_string(), api_key.to_string()),
+            ("Accept".to_string(), "application/json".to_string()),
+        ],
+    )
+    .map_err(|e| format!("ioc.enrich(abuseipdb): {e}"))?;
 
     let parsed: serde_json::Value = serde_json::from_str(&body)
         .map_err(|e| format!("ioc.enrich(abuseipdb): JSON parse failed: {e}"))?;
@@ -2940,12 +2940,8 @@ fn enrich_abuseipdb(ioc: &str, api_key: &str) -> StdlibResult {
 /// Enrich IOC via Shodan host API.
 fn enrich_shodan_host(ioc: &str, api_key: &str) -> StdlibResult {
     let url = format!("https://api.shodan.io/shodan/host/{ioc}?key={api_key}");
-    let body: String = ureq::get(&url)
-        .call()
-        .map_err(|e| format!("ioc.enrich(shodan): request failed: {e}"))?
-        .into_body()
-        .read_to_string()
-        .map_err(|e| format!("ioc.enrich(shodan): read body failed: {e}"))?;
+    let body = governed_fetch_limiter(&url, &[], &super::http::GOV_SHODAN)
+        .map_err(|e| format!("ioc.enrich(shodan): {e}"))?;
 
     let parsed: serde_json::Value = serde_json::from_str(&body)
         .map_err(|e| format!("ioc.enrich(shodan): JSON parse failed: {e}"))?;
@@ -3029,12 +3025,8 @@ fn scan_db_query_shodan(query: &str, api_key: &str) -> StdlibResult {
     let url = format!(
         "https://api.shodan.io/shodan/host/search?query={encoded_query}&key={api_key}"
     );
-    let body: String = ureq::get(&url)
-        .call()
-        .map_err(|e| format!("ScanDB.query(shodan): request failed: {e}"))?
-        .into_body()
-        .read_to_string()
-        .map_err(|e| format!("ScanDB.query(shodan): read body failed: {e}"))?;
+    let body = governed_fetch_limiter(&url, &[], &super::http::GOV_SHODAN)
+        .map_err(|e| format!("ScanDB.query(shodan): {e}"))?;
 
     let parsed: serde_json::Value = serde_json::from_str(&body)
         .map_err(|e| format!("ScanDB.query(shodan): JSON parse failed: {e}"))?;
@@ -3090,12 +3082,8 @@ fn web_archive_snapshots(args: Vec<Value>) -> StdlibResult {
         cdx_url.push_str(&format!("&to={to}"));
     }
 
-    let body: String = ureq::get(&cdx_url)
-        .call()
-        .map_err(|e| format!("WebArchive.snapshots: request failed: {e}"))?
-        .into_body()
-        .read_to_string()
-        .map_err(|e| format!("WebArchive.snapshots: read body failed: {e}"))?;
+    let body = governed_fetch(&cdx_url, &[])
+        .map_err(|e| format!("WebArchive.snapshots: {e}"))?;
 
     parse_cdx_response(&body)
 }
@@ -3177,12 +3165,207 @@ fn web_archive_diff(args: Vec<Value>) -> StdlibResult {
 
 /// Fetch a URL and return body as text.
 fn fetch_url_text(url: &str) -> Result<String, String> {
-    ureq::get(url)
-        .call()
-        .map_err(|e| format!("HTTP request failed: {e}"))?
-        .into_body()
-        .read_to_string()
-        .map_err(|e| format!("read body failed: {e}"))
+    governed_fetch(url, &[]).map_err(|e| format!("HTTP request failed: {e}"))
+}
+
+/// Common Crawl CDX index to query. Indexes rotate periodically; update to the
+/// most recent `CC-MAIN-YYYY-WW` when a stale one is retired.
+const COMMON_CRAWL_INDEX: &str = "CC-MAIN-2024-51";
+
+/// CommonCrawl.snapshots: query index.commoncrawl.org CDX for historical web
+/// captures (free, no key). Mirrors the Wayback CDX pattern to provide
+/// multi-source redundancy for the historical-web signal class.
+/// Args: (url: String) or (url: String, from: String, to: String)
+fn common_crawl_cdx(args: Vec<Value>) -> StdlibResult {
+    let target_url = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => {
+            return Err(
+                "CommonCrawl.snapshots: first argument must be URL string".to_string(),
+            )
+        }
+    };
+
+    // `matchType=prefix` mirrors Wayback's default `url=<url>` match; include
+    // filename so we can reconstruct a `data.commoncrawl.org` snapshot URL.
+    let mut cdx_url = format!(
+        "https://index.commoncrawl.org/{COMMON_CRAWL_INDEX}-index?url={}&output=json&fl=timestamp,url,status,digest,mime,filename&matchType=prefix",
+        target_url.replace(' ', "%20")
+    );
+
+    if let Some(Value::String(from)) = args.get(1) {
+        cdx_url.push_str(&format!("&from={from}"));
+    }
+    if let Some(Value::String(to)) = args.get(2) {
+        cdx_url.push_str(&format!("&to={to}"));
+    }
+
+    let body = governed_fetch(&cdx_url, &[])
+        .map_err(|e| format!("CommonCrawl.snapshots: {e}"))?;
+
+    // Common Crawl CDX returns NDJSON (one JSON object per line).
+    let mut snapshots: Vec<Value> = Vec::new();
+    for line in body.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let entry: serde_json::Value = match serde_json::from_str(line) {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+        let timestamp = entry["timestamp"].as_str().unwrap_or("").to_string();
+        let original_url = entry["url"].as_str().unwrap_or("").to_string();
+        let status_code = entry["status"].as_str().unwrap_or("").to_string();
+        let digest = entry["digest"].as_str().unwrap_or("").to_string();
+        let filename = entry["filename"].as_str().unwrap_or("").to_string();
+        if timestamp.is_empty() || original_url.is_empty() {
+            continue;
+        }
+        let snapshot_url = if filename.is_empty() {
+            format!("https://data.commoncrawl.org/{timestamp}/{original_url}")
+        } else {
+            format!("https://data.commoncrawl.org/{filename}")
+        };
+        snapshots.push(Value::Struct {
+            name: "Snapshot".to_string(),
+            fields: vec![
+                ("timestamp".to_string(), Value::String(timestamp)),
+                ("original_url".to_string(), Value::String(original_url)),
+                ("status_code".to_string(), Value::String(status_code)),
+                ("digest".to_string(), Value::String(digest)),
+                ("snapshot_url".to_string(), Value::String(snapshot_url)),
+                ("source".to_string(), Value::String("commoncrawl".to_string())),
+            ],
+        });
+    }
+
+    Ok(Value::Array(snapshots))
+}
+
+/// WebArchive.save_page_now: request an on-demand snapshot via the Wayback
+/// Save-Page-Now API (`https://web.archive.org/save/<url>`).
+/// Args: (url: String)
+fn web_archive_save_page_now(args: Vec<Value>) -> StdlibResult {
+    let target_url = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => {
+            return Err(
+                "WebArchive.save_page_now: first argument must be URL string".to_string(),
+            )
+        }
+    };
+
+    let save_url = format!(
+        "https://web.archive.org/save/{}",
+        target_url.replace(' ', "%20")
+    );
+    let (status, _body, _retries, rate_limited) = super::http::governed_get(
+        &save_url,
+        &[("User-Agent".to_string(), "nixe-osint/0.4".to_string())],
+        &super::http::GOV_DEFAULT,
+        2,
+    )
+    .map_err(|e| format!("WebArchive.save_page_now: {e}"))?;
+
+    if rate_limited {
+        return Err(format!(
+            "WebArchive.save_page_now: rate limited (429) for {target_url}"
+        ));
+    }
+    if status == 200 {
+        // Capture queued/saved. The resulting snapshot URL follows the
+        // standard `web.archive.org/web/<timestamp>/<url>` shape.
+        Ok(Value::Struct {
+            name: "SavePageNowResult".to_string(),
+            fields: vec![
+                ("url".to_string(), Value::String(target_url.clone())),
+                ("status".to_string(), Value::Int(status as i128)),
+                ("saved".to_string(), Value::Bool(true)),
+                (
+                    "snapshot_url".to_string(),
+                    Value::String(format!(
+                        "https://web.archive.org/web/2026/{target_url}"
+                    )),
+                ),
+                (
+                    "provenance".to_string(),
+                    Value::Array(vec![make_provenance(
+                        "wayback_spn",
+                        "WebArchive.save_page_now",
+                    )]),
+                ),
+            ],
+        })
+    } else {
+        Ok(Value::Struct {
+            name: "SavePageNowResult".to_string(),
+            fields: vec![
+                ("url".to_string(), Value::String(target_url)),
+                ("status".to_string(), Value::Int(status as i128)),
+                ("saved".to_string(), Value::Bool(false)),
+                (
+                    "provenance".to_string(),
+                    Value::Array(vec![make_provenance(
+                        "wayback_spn",
+                        "WebArchive.save_page_now",
+                    )]),
+                ),
+            ],
+        })
+    }
+}
+
+/// WebArchive.availability: cheap existence check via the Wayback Availability
+/// API (`https://archive.org/wayback/available`). No CDX scan needed.
+/// Args: (url: String) or (url: String, timestamp: String)
+fn web_archive_availability(args: Vec<Value>) -> StdlibResult {
+    let target_url = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => {
+            return Err(
+                "WebArchive.availability: first argument must be URL string".to_string(),
+            )
+        }
+    };
+
+    let mut avail_url = format!(
+        "https://archive.org/wayback/available?url={}",
+        target_url.replace(' ', "%20")
+    );
+    if let Some(Value::String(ts)) = args.get(1) {
+        avail_url.push_str(&format!("&timestamp={ts}"));
+    }
+
+    let body = governed_fetch(&avail_url, &[])
+        .map_err(|e| format!("WebArchive.availability: {e}"))?;
+
+    let parsed: serde_json::Value = serde_json::from_str(&body)
+        .map_err(|e| format!("WebArchive.availability: JSON parse failed: {e}"))?;
+
+    let closest = &parsed["archived_snapshots"]["closest"];
+    let available = closest["available"].as_bool().unwrap_or(false);
+    let snapshot_url = closest["url"].as_str().unwrap_or("").to_string();
+    let timestamp = closest["timestamp"].as_str().unwrap_or("").to_string();
+    let snapshot_status = closest["status"].as_str().unwrap_or("").to_string();
+
+    Ok(Value::Struct {
+        name: "AvailabilityResult".to_string(),
+        fields: vec![
+            ("url".to_string(), Value::String(target_url)),
+            ("available".to_string(), Value::Bool(available)),
+            ("snapshot_url".to_string(), Value::String(snapshot_url)),
+            ("timestamp".to_string(), Value::String(timestamp)),
+            ("snapshot_status".to_string(), Value::String(snapshot_status)),
+            (
+                "provenance".to_string(),
+                Value::Array(vec![make_provenance(
+                    "wayback_availability",
+                    "WebArchive.availability",
+                )]),
+            ),
+        ],
+    })
 }
 
 /// Simple line-by-line diff between two texts.
@@ -3259,6 +3442,714 @@ fn simple_line_diff(text_a: &str, text_b: &str) -> String {
     }
 
     output
+}
+
+// ══════════════════════════════════════════════════════════════════
+// Username enumeration (OSINT-01) — sherlock/Maigret/WhatsMyName-style
+// ══════════════════════════════════════════════════════════════════
+//
+// The HTTP-probe engine below checks a single handle across a curated
+// database of site-matching patterns. Each pattern records the site's
+// profile URL shape, the HTTP status codes that indicate a real account,
+// and body substrings that indicate "user not found" (some sites return
+// 200 with an error body instead of a 404).
+//
+// NOTE (stealth): for hard targets (Cloudflare-protected, bot-detection,
+// or login-walled sites), the HTTP probe can yield false negatives. Run
+// UsernameEnum.check through Tallow's stealth browser (browser module)
+// for those sites instead. The HTTP probe version is the default here.
+
+/// A single site-matching pattern (WhatsMyName-style).
+struct UsernamePattern {
+    name: &'static str,
+    category: &'static str,
+    /// URL template with a `{handle}` placeholder.
+    base_url: &'static str,
+    /// HTTP status codes that indicate the profile exists.
+    ok_statuses: &'static [i32],
+    /// Body substrings that, if present, indicate the account does NOT exist.
+    not_found_markers: &'static [&'static str],
+}
+
+/// ~65 curated site patterns covering social, coding, media, gaming, forums.
+static USERNAME_PATTERNS: &[UsernamePattern] = &[
+    UsernamePattern { name: "GitHub", category: "coding", base_url: "https://github.com/{handle}", ok_statuses: &[200], not_found_markers: &["Not Found", "This is not the web page you are looking for"] },
+    UsernamePattern { name: "GitLab", category: "coding", base_url: "https://gitlab.com/{handle}", ok_statuses: &[200], not_found_markers: &["The page you're looking for could not be found", "404"] },
+    UsernamePattern { name: "Bitbucket", category: "coding", base_url: "https://bitbucket.org/{handle}", ok_statuses: &[200], not_found_markers: &["This page does not exist", "404"] },
+    UsernamePattern { name: "Keybase", category: "coding", base_url: "https://keybase.io/{handle}", ok_statuses: &[200], not_found_markers: &["Not Found", "404"] },
+    UsernamePattern { name: "Replit", category: "coding", base_url: "https://replit.com/@{handle}", ok_statuses: &[200], not_found_markers: &["This page could not be found", "404"] },
+    UsernamePattern { name: "StackOverflow", category: "coding", base_url: "https://stackoverflow.com/users/?q={handle}", ok_statuses: &[200], not_found_markers: &["No users found", "does not exist"] },
+    UsernamePattern { name: "HackerNews", category: "coding", base_url: "https://news.ycombinator.com/user?id={handle}", ok_statuses: &[200], not_found_markers: &["No such user"] },
+    UsernamePattern { name: "Dev.to", category: "coding", base_url: "https://dev.to/{handle}", ok_statuses: &[200], not_found_markers: &["This page could not be found", "404"] },
+    UsernamePattern { name: "HackerOne", category: "security", base_url: "https://hackerone.com/{handle}", ok_statuses: &[200], not_found_markers: &["Page not found", "404"] },
+    UsernamePattern { name: "Bugcrowd", category: "security", base_url: "https://bugcrowd.com/{handle}", ok_statuses: &[200], not_found_markers: &["404", "Page Not Found"] },
+    UsernamePattern { name: "X", category: "social", base_url: "https://x.com/{handle}", ok_statuses: &[200], not_found_markers: &["This account doesn't exist", "page doesn't exist", "These are not the droids"] },
+    UsernamePattern { name: "Twitter", category: "social", base_url: "https://twitter.com/{handle}", ok_statuses: &[200], not_found_markers: &["This account doesn't exist", "page doesn't exist"] },
+    UsernamePattern { name: "Reddit", category: "social", base_url: "https://www.reddit.com/user/{handle}", ok_statuses: &[200], not_found_markers: &["Page not found", "that page doesn't exist", "404"] },
+    UsernamePattern { name: "Instagram", category: "social", base_url: "https://www.instagram.com/{handle}/", ok_statuses: &[200, 302], not_found_markers: &["Sorry, this page isn't available", "The link you followed may be broken"] },
+    UsernamePattern { name: "YouTube", category: "media", base_url: "https://www.youtube.com/@{handle}", ok_statuses: &[200], not_found_markers: &["This page isn't available", "Sorry about that", "doesn't exist"] },
+    UsernamePattern { name: "TikTok", category: "social", base_url: "https://www.tiktok.com/@{handle}", ok_statuses: &[200], not_found_markers: &["Couldn't find this account", "404"] },
+    UsernamePattern { name: "Twitch", category: "media", base_url: "https://www.twitch.tv/{handle}", ok_statuses: &[200], not_found_markers: &["Sorry. Unless you've got a time machine", "404"] },
+    UsernamePattern { name: "Telegram", category: "social", base_url: "https://t.me/{handle}", ok_statuses: &[200], not_found_markers: &["If you have Telegram, you can contact", "Sorry, this page doesn't exist"] },
+    UsernamePattern { name: "Steam", category: "gaming", base_url: "https://steamcommunity.com/id/{handle}", ok_statuses: &[200], not_found_markers: &["The specified profile could not be found", "404"] },
+    UsernamePattern { name: "Medium", category: "social", base_url: "https://medium.com/@{handle}", ok_statuses: &[200], not_found_markers: &["This page could not be found", "404"] },
+    UsernamePattern { name: "Spotify", category: "media", base_url: "https://open.spotify.com/user/{handle}", ok_statuses: &[200], not_found_markers: &["Page not found", "404"] },
+    UsernamePattern { name: "SoundCloud", category: "media", base_url: "https://soundcloud.com/{handle}", ok_statuses: &[200], not_found_markers: &["We couldn't find that page", "404"] },
+    UsernamePattern { name: "Bandcamp", category: "media", base_url: "https://bandcamp.com/{handle}", ok_statuses: &[200], not_found_markers: &["404", "not found"] },
+    UsernamePattern { name: "Dribbble", category: "design", base_url: "https://dribbble.com/{handle}", ok_statuses: &[200], not_found_markers: &["The page you were looking for doesn't exist", "404"] },
+    UsernamePattern { name: "Behance", category: "design", base_url: "https://www.behance.net/{handle}", ok_statuses: &[200], not_found_markers: &["Page not found", "404"] },
+    UsernamePattern { name: "Flickr", category: "media", base_url: "https://www.flickr.com/people/{handle}", ok_statuses: &[200], not_found_markers: &["Page not found", "404", "does not exist"] },
+    UsernamePattern { name: "imgur", category: "social", base_url: "https://imgur.com/user/{handle}", ok_statuses: &[200], not_found_markers: &["This page could not be found", "404"] },
+    UsernamePattern { name: "Vimeo", category: "media", base_url: "https://vimeo.com/{handle}", ok_statuses: &[200], not_found_markers: &["Page not found", "404"] },
+    UsernamePattern { name: "Pinterest", category: "social", base_url: "https://www.pinterest.com/{handle}", ok_statuses: &[200], not_found_markers: &["Page not found", "404", "doesn't exist"] },
+    UsernamePattern { name: "Goodreads", category: "social", base_url: "https://www.goodreads.com/{handle}", ok_statuses: &[200], not_found_markers: &["404", "not found"] },
+    UsernamePattern { name: "MyAnimeList", category: "social", base_url: "https://myanimelist.net/profile/{handle}", ok_statuses: &[200], not_found_markers: &["Profile Not Found", "404"] },
+    UsernamePattern { name: "Chess.com", category: "gaming", base_url: "https://www.chess.com/member/{handle}", ok_statuses: &[200], not_found_markers: &["Player not found", "404"] },
+    UsernamePattern { name: "Lichess", category: "gaming", base_url: "https://lichess.org/@/{handle}", ok_statuses: &[200], not_found_markers: &["User not found", "404"] },
+    UsernamePattern { name: "CodePen", category: "coding", base_url: "https://codepen.io/{handle}", ok_statuses: &[200], not_found_markers: &["Page not found", "404"] },
+    UsernamePattern { name: "npm", category: "coding", base_url: "https://www.npmjs.com/~{handle}", ok_statuses: &[200], not_found_markers: &["Not Found", "404"] },
+    UsernamePattern { name: "PyPI", category: "coding", base_url: "https://pypi.org/user/{handle}/", ok_statuses: &[200], not_found_markers: &["Not Found", "404", "does not have a profile"] },
+    UsernamePattern { name: "Docker Hub", category: "coding", base_url: "https://hub.docker.com/u/{handle}", ok_statuses: &[200], not_found_markers: &["Not found", "404"] },
+    UsernamePattern { name: "Patreon", category: "social", base_url: "https://www.patreon.com/{handle}", ok_statuses: &[200], not_found_markers: &["This page could not be found", "404"] },
+    UsernamePattern { name: "Ko-fi", category: "social", base_url: "https://ko-fi.com/{handle}", ok_statuses: &[200], not_found_markers: &["Page not found", "404"] },
+    UsernamePattern { name: "Product Hunt", category: "social", base_url: "https://www.producthunt.com/@{handle}", ok_statuses: &[200], not_found_markers: &["Page not found", "404"] },
+    UsernamePattern { name: "WordPress.com", category: "social", base_url: "https://{handle}.wordpress.com", ok_statuses: &[200], not_found_markers: &["doesn&rsquo;t exist", "not available", "404"] },
+    UsernamePattern { name: "Tumblr", category: "social", base_url: "https://{handle}.tumblr.com", ok_statuses: &[200], not_found_markers: &["There's nothing here", "doesn't exist", "404"] },
+    UsernamePattern { name: "Blogspot", category: "social", base_url: "https://{handle}.blogspot.com", ok_statuses: &[200], not_found_markers: &["The blog you were looking for was not found", "404"] },
+    UsernamePattern { name: "LiveJournal", category: "social", base_url: "https://{handle}.livejournal.com", ok_statuses: &[200], not_found_markers: &["not found", "404"] },
+    UsernamePattern { name: "VK", category: "social", base_url: "https://vk.com/{handle}", ok_statuses: &[200], not_found_markers: &["Page not found", "404"] },
+    UsernamePattern { name: "Flickr", category: "media", base_url: "https://www.flickr.com/photos/{handle}", ok_statuses: &[200], not_found_markers: &["Page not found", "404"] },
+    UsernamePattern { name: "Disqus", category: "social", base_url: "https://disqus.com/by/{handle}", ok_statuses: &[200], not_found_markers: &["Page not found", "404"] },
+    UsernamePattern { name: "Gravatar", category: "social", base_url: "https://en.gravatar.com/{handle}", ok_statuses: &[200], not_found_markers: &["Not found", "404"] },
+    UsernamePattern { name: "Archive.org", category: "social", base_url: "https://archive.org/@{handle}", ok_statuses: &[200], not_found_markers: &["This page does not exist", "404"] },
+    UsernamePattern { name: "Wikipedia", category: "social", base_url: "https://en.wikipedia.org/wiki/User:{handle}", ok_statuses: &[200], not_found_markers: &["There is currently no text in this page"] },
+    UsernamePattern { name: "About.me", category: "social", base_url: "https://about.me/{handle}", ok_statuses: &[200], not_found_markers: &["Not Found", "404"] },
+    UsernamePattern { name: "Ello", category: "social", base_url: "https://ello.co/{handle}", ok_statuses: &[200], not_found_markers: &["Not Found", "404"] },
+    UsernamePattern { name: "Mastodon.social", category: "social", base_url: "https://mastodon.social/@{handle}", ok_statuses: &[200], not_found_markers: &["Record not found", "404"] },
+    UsernamePattern { name: "Truth Social", category: "social", base_url: "https://truthsocial.com/@{handle}", ok_statuses: &[200], not_found_markers: &["Not Found", "404"] },
+    UsernamePattern { name: "Badoo", category: "social", base_url: "https://badoo.com/en/{handle}", ok_statuses: &[200], not_found_markers: &["Page not found", "404"] },
+    UsernamePattern { name: "TripAdvisor", category: "social", base_url: "https://www.tripadvisor.com/members/{handle}", ok_statuses: &[200], not_found_markers: &["Page not found", "404"] },
+    UsernamePattern { name: "AskFM", category: "social", base_url: "https://ask.fm/{handle}", ok_statuses: &[200], not_found_markers: &["Page not found", "404"] },
+    UsernamePattern { name: "Periscope", category: "media", base_url: "https://www.periscope.tv/{handle}", ok_statuses: &[200], not_found_markers: &["Not Found", "404"] },
+    UsernamePattern { name: "Pastebin", category: "coding", base_url: "https://pastebin.com/u/{handle}", ok_statuses: &[200], not_found_markers: &["Pastebin.com user not found", "404"] },
+    UsernamePattern { name: "GitBook", category: "coding", base_url: "https://{handle}.gitbook.io", ok_statuses: &[200], not_found_markers: &["Page not found", "404"] },
+    UsernamePattern { name: "LeetCode", category: "coding", base_url: "https://leetcode.com/{handle}", ok_statuses: &[200], not_found_markers: &["Page not found", "404"] },
+    UsernamePattern { name: "Codeforces", category: "coding", base_url: "https://codeforces.com/profile/{handle}", ok_statuses: &[200], not_found_markers: &["404", "not found"] },
+    UsernamePattern { name: "Gitee", category: "coding", base_url: "https://gitee.com/{handle}", ok_statuses: &[200], not_found_markers: &["404", "not found"] },
+    UsernamePattern { name: "DailyMotion", category: "media", base_url: "https://www.dailymotion.com/{handle}", ok_statuses: &[200], not_found_markers: &["404", "This page is not available"] },
+    UsernamePattern { name: "Nextdoor", category: "social", base_url: "https://nextdoor.com/profile/{handle}", ok_statuses: &[200], not_found_markers: &["Page not found", "404"] },
+];
+
+/// Construct a `UsernameEnum` struct from a handle string.
+fn make_username_enum(handle: &str, hits: Vec<Value>) -> Value {
+    let found_count = hits
+        .iter()
+        .filter(|h| {
+            if let Value::Struct { fields, .. } = h {
+                fields
+                    .iter()
+                    .any(|(k, v)| k == "found" && matches!(v, Value::Bool(true)))
+            } else {
+                false
+            }
+        })
+        .count();
+    Value::Struct {
+        name: "UsernameEnum".to_string(),
+        fields: vec![
+            ("handle".to_string(), Value::String(handle.to_string())),
+            ("hits".to_string(), Value::Array(hits)),
+            ("found_count".to_string(), Value::Int(found_count as i128)),
+            (
+                "checked_at".to_string(),
+                Value::String(chrono::Utc::now().to_rfc3339()),
+            ),
+            (
+                "provenance".to_string(),
+                Value::Array(vec![make_provenance(
+                    "username_enum",
+                    "UsernameEnum.check",
+                )]),
+            ),
+        ],
+    }
+}
+
+/// Extract the handle string from a UsernameEnum struct.
+fn extract_username_handle(object: &Value) -> Result<String, String> {
+    if let Value::Struct { name, fields } = object {
+        if name != "UsernameEnum" {
+            return Err(format!("expected UsernameEnum struct, got '{name}'"));
+        }
+        fields
+            .iter()
+            .find(|(k, _)| k == "handle")
+            .map(|(_, v)| v.as_string())
+            .ok_or_else(|| "UsernameEnum missing handle field".to_string())
+    } else {
+        Err("expected UsernameEnum struct".to_string())
+    }
+}
+
+/// Extract the handle string from a Target struct value (unwrapping Private).
+fn extract_target_username(object: &Value) -> Result<String, String> {
+    let (kind, value, _) = extract_target_fields(object)?;
+    if kind != "username" {
+        return Err(format!(
+            "username enumeration requires a username target, got '{kind}'"
+        ));
+    }
+    Ok(value)
+}
+
+/// Build the profile URL for a pattern, substituting {handle}.
+fn build_profile_url(pattern: &UsernamePattern, handle: &str) -> String {
+    pattern.base_url.replace("{handle}", handle)
+}
+
+/// Probe a single site pattern for a handle. Returns (site_name, found, url).
+fn probe_username_site(pattern: &UsernamePattern, handle: &str) -> (String, bool, String) {
+    let url = build_profile_url(pattern, handle);
+    let agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(12)))
+        .build()
+        .new_agent();
+
+    let resp = match agent.get(&url).call() {
+        Ok(r) => r,
+        Err(e) => {
+            // Network / TLS failure → site unreachable, treat as not found (no signal)
+            eprintln!("[osint] username probe {url}: {e}");
+            return (pattern.name.to_string(), false, url);
+        }
+    };
+    let status = resp.status();
+    let body = resp
+        .into_body()
+        .read_to_string()
+        .unwrap_or_default()
+        .to_lowercase();
+
+    let status_ok = pattern
+        .ok_statuses
+        .contains(&(status.as_u16() as i32));
+    if !status_ok {
+        return (pattern.name.to_string(), false, url);
+    }
+    // Status OK but body may still say "user not found".
+    let has_marker = pattern
+        .not_found_markers
+        .iter()
+        .any(|m| body.contains(&m.to_lowercase()));
+    (pattern.name.to_string(), !has_marker, url)
+}
+
+/// HTTP-probe engine: check a handle against every curated pattern.
+/// `limit` = max sites to probe (0 = all); `delay_ms` = politeness sleep
+/// between probes (rate-limit aware).
+fn check_username_http(handle: &str, limit: usize, delay_ms: u64) -> Vec<Value> {
+    let mut hits = Vec::new();
+    let total = if limit == 0 {
+        USERNAME_PATTERNS.len()
+    } else {
+        limit.min(USERNAME_PATTERNS.len())
+    };
+
+    for pattern in &USERNAME_PATTERNS[..total] {
+        let (name, found, url) = probe_username_site(pattern, handle);
+        hits.push(Value::Struct {
+            name: "UsernameHit".to_string(),
+            fields: vec![
+                ("site".to_string(), Value::String(name)),
+                (
+                    "category".to_string(),
+                    Value::String(pattern.category.to_string()),
+                ),
+                ("url".to_string(), Value::String(url)),
+                ("found".to_string(), Value::Bool(found)),
+            ],
+        });
+        if delay_ms > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+        }
+    }
+    hits
+}
+
+/// `UsernameEnum.new(handle)` — build a UsernameEnum for a handle.
+fn username_enum_new(args: Vec<Value>) -> StdlibResult {
+    let handle = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("UsernameEnum.new() requires a handle string argument".to_string()),
+    };
+    Ok(make_username_enum(&handle, Vec::new()))
+}
+
+/// `UsernameEnum.check(handle [, limit [, delay_ms]])` — static check.
+fn username_enum_check_handle(args: Vec<Value>) -> StdlibResult {
+    let handle = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("UsernameEnum.check() requires a handle string argument".to_string()),
+    };
+    let limit = match args.get(1) {
+        Some(Value::Int(n)) if *n > 0 => *n as usize,
+        _ => 0,
+    };
+    let delay_ms = match args.get(2) {
+        Some(Value::Int(n)) if *n > 0 => *n as u64,
+        _ => 150,
+    };
+    let hits = check_username_http(&handle, limit, delay_ms);
+    Ok(make_username_enum(&handle, hits))
+}
+
+/// `Target.username` static — build a UsernameEnum from a handle string.
+fn target_username(args: Vec<Value>) -> StdlibResult {
+    let handle = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("Target.username() requires a handle string argument".to_string()),
+    };
+    Ok(make_username_enum(&handle, Vec::new()))
+}
+
+/// `Target.username` method — build a UsernameEnum from a Target(username) value.
+fn target_username_method(object: &Value, _args: Vec<Value>) -> StdlibResult {
+    let handle = extract_target_username(object)?;
+    Ok(make_username_enum(&handle, Vec::new()))
+}
+
+/// `UsernameEnum.check([limit [, delay_ms]])` method on an existing UsernameEnum.
+fn username_enum_check(object: &Value, args: Vec<Value>) -> StdlibResult {
+    let handle = extract_username_handle(object)?;
+    let limit = match args.first() {
+        Some(Value::Int(n)) if *n > 0 => *n as usize,
+        _ => 0,
+    };
+    let delay_ms = match args.get(1) {
+        Some(Value::Int(n)) if *n > 0 => *n as u64,
+        _ => 150,
+    };
+    let hits = check_username_http(&handle, limit, delay_ms);
+    Ok(make_username_enum(&handle, hits))
+}
+
+// ══════════════════════════════════════════════════════════════════
+// Phone OSINT (OSINT-01) — PhoneInfoga-style E.164 + carrier + web mentions
+// ══════════════════════════════════════════════════════════════════
+
+/// (calling_code, country_name, country_code_iso2).
+static E164_COUNTRY_TABLE: &[(&str, &str, &str)] = &[
+    ("1", "United States / Canada", "US"),
+    ("7", "Russia / Kazakhstan", "RU"),
+    ("20", "Egypt", "EG"),
+    ("27", "South Africa", "ZA"),
+    ("30", "Greece", "GR"),
+    ("31", "Netherlands", "NL"),
+    ("32", "Belgium", "BE"),
+    ("33", "France", "FR"),
+    ("34", "Spain", "ES"),
+    ("36", "Hungary", "HU"),
+    ("39", "Italy", "IT"),
+    ("40", "Romania", "RO"),
+    ("41", "Switzerland", "CH"),
+    ("43", "Austria", "AT"),
+    ("44", "United Kingdom", "GB"),
+    ("45", "Denmark", "DK"),
+    ("46", "Sweden", "SE"),
+    ("47", "Norway", "NO"),
+    ("48", "Poland", "PL"),
+    ("49", "Germany", "DE"),
+    ("52", "Mexico", "MX"),
+    ("55", "Brazil", "BR"),
+    ("61", "Australia", "AU"),
+    ("62", "Indonesia", "ID"),
+    ("63", "Philippines", "PH"),
+    ("64", "New Zealand", "NZ"),
+    ("66", "Thailand", "TH"),
+    ("81", "Japan", "JP"),
+    ("82", "South Korea", "KR"),
+    ("84", "Vietnam", "VN"),
+    ("86", "China", "CN"),
+    ("90", "Turkey", "TR"),
+    ("91", "India", "IN"),
+    ("92", "Pakistan", "PK"),
+    ("351", "Portugal", "PT"),
+    ("352", "Luxembourg", "LU"),
+    ("353", "Ireland", "IE"),
+    ("358", "Finland", "FI"),
+    ("380", "Ukraine", "UA"),
+    ("381", "Serbia", "RS"),
+    ("385", "Croatia", "HR"),
+    ("420", "Czechia", "CZ"),
+    ("421", "Slovakia", "SK"),
+    ("971", "United Arab Emirates", "AE"),
+    ("972", "Israel", "IL"),
+    ("966", "Saudi Arabia", "SA"),
+];
+
+/// (calling_code_prefix, carrier/network hint) for common mobile prefixes.
+static CARRIER_PREFIX_HINTS: &[(&str, &str)] = &[
+    ("4474", "UK - Mobile (O2/Vodafone/EE region)"),
+    ("4475", "UK - Mobile (EE/Vodafone)"),
+    ("4477", "UK - Mobile (EE/O2)"),
+    ("4478", "UK - Mobile (O2/Three)"),
+    ("4479", "UK - Mobile (Three/EE)"),
+    ("4915", "DE - Mobile (T-Mobile)"),
+    ("4916", "DE - Mobile (O2/Telefonica)"),
+    ("4917", "DE - Mobile (Vodafone)"),
+    ("336", "FR - Mobile (Bouygues)"),
+    ("337", "FR - Mobile (Orange/SFR)"),
+    ("338", "FR - Mobile (Orange/SFR/Bouygues)"),
+    ("916", "IN - Mobile (Airtel)"),
+    ("917", "IN - Mobile (Jio)"),
+    ("918", "IN - Mobile (Reliance)"),
+    ("919", "IN - Mobile (Vodafone Idea)"),
+    ("201", "US - Landline/NANP area code (US/CA)"),
+    ("212", "US - NYC landline (NANP)"),
+    ("213", "US - Los Angeles landline (NANP)"),
+    ("310", "US - Los Angeles / SoCal (NANP)"),
+    ("415", "US - San Francisco (NANP)"),
+    ("646", "US - NYC mobile (NANP)"),
+    ("917", "US - NYC mobile (NANP)"),
+];
+
+/// Format an input number into E.164 (`+<cc><national>`), guessing the
+/// country calling code if absent (defaults to the provided `default_cc`).
+fn format_e164(input: &str, default_cc: &str) -> Result<String, String> {
+    let mut digits: String = input
+        .chars()
+        .filter(|c| c.is_ascii_digit())
+        .collect();
+
+    if digits.starts_with("00") {
+        // International prefix "00..." → +<cc>...
+        digits = digits[2..].to_string();
+        return Ok(format!("+{digits}"));
+    }
+    if input.trim_start().starts_with('+') {
+        // Already E.164-ish; keep digits as-is (they include the CC).
+        return Ok(format!("+{digits}"));
+    }
+    if digits.len() == 11 && digits.starts_with('1') {
+        // NANP full national (1 + 10-digit) → already has CC 1.
+        return Ok(format!("+{digits}"));
+    }
+    if digits.len() == 10 && default_cc == "1" {
+        // US/CA local 10-digit → prepend CC 1.
+        return Ok(format!("+1{digits}"));
+    }
+    // Otherwise prepend the default calling code.
+    Ok(format!("+{default_cc}{digits}"))
+}
+
+/// Look up country info for an E.164 number's calling code.
+fn e164_country_info(e164: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    let cc_part = e164.trim_start_matches('+');
+    // Longest-prefix match on the calling code for accuracy.
+    let mut best: Option<(&str, &str, &str)> = None;
+    let mut best_len = 0usize;
+    for &(cc, name, iso2) in E164_COUNTRY_TABLE {
+        if cc_part.starts_with(cc) && cc.len() > best_len {
+            best = Some((cc, name, iso2));
+            best_len = cc.len();
+        }
+    }
+    best
+}
+
+/// Look up a carrier/network hint from a mobile prefix.
+fn carrier_hint(e164: &str) -> String {
+    let digits = e164.trim_start_matches('+');
+    for (prefix, hint) in CARRIER_PREFIX_HINTS {
+        if digits.starts_with(prefix) {
+            return hint.to_string();
+        }
+    }
+    "Unknown / no prefix match".to_string()
+}
+
+/// Scan web mentions of a phone number via a public HTML search endpoint.
+/// Returns a Vec of (title, url) pairs. The default source is DuckDuckGo's
+/// public HTML search (no API key required); the URL is the raw result href.
+fn scan_phone_web_mentions(query: &str) -> Vec<Value> {
+    let url = format!(
+        "https://html.duckduckgo.com/html/?q={}",
+        urlencode_query(query)
+    );
+    let agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(15)))
+        .build()
+        .new_agent();
+
+    let body = match agent.get(&url).call() {
+        Ok(r) => r
+            .into_body()
+            .read_to_string()
+            .unwrap_or_default(),
+        Err(e) => {
+            eprintln!("[osint] phone web-mention search failed: {e}");
+            return Vec::new();
+        }
+    };
+
+    // Parse result links: href="..." class="result__a" ...>Title</a>
+    let mut mentions = Vec::new();
+    for cap in body.split("result__a") {
+        if cap.starts_with('"') || cap.contains("href=") {
+            if let Some(href_start) = cap.find("href=\"") {
+                let rest = &cap[href_start + 6..];
+                if let Some(href_end) = rest.find('"') {
+                    let raw_href = &rest[..href_end];
+                    // Extract the visible title from the anchor.
+                    let title_start = rest.find('>').map(|i| i + 1).unwrap_or(0);
+                    let title_end = rest.find("</a>").unwrap_or(rest.len());
+                    let title = if title_end > title_start {
+                        strip_html(&rest[title_start..title_end])
+                    } else {
+                        String::new()
+                    };
+                    mentions.push(Value::Struct {
+                        name: "PhoneMention".to_string(),
+                        fields: vec![
+                            ("title".to_string(), Value::String(title)),
+                            ("url".to_string(), Value::String(raw_href.to_string())),
+                        ],
+                    });
+                }
+            }
+        }
+        if mentions.len() >= 10 {
+            break;
+        }
+    }
+    mentions
+}
+
+/// Minimal URL-encode for a search query.
+fn urlencode_query(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            b' ' => out.push_str("%20"),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+/// Strip HTML tags and entities from a string.
+fn strip_html(s: &str) -> String {
+    let mut out = String::new();
+    let mut in_tag = false;
+    let chars: Vec<char> = s.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '<' {
+            in_tag = true;
+        } else if c == '>' {
+            in_tag = false;
+        } else if !in_tag {
+            out.push(c);
+        }
+        i += 1;
+    }
+    out
+        .replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#x27;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+}
+
+/// `Phone.lookup(number [, default_cc])` — E.164, country/carrier hints,
+/// and web-mention scan.
+fn phone_lookup(args: Vec<Value>) -> StdlibResult {
+    let number = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("Phone.lookup() requires a phone number string argument".to_string()),
+    };
+    let default_cc = match args.get(1) {
+        Some(Value::String(s)) if !s.is_empty() => s.clone(),
+        _ => "1".to_string(),
+    };
+
+    let e164 = format_e164(&number, &default_cc)?;
+    let (cc, country, iso2) = e164_country_info(&e164)
+        .map(|(cc, n, i)| (cc.to_string(), n.to_string(), i.to_string()))
+        .unwrap_or_else(|| {
+            (
+                "?".to_string(),
+                "Unknown".to_string(),
+                "??".to_string(),
+            )
+        });
+    let carrier = carrier_hint(&e164);
+    let mentions = scan_phone_web_mentions(&format!("\"{}\"", e164));
+
+    Ok(Value::Struct {
+        name: "Phone".to_string(),
+        fields: vec![
+            ("input".to_string(), Value::String(number)),
+            ("e164".to_string(), Value::String(e164)),
+            ("calling_code".to_string(), Value::String(cc)),
+            ("country".to_string(), Value::String(country)),
+            ("country_code".to_string(), Value::String(iso2)),
+            ("carrier_hint".to_string(), Value::String(carrier)),
+            ("mentions".to_string(), Value::Array(mentions)),
+            (
+                "provenance".to_string(),
+                Value::Array(vec![make_provenance("phone_osint", "Phone.lookup")]),
+            ),
+        ],
+    })
+}
+
+// ══════════════════════════════════════════════════════════════════
+// RDAP integration (OSINT-04) — modern structured JSON WHOIS
+// ══════════════════════════════════════════════════════════════════
+
+/// Parse an RDAP domain object (or list of objects) into fields.
+fn parse_rdap_domain(json: &serde_json::Value) -> Vec<(String, Value)> {
+    let obj = match json {
+        serde_json::Value::Object(_) => json,
+        serde_json::Value::Array(arr) => match arr.first() {
+            Some(v) => v,
+            None => return vec![("error".to_string(), Value::String("empty RDAP response".into()))],
+        },
+        _ => return vec![("error".to_string(), Value::String("unexpected RDAP response".into()))],
+    };
+
+    let mut fields: Vec<(String, Value)> = Vec::new();
+
+    if let Some(ldh) = obj.get("ldhName").and_then(|v| v.as_str()) {
+        fields.push(("ldh_name".to_string(), Value::String(ldh.to_string())));
+    }
+    if let Some(handle) = obj.get("handle").and_then(|v| v.as_str()) {
+        fields.push(("handle".to_string(), Value::String(handle.to_string())));
+    }
+
+    // Status (array of strings)
+    if let Some(statuses) = obj.get("status").and_then(|v| v.as_array()) {
+        let vals: Vec<Value> = statuses
+            .iter()
+            .filter_map(|s| s.as_str().map(|s| Value::String(s.to_string())))
+            .collect();
+        if !vals.is_empty() {
+            fields.push(("status".to_string(), Value::Array(vals)));
+        }
+    }
+
+    // Nameservers
+    if let Some(nss) = obj.get("nameservers").and_then(|v| v.as_array()) {
+        let vals: Vec<Value> = nss
+            .iter()
+            .filter_map(|ns| ns.get("ldhName").and_then(|v| v.as_str()))
+            .map(|s| Value::String(s.to_string()))
+            .collect();
+        if !vals.is_empty() {
+            fields.push(("nameservers".to_string(), Value::Array(vals)));
+        }
+    }
+
+    // Events (registration / expiration / last changed)
+    if let Some(events) = obj.get("events").and_then(|v| v.as_array()) {
+        for ev in events {
+            let action = ev.get("eventAction").and_then(|v| v.as_str()).unwrap_or("");
+            let date = ev.get("eventDate").and_then(|v| v.as_str()).unwrap_or("");
+            match action {
+                "registration" => fields.push(("registration_date".to_string(), Value::String(date.to_string()))),
+                "expiration" => fields.push(("expiration_date".to_string(), Value::String(date.to_string()))),
+                "last changed" => fields.push(("last_changed".to_string(), Value::String(date.to_string()))),
+                _ => {}
+            }
+        }
+    }
+
+    // Entities (registrant / registrar / admin / tech)
+    if let Some(entities) = obj.get("entities").and_then(|v| v.as_array()) {
+        let mut registrant: Vec<String> = Vec::new();
+        let mut registrar: Vec<String> = Vec::new();
+        for ent in entities {
+            let roles = ent.get("roles").and_then(|v| v.as_array());
+            let roles_list: Vec<&str> = roles
+                .map(|r| r.iter().filter_map(|x| x.as_str()).collect())
+                .unwrap_or_default();
+            // Extract first vcard fn (formatted name)
+            let name = ent
+                .get("vcardArray")
+                .and_then(|va| va.get(1))
+                .and_then(|cards| cards.as_array())
+                .and_then(|cards| {
+                    cards.iter().find_map(|card| {
+                        if let serde_json::Value::Array(c) = card {
+                            if c.len() >= 4 && c[0].as_str() == Some("fn") {
+                                c[3].as_str().map(|s| s.to_string())
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        }
+                    })
+                });
+            if let Some(n) = name {
+                if roles_list.contains(&"registrant") {
+                    registrant.push(n.clone());
+                }
+                if roles_list.contains(&"registrar") {
+                    registrar.push(n.clone());
+                }
+            }
+        }
+        if !registrant.is_empty() {
+            fields.push((
+                "registrant".to_string(),
+                Value::Array(registrant.into_iter().map(Value::String).collect()),
+            ));
+        }
+        if !registrar.is_empty() {
+            fields.push((
+                "registrar".to_string(),
+                Value::Array(registrar.into_iter().map(Value::String).collect()),
+            ));
+        }
+    }
+
+    fields
+}
+
+/// `rdap_lookup(domain)` — query the RDAP bootstrap `https://rdap.org/domain/{domain}`
+/// and return a structured `DomainIntel` struct with registrar / events / NS / status.
+fn rdap_lookup(args: Vec<Value>) -> StdlibResult {
+    let domain = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("rdap_lookup() requires a domain string argument".to_string()),
+    };
+
+    let url = format!("https://rdap.org/domain/{domain}");
+    let body = governed_fetch(
+        &url,
+        &[("Accept".to_string(), "application/rdap+json".to_string())],
+    )
+    .map_err(|e| format!("RDAP request failed for '{domain}': {e}"))?;
+    let json: serde_json::Value =
+        serde_json::from_str(&body).map_err(|e| format!("RDAP JSON parse failed: {e}"))?;
+
+    let mut fields = vec![("domain".to_string(), Value::String(domain))];
+    fields.extend(parse_rdap_domain(&json));
+    fields.push((
+        "provenance".to_string(),
+        Value::Array(vec![make_provenance("rdap", "rdap_lookup")]),
+    ));
+
+    Ok(Value::Struct {
+        name: "DomainIntel".to_string(),
+        fields,
+    })
 }
 
 // ══════════════════════════════════════════════════════════════════
@@ -5168,5 +6059,219 @@ OriginAS:       AS15169
                 panic!("findings should be an array");
             }
         }
+    }
+
+    // ── Username enumeration tests (OSINT-01) ──
+
+    #[test]
+    fn test_username_pattern_table_size_and_urls() {
+        // At least 60 curated patterns
+        assert!(
+            USERNAME_PATTERNS.len() >= 60,
+            "pattern DB should have 60+ entries, got {}",
+            USERNAME_PATTERNS.len()
+        );
+        // Every pattern has a non-empty base_url containing the {handle} placeholder
+        for p in USERNAME_PATTERNS {
+            assert!(
+                p.base_url.contains("{handle}"),
+                "pattern {} base_url must contain {{handle}}: {}",
+                p.name,
+                p.base_url
+            );
+            assert!(!p.ok_statuses.is_empty(), "pattern {} needs ok_statuses", p.name);
+        }
+    }
+
+    #[test]
+    fn test_build_profile_url() {
+        let gh = &USERNAME_PATTERNS
+            .iter()
+            .find(|p| p.name == "GitHub")
+            .expect("GitHub pattern present");
+        assert_eq!(
+            build_profile_url(gh, "alice"),
+            "https://github.com/alice"
+        );
+        let ws = &USERNAME_PATTERNS
+            .iter()
+            .find(|p| p.name == "WordPress.com")
+            .expect("WordPress.com pattern present");
+        assert_eq!(
+            build_profile_url(ws, "bob"),
+            "https://bob.wordpress.com"
+        );
+    }
+
+    #[test]
+    fn test_username_enum_struct_shape() {
+        let hits = vec![Value::Struct {
+            name: "UsernameHit".to_string(),
+            fields: vec![
+                ("site".to_string(), Value::String("GitHub".to_string())),
+                ("url".to_string(), Value::String("https://github.com/foo".to_string())),
+                ("found".to_string(), Value::Bool(true)),
+            ],
+        }];
+        let e = make_username_enum("foo", hits);
+        if let Value::Struct { name, fields } = &e {
+            assert_eq!(name, "UsernameEnum");
+            let found_count = fields
+                .iter()
+                .find(|(k, _)| k == "found_count")
+                .and_then(|(_, v)| if let Value::Int(n) = v { Some(*n) } else { None })
+                .unwrap();
+            assert_eq!(found_count, 1, "should count one found hit");
+            let handle = fields
+                .iter()
+                .find(|(k, _)| k == "handle")
+                .map(|(_, v)| v.as_string());
+            assert_eq!(handle, Some("foo".to_string()));
+        } else {
+            panic!("expected UsernameEnum struct");
+        }
+    }
+
+    #[test]
+    fn test_username_enum_dispatch_routes() {
+        // Static check routes (network will fail/return empty hits, but routing works)
+        let result = dispatch("UsernameEnum.new", vec![Value::String("jane".into())]);
+        assert!(result.is_some(), "UsernameEnum.new should be routable");
+        assert!(result.unwrap().is_ok(), "UsernameEnum.new should succeed");
+        let result = dispatch("UsernameEnum.check", vec![Value::String("jane".into()), Value::Int(3)]);
+        assert!(result.is_some(), "UsernameEnum.check should be routable");
+        // Target.username routes and builds a struct without network
+        let result = dispatch("Target.username", vec![Value::String("jane".into())]);
+        assert!(result.is_some(), "Target.username should be routable");
+        assert!(result.unwrap().is_ok(), "Target.username should succeed");
+    }
+
+    // ── Phone OSINT tests (OSINT-01) ──
+
+    #[test]
+    fn test_format_e164_variants() {
+        // Already has international prefix 00
+        assert_eq!(format_e164("00441234567890", "1").unwrap(), "+441234567890");
+        // Leading +
+        assert_eq!(format_e164("+14155552671", "1").unwrap(), "+14155552671");
+        // NANP full national
+        assert_eq!(format_e164("14155552671", "1").unwrap(), "+14155552671");
+        // US 10-digit local with default cc 1
+        assert_eq!(format_e164("4155552671", "1").unwrap(), "+14155552671");
+        // UK local with default cc 44
+        assert_eq!(format_e164("2079460958", "44").unwrap(), "+442079460958");
+    }
+
+    #[test]
+    fn test_e164_country_info() {
+        let (cc, name, iso2) = e164_country_info("+14155552671").expect("US");
+        assert_eq!(cc, "1");
+        assert_eq!(iso2, "US");
+        let (cc, _, iso2) = e164_country_info("+447911123456").expect("UK");
+        assert_eq!(cc, "44");
+        assert_eq!(iso2, "GB");
+        // Longest-prefix: +380 Ukraine vs +3 fallback
+        let (cc, _, iso2) = e164_country_info("+380501234567").expect("UA");
+        assert_eq!(cc, "380");
+        assert_eq!(iso2, "UA");
+    }
+
+    #[test]
+    fn test_carrier_hint() {
+        assert!(
+            carrier_hint("+447400000000").contains("UK"),
+            "UK mobile prefix should match"
+        );
+        let hint = carrier_hint("+491570000000");
+        assert!(hint.contains("DE"), "DE mobile prefix should match: {hint}");
+    }
+
+    #[test]
+    fn test_phone_lookup_routes() {
+        let result = dispatch("Phone.lookup", vec![Value::String("4155552671".into())]);
+        assert!(result.is_some(), "Phone.lookup should be routable");
+    }
+
+    #[test]
+    fn test_urlencode_and_strip_html() {
+        assert_eq!(urlencode_query("+1 415 555"), "%2B1%20415%20555");
+        assert_eq!(
+            strip_html("<a href=\"x\">Hello &amp; World</a>"),
+            "Hello & World"
+        );
+    }
+
+    // ── RDAP tests (OSINT-04) ──
+
+    #[test]
+    fn test_parse_rdap_domain() {
+        let json = serde_json::json!({
+            "ldhName": "EXAMPLE.COM",
+            "handle": "DOMAIN-DVR",
+            "status": ["client delete prohibited", "client transfer prohibited"],
+            "nameservers": [{"ldhName": "NS1.EXAMPLE.COM"}, {"ldhName": "NS2.EXAMPLE.COM"}],
+            "events": [
+                {"eventAction": "registration", "eventDate": "1995-08-14T04:00:00Z"},
+                {"eventAction": "expiration", "eventDate": "2027-08-13T04:00:00Z"}
+            ],
+            "entities": [
+                {"roles": ["registrar"], "vcardArray": ["vcard", [["version", {}, "text", "4.0"], ["fn", {}, "text", "Example Registrar, Inc."]]]},
+                {"roles": ["registrant"], "vcardArray": ["vcard", [["version", {}, "text", "4.0"], ["fn", {}, "text", "Jane Doe"]]]}
+            ]
+        });
+        let fields = parse_rdap_domain(&json);
+        let get = |k: &str| fields.iter().find(|(fk, _)| fk == k).map(|(_, v)| v);
+
+        assert_eq!(
+            get("ldh_name").map(|v| v.as_string()),
+            Some("EXAMPLE.COM".to_string())
+        );
+        assert_eq!(
+            get("registration_date").map(|v| v.as_string()),
+            Some("1995-08-14T04:00:00Z".to_string())
+        );
+        assert_eq!(
+            get("expiration_date").map(|v| v.as_string()),
+            Some("2027-08-13T04:00:00Z".to_string())
+        );
+        if let Some(Value::Array(ns)) = get("nameservers") {
+            assert_eq!(ns.len(), 2);
+        } else {
+            panic!("expected nameservers array");
+        }
+        if let Some(Value::Array(reg)) = get("registrar") {
+            assert!(reg.iter().any(|v| v.as_string().contains("Example Registrar")));
+        } else {
+            panic!("expected registrar array");
+        }
+        if let Some(Value::Array(reg)) = get("registrant") {
+            assert!(reg.iter().any(|v| v.as_string().contains("Jane Doe")));
+        } else {
+            panic!("expected registrant array");
+        }
+    }
+
+    #[test]
+    fn test_parse_rdap_domain_empty_and_bad() {
+        let fields = parse_rdap_domain(&serde_json::json!({}));
+        assert!(fields.is_empty(), "empty object yields no fields");
+
+        let fields = parse_rdap_domain(&serde_json::json!("not-an-object"));
+        assert!(
+            fields.iter().any(|(k, _)| k == "error"),
+            "non-object RDAP yields error field"
+        );
+
+        let fields = parse_rdap_domain(&serde_json::json!([]));
+        assert!(
+            fields.iter().any(|(k, _)| k == "error"),
+            "empty RDAP array yields error field"
+        );
+    }
+
+    #[test]
+    fn test_rdap_lookup_routes() {
+        let result = dispatch("rdap_lookup", vec![Value::String("example.com".into())]);
+        assert!(result.is_some(), "rdap_lookup should be routable");
     }
 }

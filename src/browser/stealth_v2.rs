@@ -428,9 +428,22 @@ pub fn audio_context_evasion_script(profile: &StealthProfile) -> String {
     format!(
         r#"
 (() => {{
-    // Deterministic PRNG (mulberry32) seeded per-session so the fingerprint
-    // is stable within a page load but unique across sessions.
+    // STABLE-PER-READ noise: every noise value is a PURE function of the
+    // (per-profile seed, input index/value) — never drawn from a shared RNG
+    // that advances across renders. Rendering an equivalent context twice
+    // therefore yields IDENTICAL perturbed samples (a stateful stream that
+    // changes the output on every read is a detector tell).
     const __tallowAudioSeed = {seed};
+
+    // FNV-1a-style mix of the seed + positional keys -> 32-bit. Deterministic.
+    function __tallowHash(seed, a, b) {{
+        let h = ((seed >>> 0) ^ 0x811c9dc5);
+        h = Math.imul(h ^ a, 0x01000193);
+        if (b !== undefined) h = Math.imul(h ^ b, 0x01000193);
+        return h >>> 0;
+    }}
+
+    // Pure PRNG seeded from a 32-bit value; same seed -> same stream.
     function __tallowMulberry32(a) {{
         return function() {{
             a |= 0; a = a + 0x6D2B79F5 | 0;
@@ -439,23 +452,22 @@ pub fn audio_context_evasion_script(profile: &StealthProfile) -> String {
             return ((t ^ t >>> 14) >>> 0) / 4294967296;
         }};
     }}
-    const __tallowRng = __tallowMulberry32(__tallowAudioSeed);
 
-    // Helper: add tiny noise to a value. Magnitude ~1e-7 so it alters the
-    // fingerprint hash but is inaudible and invisible to normal use.
-    function __tallowNoise(value) {{
-        return value + (__tallowRng() - 0.5) * 1e-7;
+    // Magnitude ~1e-7 so it alters the fingerprint hash but is inaudible.
+    function __tallowNoiseFor(seed, a, b) {{
+        return (__tallowMulberry32(__tallowHash(seed, a, b))() - 0.5) * 1e-7;
     }}
 
     // --- 14a. OfflineAudioContext.startRendering ---
-    // Intercept the rendered AudioBuffer and perturb its samples.
+    // Intercept the rendered AudioBuffer and perturb its samples. Each sample
+    // is keyed on (seed, channel, index) so re-rendering is byte-identical.
     const origStartRendering = OfflineAudioContext.prototype.startRendering;
     OfflineAudioContext.prototype.startRendering = function() {{
         return origStartRendering.call(this).then(function(buffer) {{
             for (let ch = 0; ch < buffer.numberOfChannels; ch++) {{
                 const data = buffer.getChannelData(ch);
                 for (let i = 0; i < data.length; i++) {{
-                    data[i] = __tallowNoise(data[i]);
+                    data[i] += __tallowNoiseFor(__tallowAudioSeed, ch, i);
                 }}
             }}
             return buffer;
@@ -475,8 +487,12 @@ pub fn audio_context_evasion_script(profile: &StealthProfile) -> String {
             Object.defineProperty(osc.frequency, 'value', {{
                 get: origFreqValue.get,
                 set: function(v) {{
-                    // Add deterministic jitter: ~0.001% of the frequency
-                    origSet.call(this, v + (__tallowRng() - 0.5) * v * 1e-5);
+                    // Deterministic jitter keyed on the requested value: ~0.001%.
+                    // Re-setting the SAME frequency yields the SAME jitter.
+                    const jitter = (__tallowMulberry32(
+                        __tallowHash(__tallowAudioSeed, 0, Math.round(v * 1000))
+                    )() - 0.5) * v * 1e-5;
+                    origSet.call(this, v + jitter);
                 }},
                 configurable: true
             }});
@@ -489,7 +505,7 @@ pub fn audio_context_evasion_script(profile: &StealthProfile) -> String {
     AnalyserNode.prototype.getFloatFrequencyData = function(array) {{
         origGetFloat.call(this, array);
         for (let i = 0; i < array.length; i++) {{
-            array[i] = __tallowNoise(array[i]);
+            array[i] += __tallowNoiseFor(__tallowAudioSeed, 1, i);
         }}
     }};
 
@@ -497,8 +513,12 @@ pub fn audio_context_evasion_script(profile: &StealthProfile) -> String {
     AnalyserNode.prototype.getByteFrequencyData = function(array) {{
         origGetByte.call(this, array);
         for (let i = 0; i < array.length; i++) {{
-            // Byte data is 0-255; jitter by +/-1 occasionally
-            const jitter = (__tallowRng() < 0.15) ? ((__tallowRng() < 0.5) ? -1 : 1) : 0;
+            // Byte data is 0-255; jitter by +/-1 occasionally. Keyed on
+            // (seed, index) so repeated reads of the same data are identical.
+            const r = __tallowMulberry32(__tallowHash(__tallowAudioSeed, 2, i))();
+            const jitter = (r < 0.15) ? ((__tallowMulberry32(
+                __tallowHash(__tallowAudioSeed, 3, i)
+            )() < 0.5) ? -1 : 1) : 0;
             array[i] = Math.max(0, Math.min(255, array[i] + jitter));
         }}
     }};
@@ -897,6 +917,30 @@ mod tests {
         let s2 = audio_context_evasion_script(&p2);
         assert_ne!(s1, s2);
         assert!(s2.contains("999999"));
+    }
+
+    #[test]
+    fn audio_noise_is_stable_per_read() {
+        // Rendering an equivalent context twice must produce IDENTICAL samples.
+        // Every noise value is a pure function of (per-profile seed, index/value)
+        // via __tallowHash + __tallowMulberry32 — never drawn from a shared RNG
+        // that advances across renders. Assert the script keys noise on the seed
+        // and a positional key (channel/index/value), and no longer keeps a
+        // single stateful `__tallowRng` stream advanced per call.
+        let p = StealthProfile::chrome_windows();
+        let script = audio_context_evasion_script(&p);
+        assert!(
+            script.contains("__tallowNoiseFor(__tallowAudioSeed, ch, i)"),
+            "audio samples must be keyed on (seed, channel, index)"
+        );
+        assert!(
+            script.contains("__tallowNoiseFor(__tallowAudioSeed, 1, i)"),
+            "getFloatFrequencyData noise must be keyed on (seed, index)"
+        );
+        assert!(
+            !script.contains("const __tallowRng"),
+            "must not keep a single stateful RNG stream advanced per read"
+        );
     }
 
     #[test]

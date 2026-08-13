@@ -1,0 +1,53 @@
+name: AamiFinancial CI
+
+on:
+  pull_request:
+    branches: [main, master]
+    paths:
+      - "AamiFinancial/**"
+      - ".github/workflows/aamifin-ci.yml"
+  push:
+    branches: [main, master]
+    paths:
+      - "AamiFinancial/**"
+      - ".github/workflows/aamifin-ci.yml"
+
+concurrency:
+  group: aamifin-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: AamiFinancial
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            AamiFinancial
+
+      - name: Run core and CLI tests
+        run: |
+          cargo test -p finance-core
+          cargo test -p aamifin
+
+  desktop-typescript:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: AamiFinancial/apps/desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install deps
+        run: npm install
+
+      - name: Build frontend
+        run: npm run build

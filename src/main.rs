@@ -5721,9 +5721,7 @@ fn real_main() -> anyhow::Result<()> {
                     // Validate Chrome path
                     if !browser_config.chrome_path.exists() {
                         browser_config.chrome_path =
-                            browser::download::find_installed_chrome_for_mode(
-                                browser_config.headless,
-                            )
+                            browser::download::find_installed_chrome()
                             .unwrap_or_else(|| {
                                 eprintln!("Chrome not found. Run `tallow browser install` first.");
                                 std::process::exit(1);

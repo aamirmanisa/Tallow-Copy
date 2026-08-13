@@ -12,6 +12,7 @@ use serde_json::json;
 
 use super::cdp::CdpClient;
 use super::error::BrowserError;
+use super::fingerprint_coherence::GeoContext;
 use super::stealth::StealthProfile;
 
 // ---------------------------------------------------------------------------
@@ -223,6 +224,115 @@ pub async fn set_user_agent(
             code: -1,
             message: format!("set_user_agent failed: {}", e),
         })?;
+
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Geo-coherence helpers (session–fingerprint–proxy coherence)
+// ---------------------------------------------------------------------------
+
+/// Pick the IANA timezone that matches a network `GeoContext`.
+///
+/// Prefers the geo-reported timezone (e.g. `America/Chicago` for a Houston IP);
+/// falls back to `Etc/UTC` if none is known.
+pub fn timezone_for_geo(geo: &GeoContext) -> String {
+    if geo.timezone.is_empty() {
+        "Etc/UTC".to_string()
+    } else {
+        geo.timezone.clone()
+    }
+}
+
+/// Pick a browser locale (BCP-47) that matches a network `GeoContext`.
+///
+/// Maps the geo's ISO country code to a matching language+region locale so the
+/// browser's `navigator.language` co-varies with the IP's country. Falls back to
+/// `en-US`.
+pub fn locale_for_geo(geo: &GeoContext) -> String {
+    match geo.country_code.as_str() {
+        "US" => "en-US",
+        "GB" => "en-GB",
+        "CA" => "en-CA",
+        "AU" => "en-AU",
+        "DE" => "de-DE",
+        "AT" => "de-AT",
+        "CH" => "de-CH",
+        "FR" => "fr-FR",
+        "BE" => "fr-BE",
+        "ES" => "es-ES",
+        "MX" => "es-MX",
+        "AR" => "es-AR",
+        "IT" => "it-IT",
+        "PT" => "pt-PT",
+        "BR" => "pt-BR",
+        "NL" => "nl-NL",
+        "PL" => "pl-PL",
+        "RU" => "ru-RU",
+        "UA" => "uk-UA",
+        "TR" => "tr-TR",
+        "JP" => "ja-JP",
+        "KR" => "ko-KR",
+        "CN" => "zh-CN",
+        "TW" => "zh-TW",
+        "HK" => "zh-HK",
+        "IN" => "en-IN",
+        "SE" => "sv-SE",
+        "NO" => "nb-NO",
+        "DK" => "da-DK",
+        "FI" => "fi-FI",
+        "GR" => "el-GR",
+        "CZ" => "cs-CZ",
+        "HU" => "hu-HU",
+        "RO" => "ro-RO",
+        _ => "en-US",
+    }
+    .to_string()
+}
+
+/// Configure a browser context coherently from a network `GeoContext`.
+///
+/// Applies the geo-matching timezone, locale, and geolocation coordinates in a
+/// single call, plus an optional User-Agent override. This ensures a session's
+/// browser environment always co-varies with its proxy/IP identity (B3 §4
+/// timezone↔IP rule) instead of leaking the datacenter/host default.
+///
+/// This is the entry point called from session binding
+/// (`session::bind_session_emulation`) so timezone/locale/IP/UA form one
+/// coherent seeded unit.
+pub async fn configure_geo_context(
+    client: &CdpClient,
+    session_id: &str,
+    geo: &GeoContext,
+    user_agent: Option<&str>,
+) -> Result<(), BrowserError> {
+    // 1. Timezone from geo.
+    set_timezone(client, session_id, &timezone_for_geo(geo)).await?;
+
+    // 2. Locale from geo country.
+    set_locale(client, session_id, &locale_for_geo(geo)).await?;
+
+    // 3. Geolocation from geo coordinates (accuracy ~10m is a realistic IP-lookup value).
+    set_geolocation(client, session_id, geo.latitude, geo.longitude, 10.0).await?;
+
+    // 4. Optional User-Agent override (with geo-matching Accept-Language).
+    if let Some(ua) = user_agent {
+        let accept_language = locale_for_geo(geo);
+        let platform = if ua.contains("Android") {
+            "Linux armv81"
+        } else if ua.contains("iPhone") || ua.contains("iPad") {
+            "iPhone"
+        } else if ua.contains("Windows") {
+            "Win32"
+        } else if ua.contains("Macintosh") {
+            "MacIntel"
+        } else if ua.contains("X11") {
+            "Linux x86_64"
+        } else {
+            "Win32"
+        };
+        set_user_agent(client, session_id, ua, platform, &accept_language).await?;
+    }
 
     Ok(())
 }
@@ -532,5 +642,35 @@ mod tests {
         let profile = StealthProfile::chrome_windows();
         let accept_language = profile.languages.join(", ");
         assert_eq!(accept_language, "en-US, en");
+    }
+
+    #[test]
+    fn timezone_for_geo_matches_context() {
+        let geo = GeoContext::us_residential("Houston", "Texas", "America/Chicago");
+        assert_eq!(timezone_for_geo(&geo), "America/Chicago");
+
+        // Empty timezone falls back to UTC.
+        let no_tz = GeoContext { timezone: String::new(), ..geo.clone() };
+        assert_eq!(timezone_for_geo(&no_tz), "Etc/UTC");
+    }
+
+    #[test]
+    fn locale_for_geo_matches_country() {
+        let us = GeoContext::us_residential("Houston", "Texas", "America/Chicago");
+        assert_eq!(locale_for_geo(&us), "en-US");
+
+        let de = GeoContext {
+            country_code: "DE".to_string(),
+            timezone: "Europe/Berlin".to_string(),
+            ..us.clone()
+        };
+        assert_eq!(locale_for_geo(&de), "de-DE");
+
+        // Unknown country code falls back to en-US.
+        let unknown = GeoContext {
+            country_code: "ZZ".to_string(),
+            ..us.clone()
+        };
+        assert_eq!(locale_for_geo(&unknown), "en-US");
     }
 }

@@ -4,6 +4,9 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use crate::browser::circuit_breaker::CircuitBreaker;
+use crate::browser::error::BrowserError;
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Adaptive Rate Limiter
 // ─────────────────────────────────────────────────────────────────────────────
@@ -386,6 +389,250 @@ impl ResponseClass {
         }
 
         ResponseClass::Success
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Domain Governor — single place that composes a domain's pacing
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// One per-domain governor composing the rate limiter (token bucket), the
+/// circuit breaker, an AutoThrottle-style adaptive concurrency limiter, and the
+/// robots.txt Crawl-delay politeness floor.
+///
+/// This is the **canonical** domain-pacing path. It deduplicates the legacy
+/// token-bucket in `robots.rs::RateLimiter` (which is kept for back-compat but
+/// should be routed through here) so a domain's rate, circuit-break, adaptive
+/// concurrency, and Crawl-delay are all governed in one place.
+#[derive(Debug, Clone)]
+pub struct DomainGovernor {
+    /// Token-bucket rate limiter with soft/hard block + circuit-break signals.
+    limiter: AdaptiveRateLimiter,
+    /// Per-target circuit breaker (trips on sustained failures).
+    breaker: CircuitBreaker,
+    /// Robots.txt Crawl-delay enforced between requests (politeness floor).
+    crawl_delay: Option<Duration>,
+    /// Timestamp of the last request — used to enforce Crawl-delay.
+    last_request: Option<Instant>,
+    // ── Adaptive concurrency (AutoThrottle-equivalent) ──
+    /// Current concurrency limit (adjusts by observed latency).
+    concurrency_current: u32,
+    /// Minimum concurrency floor.
+    concurrency_min: u32,
+    /// Maximum concurrency ceiling.
+    concurrency_max: u32,
+    /// Latency (ms) at/below which concurrency may increase.
+    target_latency_ms: u64,
+    /// Additive increase step when under target latency.
+    increase_step: u32,
+    /// Multiplicative decrease factor when over target latency.
+    decrease_factor: f64,
+}
+
+impl DomainGovernor {
+    /// Create a governor for a domain at the given base request rate (per sec).
+    pub fn new(domain: &str, base_rate: f64) -> Self {
+        Self {
+            limiter: AdaptiveRateLimiter::new(base_rate),
+            breaker: CircuitBreaker::new(domain),
+            crawl_delay: None,
+            last_request: None,
+            concurrency_current: 1,
+            concurrency_min: 1,
+            concurrency_max: 8,
+            target_latency_ms: 1000,
+            increase_step: 1,
+            decrease_factor: 0.75,
+        }
+    }
+
+    /// Set the robots.txt Crawl-delay politeness floor for this domain.
+    pub fn with_crawl_delay(mut self, delay: Duration) -> Self {
+        self.crawl_delay = Some(delay);
+        self
+    }
+
+    /// Configure the adaptive-concurrency bounds and latency target.
+    pub fn with_concurrency_bounds(
+        mut self,
+        min: u32,
+        max: u32,
+        target_latency_ms: u64,
+    ) -> Self {
+        self.concurrency_min = min.max(1);
+        self.concurrency_max = max.max(min);
+        self.concurrency_current = self.concurrency_current.clamp(self.concurrency_min, self.concurrency_max);
+        self.target_latency_ms = target_latency_ms;
+        self
+    }
+
+    /// Whether the circuit breaker is currently open (requests blocked).
+    pub fn is_circuit_broken(&self) -> bool {
+        matches!(
+            self.breaker.state,
+            crate::browser::circuit_breaker::CircuitState::Open(_)
+        )
+    }
+
+    /// Async blocking acquire: honors robots Crawl-delay, the circuit breaker,
+    /// and the adaptive token bucket. Returns `Err(RateLimitExceeded)` when the
+    /// circuit is open or the token bucket is exhausted.
+    pub async fn acquire(&mut self, domain: &str) -> Result<(), BrowserError> {
+        // 1. robots.txt Crawl-delay politeness floor.
+        if let Some(last) = self.last_request {
+            if let Some(delay) = self.crawl_delay {
+                let elapsed = last.elapsed();
+                if elapsed < delay {
+                    tokio::time::sleep(delay - elapsed).await;
+                }
+            }
+        }
+
+        // 2. Circuit breaker.
+        if !self.breaker.should_allow() {
+            return Err(BrowserError::RateLimitExceeded(domain.to_string()));
+        }
+
+        // 3. Adaptive token bucket — wait for a token.
+        let wait = self.limiter.wait_duration();
+        if !wait.is_zero() {
+            tokio::time::sleep(wait).await;
+        }
+        if !self.limiter.try_acquire() {
+            return Err(BrowserError::RateLimitExceeded(domain.to_string()));
+        }
+        self.last_request = Some(Instant::now());
+        Ok(())
+    }
+
+    /// Record a request result: feed the circuit breaker, the adaptive
+    /// concurrency limiter, and (on success) the rate limiter.
+    pub fn record_result(&mut self, ok: bool, response_time_ms: u64) {
+        self.adjust_concurrency(response_time_ms);
+        if ok {
+            self.breaker.on_success();
+            self.limiter.report_success();
+        } else {
+            self.breaker.on_failure();
+        }
+    }
+
+    /// Report a domain-level soft block (429 / anti-bot challenge): back the
+    /// token bucket off and trip the breaker on repeated failure.
+    pub fn report_soft_block(&mut self) {
+        self.limiter.report_soft_block();
+        self.breaker.on_failure();
+    }
+
+    /// Report a hard block (IP ban): long backoff + circuit break.
+    pub fn report_hard_block(&mut self) {
+        self.limiter.report_hard_block();
+        self.breaker.on_failure();
+    }
+
+    /// Report a clean success (also used by the fetch loop on 2xx).
+    pub fn report_success(&mut self) {
+        self.limiter.report_success();
+        self.breaker.on_success();
+    }
+
+    /// AutoThrottle adjustment: increase concurrency when under the latency
+    /// target, decrease it (multiplicatively) when over.
+    pub fn adjust_concurrency(&mut self, response_time_ms: u64) {
+        if response_time_ms <= self.target_latency_ms {
+            self.concurrency_current = self
+                .concurrency_current
+                .saturating_add(self.increase_step)
+                .min(self.concurrency_max);
+        } else {
+            let next = (self.concurrency_current as f64 * self.decrease_factor) as u32;
+            self.concurrency_current = next.max(self.concurrency_min);
+        }
+    }
+
+    /// Current adaptive concurrency limit.
+    pub fn current_concurrency(&self) -> u32 {
+        self.concurrency_current
+    }
+
+    /// Current effective request rate (req/sec).
+    pub fn current_rate(&self) -> f64 {
+        self.limiter.current_rate()
+    }
+
+    /// Human-readable summary.
+    pub fn summary(&self) -> String {
+        format!(
+            "rate={:.2}/s concurrency={} circuit={} crawldelay={}",
+            self.limiter.current_rate(),
+            self.concurrency_current,
+            if self.is_circuit_broken() { "OPEN" } else { "closed" },
+            self.crawl_delay
+                .map(|d| format!("{:?}", d))
+                .unwrap_or_else(|| "none".into()),
+        )
+    }
+}
+
+/// Registry of per-domain [`DomainGovernor`]s with a shared default rate and
+/// optional default Crawl-delay.
+pub struct DomainGovernorRegistry {
+    governors: HashMap<String, DomainGovernor>,
+    default_rate: f64,
+    default_crawl_delay: Option<Duration>,
+}
+
+impl DomainGovernorRegistry {
+    pub fn new(default_rate: f64) -> Self {
+        Self {
+            governors: HashMap::new(),
+            default_rate,
+            default_crawl_delay: None,
+        }
+    }
+
+    /// Set a default robots Crawl-delay applied to new governors.
+    pub fn set_default_crawl_delay(&mut self, delay: Duration) {
+        self.default_crawl_delay = Some(delay);
+    }
+
+    /// Get or create the governor for a domain.
+    pub fn get_or_create(&mut self, domain: &str) -> &mut DomainGovernor {
+        self.governors.entry(domain.to_string()).or_insert_with(|| {
+            let mut g = DomainGovernor::new(domain, self.default_rate);
+            if let Some(d) = self.default_crawl_delay {
+                g.crawl_delay = Some(d);
+            }
+            g
+        })
+    }
+
+    /// Async blocking acquire for a domain (honors Crawl-delay + breaker + bucket).
+    pub async fn acquire_async(&mut self, domain: &str) -> Result<(), BrowserError> {
+        self.get_or_create(domain).acquire(domain).await
+    }
+
+    /// Report a soft block for a domain to its governor.
+    pub fn report_soft_block(&mut self, domain: &str) {
+        self.get_or_create(domain).report_soft_block();
+    }
+
+    /// Report a hard block for a domain to its governor.
+    pub fn report_hard_block(&mut self, domain: &str) {
+        self.get_or_create(domain).report_hard_block();
+    }
+
+    /// Record a request result for a domain.
+    pub fn record_result(&mut self, domain: &str, ok: bool, response_time_ms: u64) {
+        self.get_or_create(domain).record_result(ok, response_time_ms);
+    }
+
+    /// Summary of all governed domains.
+    pub fn summary(&self) -> Vec<(String, String)> {
+        self.governors
+            .iter()
+            .map(|(domain, gov)| (domain.clone(), gov.summary()))
+            .collect()
     }
 }
 

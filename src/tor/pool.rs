@@ -14,6 +14,9 @@ use tokio::sync::Mutex;
 use tallow_net::privacy::socks5::{ProxyAuth, ProxyConfig};
 use tallow_net::privacy::tor_control::TorError;
 
+use crate::browser::stealth::StealthProfile;
+use crate::browser::tor_stealth::{adjust_stealth_for_tor, tor_browser_profile};
+
 use super::manager::TorManager;
 
 // ---------------------------------------------------------------------------
@@ -48,6 +51,18 @@ pub struct TorPool {
     instance_index: AtomicU64,
 }
 
+/// Browser-egress configuration produced by [`TorPool::attach_browser`].
+///
+/// The `proxy_url` (e.g. `socks5h://127.0.0.1:9050`) is directly assignable to
+/// `BrowserConfig.proxy`; `profile` carries the Tor Browser fingerprint to
+/// apply to the session so browser TLS/JS/UA match a real Tor Browser.
+pub struct TorBrowserEgress {
+    /// SOCKS5h proxy URL for `BrowserConfig.proxy` (remote DNS, .onion-capable).
+    pub proxy_url: String,
+    /// Tor Browser stealth fingerprint to apply to the session.
+    pub profile: StealthProfile,
+}
+
 impl TorPool {
     /// Start `instances` Tor daemons and wrap them in a pool with the given
     /// rotation policy.
@@ -59,6 +74,40 @@ impl TorPool {
             request_counter: AtomicU64::new(0),
             instance_index: AtomicU64::new(0),
         })
+    }
+
+    /// Attach a Tor instance to browser egress.
+    ///
+    /// Picks the next round-robin instance, signals NEWNYM so the browser
+    /// exits through a fresh circuit, applies the [`tor_browser_profile`]
+    /// fingerprint adjustments, and returns a [`TorBrowserEgress`] whose
+    /// `proxy_url` (e.g. `socks5h://127.0.0.1:9050`) can be assigned to
+    /// `BrowserConfig.proxy`.
+    ///
+    /// **Circuit rotation** happens at `BrowserConfig` boundaries: call this
+    /// once per browser launch so each launch exits through a different
+    /// circuit (NEWNYM). The returned `profile` should be merged into the
+    /// session's stealth profile before the browser is spawned.
+    pub async fn attach_browser(&self) -> Result<TorBrowserEgress, TorError> {
+        // Build + apply the Tor Browser fingerprint profile.
+        let mut profile = tor_browser_profile();
+        adjust_stealth_for_tor(&mut profile);
+
+        let mut mgr = self.manager.lock().await;
+        let n = mgr.count();
+        if n == 0 {
+            return Err(TorError::Protocol("no tor instances running".into()));
+        }
+        let idx = (self.instance_index.fetch_add(1, Ordering::Relaxed) % n as u64) as usize;
+
+        // Always request a fresh circuit at the browser boundary (NEWNYM).
+        let instance = &mut mgr.instances_mut()[idx];
+        let ctrl = instance.connect_control().await?;
+        ctrl.signal_newnym().await?;
+        let proxy_url = format!("socks5h://127.0.0.1:{}", instance.socks_port);
+        drop(mgr);
+
+        Ok(TorBrowserEgress { proxy_url, profile })
     }
 
     /// Obtain a [`ProxyConfig`] for the next Tor instance, applying the

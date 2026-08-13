@@ -164,24 +164,64 @@ impl BrowserProcess {
         if config.headless {
             cmd.arg("--headless=new");
             cmd.arg("--disable-gpu");
+            cmd.arg("--window-size=1920,1080");
+        } else {
+            // Non-headless: Wayland with sandbox bypass
+            cmd.arg("--ozone-platform=wayland");
+            cmd.arg("--no-sandbox");
+            cmd.arg("--disable-gpu");
+            cmd.arg("--window-size=1920,1080");
+            cmd.arg("--window-position=0,0");
         }
 
-        // Standard flags for automation
-        cmd.args([
-            "--disable-background-networking",
-            "--disable-extensions",
-            "--no-first-run",
-            "--disable-dev-shm-usage",
-            "--disable-default-apps",
-            "--disable-translate",
-            "--disable-sync",
-        ]);
+        // Standard flags for automation (headless only — non-headless skips these)
+        if config.headless {
+            cmd.args([
+                "--disable-background-networking",
+                "--disable-extensions",
+                "--no-first-run",
+                "--disable-dev-shm-usage",
+                "--disable-default-apps",
+                "--disable-translate",
+                "--disable-sync",
+            ]);
+        } else {
+            // Non-headless: minimal flags to avoid display issues
+            cmd.args([
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--disable-extensions",
+            ]);
+        }
 
-        // Stealth flags: reduce automation detection at the Chrome process level.
-        if config.stealth {
+        // Stealth flags: only for headless (break non-headless display)
+        if config.stealth && config.headless {
             cmd.args([
                 "--disable-blink-features=AutomationControlled",
                 "--disable-infobars",
+                "--disable-features=TranslateUI,BlinkGenPropertyTrees,ChromeWhatsNewUI",
+                "--disable-features=IsolateOrigins,site-per-process",
+                "--disable-component-extensions-with-background-pages",
+                "--disable-field-trial-config",
+                "--disable-background-networking",
+                "--disable-sync",
+                "--disable-default-apps",
+                "--disable-popup-blocking",
+                "--disable-prompt-on-repost",
+                "--disable-hang-monitor",
+                "--disable-client-side-phishing-detection",
+                "--disable-component-update",
+                "--disable-domain-reliability",
+                "--no-default-browser-check",
+                "--no-first-run",
+                "--use-gl=swiftshader",
+                "--use-angle=swiftshader",
+                "--window-size=1920,1080",
+                "--window-position=0,0",
+                "--enable-features=NetworkService,NetworkServiceInProcess",
+                "--password-store=basic",
+                "--disable-extensions",
+                "--mute-audio",
             ]);
         }
 
@@ -205,9 +245,26 @@ impl BrowserProcess {
             cmd.arg(arg);
         }
 
-        // Pipe stderr so we can read the ws:// URL
+        // Pipe stderr AND stdout so we can read the ws:// URL
         cmd.stderr(Stdio::piped());
-        cmd.stdout(Stdio::null());
+        cmd.stdout(Stdio::piped());
+
+        // Pass Wayland environment if available (needed for headed Chrome on Wayland)
+        if let Ok(runtime_dir) = std::env::var("XDG_RUNTIME_DIR") {
+            cmd.env("XDG_RUNTIME_DIR", &runtime_dir);
+        }
+        if std::env::var("WAYLAND_DISPLAY").is_ok() {
+            cmd.env("WAYLAND_DISPLAY", std::env::var("WAYLAND_DISPLAY").unwrap_or_default());
+        } else if std::env::var("XDG_RUNTIME_DIR").is_ok() {
+            // WAYLAND_DISPLAY not set but XDG_RUNTIME_DIR is — auto-detect wayland-0
+            let socket = format!(
+                "{}/wayland-0",
+                std::env::var("XDG_RUNTIME_DIR").unwrap_or_default()
+            );
+            if std::path::Path::new(&socket).exists() {
+                cmd.env("WAYLAND_DISPLAY", "wayland-0");
+            }
+        }
 
         // Spawn the process
         let mut child = cmd.spawn().map_err(|e| {
@@ -220,8 +277,16 @@ impl BrowserProcess {
         // Write PID file
         let pid_file = write_pid_file(child.id());
 
-        // Parse ws:// URL from stderr with timeout
-        let ws_url = parse_ws_url_from_stderr(&mut child, config.timeout)?;
+        // Parse ws:// URL from stderr with timeout; fallback to HTTP if that fails
+        let ws_url = match parse_ws_url_from_stderr(&mut child, config.timeout) {
+            Ok(url) => url,
+            Err(_) => {
+                // Wayland/non-headless Chrome sends ws:// to controlling terminal, not pipes.
+                // Fall back to HTTP discovery on the known debugging port.
+                let http_url = format!("http://127.0.0.1:{port}/json/version");
+                discover_ws_url_via_http(&http_url, config.timeout)?
+            }
+        };
 
         Ok(BrowserProcess {
             child,
@@ -256,6 +321,62 @@ impl Drop for BrowserProcess {
     }
 }
 
+/// Discover the WebSocket debugging URL via Chrome's HTTP JSON endpoint.
+///
+/// Polls `http://127.0.0.1:{port}/json/version` with retries until timeout.
+/// Returns the `webSocketDebuggerUrl` field from the JSON response.
+fn discover_ws_url_via_http(http_url: &str, timeout: Duration) -> Result<String, BrowserError> {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+
+    let deadline = Instant::now() + timeout;
+    // Parse host:port from http_url
+    let host_port = http_url
+        .strip_prefix("http://")
+        .unwrap_or("127.0.0.1:9222");
+    let path = "/json/version";
+
+    loop {
+        match TcpStream::connect_timeout(
+            &host_port.parse().unwrap_or_else(|_| "127.0.0.1:9222".parse().unwrap()),
+            Duration::from_secs(2),
+        ) {
+            Ok(mut stream) => {
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+                let request = format!(
+                    "GET {} HTTP/1.0\r\nHost: {}\r\nConnection: close\r\n\r\n",
+                    path, host_port
+                );
+                if stream.write_all(request.as_bytes()).is_ok() {
+                    let mut buf = String::new();
+                    if stream.read_to_string(&mut buf).is_ok() {
+                        // Extract JSON body (after HTTP headers)
+                        if let Some(body_start) = buf.find("\r\n\r\n") {
+                            let body = &buf[body_start + 4..];
+                            if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(body) {
+                                if let Some(ws_url) = parsed
+                                    .get("webSocketDebuggerUrl")
+                                    .and_then(|v| v.as_str())
+                                {
+                                    return Ok(ws_url.to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Err(_) => {}
+        }
+
+        if Instant::now() >= deadline {
+            return Err(BrowserError::ConnectionFailed(
+                "timeout waiting for Chrome HTTP endpoint (try headless=true)".to_string(),
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
 /// Parse the WebSocket debug URL from Chrome's stderr output.
 ///
 /// Chrome writes a line like:
@@ -268,8 +389,12 @@ fn parse_ws_url_from_stderr(child: &mut Child, timeout: Duration) -> Result<Stri
         BrowserError::ConnectionFailed("failed to capture browser stderr".to_string())
     })?;
 
+    // Also take stdout — non-headless Chrome sometimes sends DevTools URL there
+    let stdout = child.stdout.take();
+
     let (tx, rx) = std::sync::mpsc::channel();
     let deadline = Instant::now() + timeout;
+    let tx2 = tx.clone(); // clone before first thread takes ownership
 
     // Read stderr in a background thread
     std::thread::spawn(move || {
@@ -278,7 +403,6 @@ fn parse_ws_url_from_stderr(child: &mut Child, timeout: Duration) -> Result<Stri
             match line {
                 Ok(line) => {
                     if let Some(ws_pos) = line.find("ws://") {
-                        // Extract the ws:// URL (goes to end of non-whitespace)
                         let ws_url: String = line[ws_pos..]
                             .chars()
                             .take_while(|c| !c.is_whitespace())
@@ -287,14 +411,33 @@ fn parse_ws_url_from_stderr(child: &mut Child, timeout: Duration) -> Result<Stri
                         return;
                     }
                 }
-                Err(e) => {
-                    let _ = tx.send(Err(e.to_string()));
-                    return;
-                }
+                Err(_) => break,
             }
         }
         let _ = tx.send(Err("stderr closed without ws:// URL".to_string()));
     });
+
+    // Also read stdout — non-headless Chrome sometimes outputs DevTools URL there
+    if let Some(stdout) = stdout {
+        std::thread::spawn(move || {
+            let reader = BufReader::new(stdout);
+            for line in reader.lines() {
+                match line {
+                    Ok(line) => {
+                        if let Some(ws_pos) = line.find("ws://") {
+                            let ws_url: String = line[ws_pos..]
+                                .chars()
+                                .take_while(|c| !c.is_whitespace())
+                                .collect();
+                            let _ = tx2.send(Ok(ws_url));
+                            return;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+    }
 
     // Wait for the URL with timeout
     let remaining = deadline.saturating_duration_since(Instant::now());
@@ -303,12 +446,9 @@ fn parse_ws_url_from_stderr(child: &mut Child, timeout: Duration) -> Result<Stri
         Ok(Err(e)) => Err(BrowserError::ConnectionFailed(format!(
             "failed to parse ws:// URL: {e}"
         ))),
-        Err(_) => {
-            // Timeout or sender dropped
-            Err(BrowserError::ConnectionFailed(
-                "timeout waiting for browser to start (no ws:// URL on stderr)".to_string(),
-            ))
-        }
+        Err(_) => Err(BrowserError::ConnectionFailed(
+            "timeout waiting for browser to start (no ws:// URL on stderr or stdout)".to_string(),
+        )),
     }
 }
 

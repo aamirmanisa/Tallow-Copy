@@ -147,6 +147,11 @@ pub struct CdpClient {
     transport_mode: TransportMode,
     /// Console messages captured from `Runtime.consoleAPICalled` events (Gap 1).
     console_messages: Arc<Mutex<Vec<ConsoleMessage>>>,
+    /// Whether the `Runtime` domain has been enabled. Defaults to `false` so
+    /// that stealth connections never emit the `Runtime.enable` CDP signal
+    /// (a strong automation marker) unless console capture is explicitly
+    /// requested. Flipped once by `ensure_runtime_enabled()`.
+    runtime_enabled: Arc<AtomicBool>,
     // ── Screencast / recording state ──────────────────────────────────────
     /// Decoded JPEG frames collected from `Page.screencastFrame` events.
     pub recording_frames: Arc<Mutex<Vec<Vec<u8>>>>,
@@ -230,11 +235,13 @@ impl CdpClient {
             recording_active,
             recording_start: Arc::new(Mutex::new(None)),
             recording_max_frames,
+            runtime_enabled: Arc::new(AtomicBool::new(false)),
         };
 
-        // Enable Runtime domain so consoleAPICalled events flow to the read loop.
-        // Best-effort: ignore errors (e.g. the browser may already have it enabled).
-        let _ = client.send_command("Runtime.enable", None).await;
+        // NOTE: `Runtime.enable` is intentionally NOT sent here. It is a
+        // strong CDP-attachment signal for anti-bot systems. The Runtime
+        // domain is lazily enabled by `ensure_runtime_enabled()` only when
+        // console capture is actually requested (see `get_console_messages`).
 
         Ok(client)
     }
@@ -499,7 +506,24 @@ impl CdpClient {
     /// for m in &msgs { println!("[{}] {}", m.level, m.text); }
     /// ```
     pub async fn get_console_messages(&self) -> Vec<ConsoleMessage> {
+        self.ensure_runtime_enabled().await;
         self.console_messages.lock().await.clone()
+    }
+
+    /// Lazily enable the `Runtime` domain exactly once (idempotent).
+    ///
+    /// This is deliberately NOT called on connect/navigate — firing
+    /// `Runtime.enable` unconditionally is a well-known CDP-automation signal.
+    /// Instead, callers that want `Runtime.consoleAPICalled` events opt in here.
+    pub async fn ensure_runtime_enabled(&self) {
+        if !self.runtime_enabled.swap(true, Ordering::SeqCst) {
+            let _ = self.send_command("Runtime.enable", None).await;
+        }
+    }
+
+    /// Whether console-capture (`Runtime.enable`) has been opted into.
+    pub fn runtime_capture_enabled(&self) -> bool {
+        self.runtime_enabled.load(Ordering::SeqCst)
     }
 
     /// Clear all captured console messages.
@@ -593,6 +617,8 @@ impl CdpClient {
             frame_id: target_id,
             timeout: self.timeout,
             iframe_doc_object_id: None,
+            pool_index: None,
+            pool: None,
         })
     }
 
@@ -642,6 +668,8 @@ impl CdpClient {
             frame_id: target_id,
             timeout: self.timeout,
             iframe_doc_object_id: None,
+            pool_index: None,
+            pool: None,
         })
     }
 

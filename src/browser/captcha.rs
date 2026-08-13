@@ -29,6 +29,13 @@ pub enum CaptchaType {
     DataDome,
     /// FunCaptcha (legacy Arkose Labs integration).
     FunCaptcha,
+    /// Image / normal text CAPTCHA (also known as NormalCaptcha). The base64
+    /// image is carried on `CaptchaInfo.extra["body"]`.
+    ImageCaptcha,
+    /// GeeTest v3 (slide/puzzle/click challenge).
+    GeeTest,
+    /// GeeTest v4 (behavioral + puzzle challenge).
+    GeeTestV4,
 }
 
 impl CaptchaType {
@@ -43,6 +50,9 @@ impl CaptchaType {
             CaptchaType::ArkoseLabs => "ArkoseLabsTaskProxyless",
             CaptchaType::DataDome => "DataDomeSliderTask",
             CaptchaType::FunCaptcha => "FunCaptchaTaskProxyless",
+            CaptchaType::ImageCaptcha => "ImageToTextTask",
+            CaptchaType::GeeTest => "GeeTestTaskProxyless",
+            CaptchaType::GeeTestV4 => "GeeTestV4TaskProxyless",
         }
     }
 
@@ -56,6 +66,9 @@ impl CaptchaType {
             CaptchaType::ArkoseLabs => "token",
             CaptchaType::DataDome => "cookie",
             CaptchaType::FunCaptcha => "token",
+            CaptchaType::ImageCaptcha => "text",
+            CaptchaType::GeeTest => "challenge",
+            CaptchaType::GeeTestV4 => "pass_token",
         }
     }
 }
@@ -71,6 +84,9 @@ impl std::fmt::Display for CaptchaType {
             CaptchaType::ArkoseLabs => write!(f, "Arkose Labs"),
             CaptchaType::DataDome => write!(f, "DataDome"),
             CaptchaType::FunCaptcha => write!(f, "FunCaptcha"),
+            CaptchaType::ImageCaptcha => write!(f, "Image CAPTCHA"),
+            CaptchaType::GeeTest => write!(f, "GeeTest"),
+            CaptchaType::GeeTestV4 => write!(f, "GeeTest v4"),
         }
     }
 }
@@ -81,6 +97,10 @@ pub struct CaptchaInfo {
     pub captcha_type: CaptchaType,
     pub site_key: Option<String>,
     pub element_selector: String,
+    /// Solver-specific payload fields discovered during detection.
+    /// Used by image CAPTCHAs (`body`, `textInstructions`) and GeeTest v3/v4
+    /// (`gt`, `challenge`, `captchaId`). Merged into the solver task payload.
+    pub extra: Option<serde_json::Value>,
 }
 
 // ── CAPTCHA solver backends ─────────────────────────────────────────
@@ -99,6 +119,13 @@ pub enum CaptchaBackend {
     CapSolver,
     /// CapMonster — <https://api.capmonster.cloud>
     CapMonster,
+    /// DeathByCaptcha — <https://api.dbcapi.me> (in.php/res.php form protocol).
+    ///
+    /// Note: DeathByCaptcha natively authenticates with username+password and
+    /// returns plain-text responses; here it is treated as a 2Captcha-style
+    /// `/in.php`+`/res.php` backend using `api_key` as the account key so it
+    /// routes through the same code path.
+    DeathByCaptcha,
     /// Custom service URL using a 2Captcha-compatible API.
     Custom(String),
 }
@@ -111,6 +138,7 @@ impl CaptchaBackend {
             CaptchaBackend::AntiCaptcha => "https://api.anti-captcha.com",
             CaptchaBackend::CapSolver => "https://api.capsolver.com",
             CaptchaBackend::CapMonster => "https://api.capmonster.cloud",
+            CaptchaBackend::DeathByCaptcha => "https://api.dbcapi.me",
             CaptchaBackend::Custom(url) => url.as_str(),
         }
     }
@@ -118,7 +146,9 @@ impl CaptchaBackend {
     /// Return the path used to submit a new solve task.
     pub fn submit_path(&self) -> &str {
         match self {
-            CaptchaBackend::TwoCaptcha | CaptchaBackend::Custom(_) => "/in.php",
+            CaptchaBackend::TwoCaptcha
+            | CaptchaBackend::DeathByCaptcha
+            | CaptchaBackend::Custom(_) => "/in.php",
             CaptchaBackend::AntiCaptcha
             | CaptchaBackend::CapSolver
             | CaptchaBackend::CapMonster => "/createTask",
@@ -128,11 +158,19 @@ impl CaptchaBackend {
     /// Return the path used to poll for a solve result.
     pub fn result_path(&self) -> &str {
         match self {
-            CaptchaBackend::TwoCaptcha | CaptchaBackend::Custom(_) => "/res.php",
+            CaptchaBackend::TwoCaptcha
+            | CaptchaBackend::DeathByCaptcha
+            | CaptchaBackend::Custom(_) => "/res.php",
             CaptchaBackend::AntiCaptcha
             | CaptchaBackend::CapSolver
             | CaptchaBackend::CapMonster => "/getTaskResult",
         }
+    }
+
+    /// Whether this backend speaks the legacy 2Captcha `/in.php`+`/res.php`
+    /// form-encoded protocol (as opposed to the JSON `/createTask` task API).
+    pub fn uses_legacy_form_protocol(&self) -> bool {
+        self.submit_path() == "/in.php"
     }
 }
 
@@ -271,6 +309,7 @@ pub async fn detect_captcha(
         captcha_type,
         site_key,
         element_selector: selector,
+        extra: None,
     }))
 }
 
@@ -325,6 +364,17 @@ pub fn build_create_task_payload(
         "websiteURL": page_url,
     });
 
+    // Merge solver-specific payload fields discovered during detection:
+    // image CAPTCHAs -> `body`, `textInstructions`; GeeTest v3/v4 -> `gt`,
+    // `challenge`, `captchaId`.
+    if let Some(ref extra) = captcha.extra {
+        if let Some(obj) = extra.as_object() {
+            for (k, v) in obj {
+                task[k] = v.clone();
+            }
+        }
+    }
+
     if let Some(ref key) = captcha.site_key {
         task["websiteKey"] = json!(key);
     }
@@ -337,9 +387,12 @@ pub fn build_create_task_payload(
 
 /// Solve a CAPTCHA using an external 2Captcha-compatible service.
 ///
-/// 1. POSTs to `{service_url}/createTask` to submit the CAPTCHA.
-/// 2. Polls `{service_url}/getTaskResult` every `poll_interval` until solved.
-/// 3. Returns the solution token string.
+/// Routes through the configured `CaptchaBackend`'s `base_url()` +
+/// `submit_path()` + `result_path()`:
+/// - JSON `/createTask`+`/getTaskResult` backends (AntiCaptcha, CapSolver,
+///   CapMonster) use the task API.
+/// - Legacy `/in.php`+`/res.php` backends (TwoCaptcha, DeathByCaptcha, Custom)
+///   use the form-encoded protocol.
 ///
 /// This is a blocking (synchronous) function using `ureq`.
 pub fn solve_captcha(
@@ -347,13 +400,33 @@ pub fn solve_captcha(
     captcha: &CaptchaInfo,
     page_url: &str,
 ) -> Result<String, BrowserError> {
-    let create_url = format!("{}/createTask", config.service_url);
+    let base = config.backend.base_url();
+    let submit_path = config.backend.submit_path();
+    let result_path = config.backend.result_path();
+
+    if config.backend.uses_legacy_form_protocol() {
+        solve_captcha_legacy_form(config, captcha, page_url, base, submit_path, result_path)
+    } else {
+        solve_captcha_task_json(config, captcha, page_url, base, submit_path, result_path)
+    }
+}
+
+/// Solve via the JSON `/createTask`+`/getTaskResult` task API.
+fn solve_captcha_task_json(
+    config: &CaptchaSolverConfig,
+    captcha: &CaptchaInfo,
+    page_url: &str,
+    base: &str,
+    submit_path: &str,
+    result_path: &str,
+) -> Result<String, BrowserError> {
+    let create_url = format!("{}{}", base, submit_path);
     let payload = build_create_task_payload(config, captcha, page_url);
 
     // Step 1: Submit task
     let body: String = ureq::post(&create_url)
         .send_json(&payload)
-        .map_err(|e| BrowserError::CaptchaError(format!("failed to create solver task: {}", e)))?
+        .map_err(|e| BrowserError::CaptchaError(format!("failed to create solver task: {}\n{}", e, payload)))?
         .into_body()
         .read_to_string()
         .map_err(|e| BrowserError::CaptchaError(format!("failed to read create response: {}", e)))?;
@@ -379,7 +452,7 @@ pub fn solve_captcha(
         .ok_or_else(|| BrowserError::CaptchaError("no taskId in response".to_string()))?;
 
     // Step 2: Poll for result
-    let result_url = format!("{}/getTaskResult", config.service_url);
+    let result_url = format!("{}{}", base, result_path);
     let deadline = std::time::Instant::now() + config.timeout;
 
     loop {
@@ -428,6 +501,145 @@ pub fn solve_captcha(
                     ))
                 })?;
             return Ok(solution.to_string());
+        }
+    }
+}
+
+/// Solve via the legacy 2Captcha `/in.php`+`/res.php` form-encoded protocol.
+///
+/// Used by TwoCaptcha, DeathByCaptcha, and Custom endpoints. Builds a
+/// form-encoded payload from the solver task and polls `res.php` until a
+/// solution is returned.
+fn solve_captcha_legacy_form(
+    config: &CaptchaSolverConfig,
+    captcha: &CaptchaInfo,
+    page_url: &str,
+    base: &str,
+    submit_path: &str,
+    result_path: &str,
+) -> Result<String, BrowserError> {
+    let payload = build_create_task_payload(config, captcha, page_url);
+    let task_type = payload["task"]["type"].as_str().unwrap_or("");
+
+    // Map the solver task type to a 2Captcha `method`.
+    let method = if task_type == "ImageToTextTask" {
+        "base64"
+    } else if task_type.starts_with("Recaptcha") {
+        "userrecaptcha"
+    } else if task_type.starts_with("HCaptcha") {
+        "hcaptcha"
+    } else if task_type.starts_with("Turnstile") {
+        "turnstile"
+    } else {
+        // Generic/fallback method for token-style challenges.
+        "userrecaptcha"
+    };
+
+    // Build form fields from the task object.
+    let mut fields: Vec<(String, String)> = Vec::new();
+    fields.push(("key".to_string(), config.api_key.clone()));
+    fields.push(("method".to_string(), method.to_string()));
+    fields.push(("json".to_string(), "1".to_string()));
+
+    if let Some(task) = payload["task"].as_object() {
+        for (k, v) in task {
+            let val = v.as_str().unwrap_or("");
+            match k.as_str() {
+                "body" => fields.push(("body".to_string(), val.to_string())),
+                "textInstructions" => {
+                    fields.push(("textinstructions".to_string(), val.to_string()))
+                }
+                "websiteKey" => fields.push(("googlekey".to_string(), val.to_string())),
+                "websiteURL" => fields.push(("pageurl".to_string(), val.to_string())),
+                "gt" => fields.push(("gt".to_string(), val.to_string())),
+                "challenge" => fields.push(("challenge".to_string(), val.to_string())),
+                "captchaId" => fields.push(("captchaId".to_string(), val.to_string())),
+                _ => {}
+            }
+        }
+    }
+
+    // URL-encode form body.
+    let enc = |s: &str| urlencoding::encode(s).into_owned();
+    let form_body = fields
+        .iter()
+        .map(|(k, v)| format!("{}={}", k, enc(v)))
+        .collect::<Vec<_>>()
+        .join("&");
+
+    // Step 1: Submit task to /in.php.
+    let submit_url = format!("{}{}", base, submit_path);
+    let body: String = ureq::post(&submit_url)
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .send(form_body.as_bytes())
+        .map_err(|e| BrowserError::CaptchaError(format!("failed to create solver task: {}", e)))?
+        .into_body()
+        .read_to_string()
+        .map_err(|e| BrowserError::CaptchaError(format!("failed to read create response: {}", e)))?;
+
+    let resp: serde_json::Value = serde_json::from_str(&body)
+        .map_err(|e| BrowserError::CaptchaError(format!("failed to parse create response: {}", e)))?;
+
+    let status = resp.get("status").and_then(|v| v.as_i64()).unwrap_or(0);
+    if status != 1 {
+        let desc = resp
+            .get("error_text")
+            .and_then(|v| v.as_str())
+            .unwrap_or("unknown error");
+        return Err(BrowserError::CaptchaError(format!("solver API error: {}", desc)));
+    }
+
+    let task_id = resp
+        .get("request")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| BrowserError::CaptchaError("no task id in response".to_string()))?;
+
+    // Step 2: Poll /res.php until solved.
+    let deadline = std::time::Instant::now() + config.timeout;
+    loop {
+        std::thread::sleep(config.poll_interval);
+
+        if std::time::Instant::now() >= deadline {
+            return Err(BrowserError::CaptchaSolveTimeout);
+        }
+
+        let result_url = format!(
+            "{}?key={}&action=get&id={}&json=1",
+            format!("{}{}", base, result_path),
+            enc(&config.api_key),
+            enc(task_id)
+        );
+
+        let poll_body: String = ureq::get(&result_url)
+            .call()
+            .map_err(|e| {
+                BrowserError::CaptchaError(format!("failed to poll solver result: {}", e))
+            })?
+            .into_body()
+            .read_to_string()
+            .map_err(|e| {
+                BrowserError::CaptchaError(format!("failed to read poll response: {}", e))
+            })?;
+
+        let poll_resp: serde_json::Value = serde_json::from_str(&poll_body)
+            .map_err(|e| {
+                BrowserError::CaptchaError(format!("failed to parse poll response: {}", e))
+            })?;
+
+        let poll_status = poll_resp.get("status").and_then(|v| v.as_i64()).unwrap_or(0);
+        let request = poll_resp.get("request").and_then(|v| v.as_str()).unwrap_or("");
+
+        if poll_status == 1 {
+            return Ok(request.to_string());
+        }
+        if request == "CAPCHA_NOT_READY" {
+            continue;
+        }
+        if request.starts_with("ERROR") {
+            return Err(BrowserError::CaptchaError(format!(
+                "solver poll error: {}",
+                request
+            )));
         }
     }
 }
@@ -517,7 +729,8 @@ pub fn build_inject_js(captcha: &CaptchaInfo, solution: &str) -> String {
         CaptchaType::AwsWaf
         | CaptchaType::ArkoseLabs
         | CaptchaType::DataDome
-        | CaptchaType::FunCaptcha => {
+        | CaptchaType::FunCaptcha
+        | CaptchaType::ImageCaptcha => {
             format!(
                 r#"(function() {{
     // Generic token injection: set a hidden input if present.
@@ -525,6 +738,21 @@ pub fn build_inject_js(captcha: &CaptchaInfo, solution: &str) -> String {
     if (el) {{ el.value = "{}"; }}
 }})()"#,
                 escaped
+            )
+        }
+        // GeeTest v3/v4 — set the hidden challenge/validate/seccode inputs.
+        CaptchaType::GeeTest | CaptchaType::GeeTestV4 => {
+            format!(
+                r#"(function() {{
+    var names = ['geetest_challenge', 'geetest_validate', 'geetest_seccode'];
+    for (var i = 0; i < names.length; i++) {{
+        var el = document.querySelector('[name="' + names[i] + '"]');
+        if (el) {{ el.value = "{}"; }}
+    }}
+    var response = document.querySelector('[name="geetest_response"]');
+    if (response) {{ response.value = "{}"; }}
+}})()"#,
+                escaped, escaped
             )
         }
     }
@@ -657,9 +885,17 @@ fn build_manual_solve_check_js(captcha: &CaptchaInfo) -> String {
         CaptchaType::AwsWaf
         | CaptchaType::ArkoseLabs
         | CaptchaType::DataDome
-        | CaptchaType::FunCaptcha => {
+        | CaptchaType::FunCaptcha
+        | CaptchaType::ImageCaptcha => {
             r#"(function() {
                 var el = document.querySelector('[name="captcha-response"]');
+                return el !== null && el.value !== '';
+            })()"#
+                .to_string()
+        }
+        CaptchaType::GeeTest | CaptchaType::GeeTestV4 => {
+            r#"(function() {
+                var el = document.querySelector('[name="geetest_challenge"]');
                 return el !== null && el.value !== '';
             })()"#
                 .to_string()
@@ -736,6 +972,7 @@ mod tests {
             captcha_type: CaptchaType::ReCaptchaV2,
             site_key: Some("6LcXxxxxxxxxxxxxxxx".to_string()),
             element_selector: ".g-recaptcha".to_string(),
+            extra: None,
         };
 
         let payload = build_create_task_payload(&config, &captcha, "https://target.com/login");
@@ -753,6 +990,7 @@ mod tests {
             captcha_type: CaptchaType::HCaptcha,
             site_key: None,
             element_selector: "iframe[src*=\"hcaptcha\"]".to_string(),
+            extra: None,
         };
 
         let payload = build_create_task_payload(&config, &captcha, "https://example.com");
@@ -768,6 +1006,7 @@ mod tests {
             captcha_type: CaptchaType::Turnstile,
             site_key: Some("0x4AAAAAAA".to_string()),
             element_selector: ".cf-turnstile".to_string(),
+            extra: None,
         };
 
         let payload = build_create_task_payload(&config, &captcha, "https://target.com");
@@ -782,6 +1021,7 @@ mod tests {
             captcha_type: CaptchaType::ReCaptchaV2,
             site_key: Some("key".to_string()),
             element_selector: ".g-recaptcha".to_string(),
+            extra: None,
         };
 
         let js = build_inject_js(&captcha, "03AGdBq24...");
@@ -796,6 +1036,7 @@ mod tests {
             captcha_type: CaptchaType::HCaptcha,
             site_key: None,
             element_selector: ".h-captcha".to_string(),
+            extra: None,
         };
 
         let js = build_inject_js(&captcha, "P0_eyJ...");
@@ -809,6 +1050,7 @@ mod tests {
             captcha_type: CaptchaType::Turnstile,
             site_key: Some("0x4AAAA".to_string()),
             element_selector: ".cf-turnstile".to_string(),
+            extra: None,
         };
 
         let js = build_inject_js(&captcha, "0.abcdef...");
@@ -823,6 +1065,7 @@ mod tests {
             captcha_type: CaptchaType::ReCaptchaV2,
             site_key: None,
             element_selector: ".g-recaptcha".to_string(),
+            extra: None,
         };
 
         let js = build_inject_js(&captcha, "token\"with\\special");
@@ -835,6 +1078,7 @@ mod tests {
             captcha_type: CaptchaType::ReCaptchaV2,
             site_key: Some("6LcXyyy".to_string()),
             element_selector: ".g-recaptcha".to_string(),
+            extra: None,
         };
         assert!(info.site_key.is_some());
         assert_eq!(info.element_selector, ".g-recaptcha");
@@ -846,6 +1090,7 @@ mod tests {
             captcha_type: CaptchaType::HCaptcha,
             site_key: None,
             element_selector: "iframe[src*=\"hcaptcha\"]".to_string(),
+            extra: None,
         };
         assert!(info.site_key.is_none());
     }
@@ -856,6 +1101,7 @@ mod tests {
             captcha_type: CaptchaType::ReCaptchaV2,
             site_key: None,
             element_selector: ".g-recaptcha".to_string(),
+            extra: None,
         };
         let js = build_manual_solve_check_js(&captcha);
         assert!(js.contains("g-recaptcha-response"));
@@ -868,6 +1114,7 @@ mod tests {
             captcha_type: CaptchaType::HCaptcha,
             site_key: None,
             element_selector: ".h-captcha".to_string(),
+            extra: None,
         };
         let js = build_manual_solve_check_js(&captcha);
         assert!(js.contains("h-captcha-response"));
@@ -879,6 +1126,7 @@ mod tests {
             captcha_type: CaptchaType::Turnstile,
             site_key: None,
             element_selector: ".cf-turnstile".to_string(),
+            extra: None,
         };
         let js = build_manual_solve_check_js(&captcha);
         assert!(js.contains("cf-turnstile-response"));
@@ -924,10 +1172,88 @@ mod tests {
         assert_eq!(b.submit_path(), "/createTask");
         assert_eq!(b.result_path(), "/getTaskResult");
 
+        // DeathByCaptcha — api.dbcapi.me with in.php/res.php form protocol
+        let b = CaptchaBackend::DeathByCaptcha;
+        assert_eq!(b.base_url(), "https://api.dbcapi.me");
+        assert_eq!(b.submit_path(), "/in.php");
+        assert_eq!(b.result_path(), "/res.php");
+        assert!(b.uses_legacy_form_protocol());
+
         // Custom — uses 2Captcha-compatible paths
         let b = CaptchaBackend::Custom("https://my-solver.example.com".to_string());
         assert_eq!(b.base_url(), "https://my-solver.example.com");
         assert_eq!(b.submit_path(), "/in.php");
         assert_eq!(b.result_path(), "/res.php");
+        assert!(b.uses_legacy_form_protocol());
+
+        // JSON task backends do not use the legacy form protocol
+        assert!(!CaptchaBackend::CapSolver.uses_legacy_form_protocol());
+        assert!(!CaptchaBackend::AntiCaptcha.uses_legacy_form_protocol());
+    }
+
+    #[test]
+    fn test_new_captcha_type_task_types() {
+        assert_eq!(CaptchaType::ImageCaptcha.solver_task_type(), "ImageToTextTask");
+        assert_eq!(CaptchaType::GeeTest.solver_task_type(), "GeeTestTaskProxyless");
+        assert_eq!(
+            CaptchaType::GeeTestV4.solver_task_type(),
+            "GeeTestV4TaskProxyless"
+        );
+        assert_eq!(CaptchaType::ImageCaptcha.solution_field(), "text");
+        assert_eq!(CaptchaType::GeeTest.solution_field(), "challenge");
+        assert_eq!(CaptchaType::GeeTestV4.solution_field(), "pass_token");
+    }
+
+    #[test]
+    fn test_build_create_task_payload_image_captcha() {
+        let config = CaptchaSolverConfig::new("key", "https://solver.example.com");
+        let captcha = CaptchaInfo {
+            captcha_type: CaptchaType::ImageCaptcha,
+            site_key: None,
+            element_selector: ".captcha-image".to_string(),
+            extra: Some(serde_json::json!({
+                "body": "aGVsbG8gd29ybGQ=",
+                "textInstructions": "type the text"
+            })),
+        };
+
+        let payload = build_create_task_payload(&config, &captcha, "https://example.com");
+        assert_eq!(payload["task"]["type"], "ImageToTextTask");
+        assert_eq!(payload["task"]["body"], "aGVsbG8gd29ybGQ=");
+        assert_eq!(payload["task"]["textInstructions"], "type the text");
+    }
+
+    #[test]
+    fn test_build_create_task_payload_geetest() {
+        let config = CaptchaSolverConfig::new("key", "https://solver.example.com");
+        let captcha = CaptchaInfo {
+            captcha_type: CaptchaType::GeeTest,
+            site_key: None,
+            element_selector: ".geetest".to_string(),
+            extra: Some(serde_json::json!({
+                "gt": "gt-key",
+                "challenge": "challenge-value",
+                "captchaId": "captcha-1"
+            })),
+        };
+
+        let payload = build_create_task_payload(&config, &captcha, "https://example.com");
+        assert_eq!(payload["task"]["type"], "GeeTestTaskProxyless");
+        assert_eq!(payload["task"]["gt"], "gt-key");
+        assert_eq!(payload["task"]["challenge"], "challenge-value");
+        assert_eq!(payload["task"]["captchaId"], "captcha-1");
+    }
+
+    #[test]
+    fn test_inject_js_geetest() {
+        let captcha = CaptchaInfo {
+            captcha_type: CaptchaType::GeeTest,
+            site_key: None,
+            element_selector: ".geetest".to_string(),
+            extra: None,
+        };
+        let js = build_inject_js(&captcha, "validate-token");
+        assert!(js.contains("geetest_challenge"));
+        assert!(js.contains("geetest_response"));
     }
 }

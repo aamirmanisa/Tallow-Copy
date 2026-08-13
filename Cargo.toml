@@ -34,7 +34,7 @@ rusqlite = { version = "0.34", features = ["bundled"] }
 ml-kem = "0.2"
 kem = "0.3.0-pre.0"
 rand_core_06 = { package = "rand_core", version = "0.6", features = ["getrandom"] }
-tokio-tungstenite = { version = "0.26", features = ["native-tls"] }
+tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
 serde = { version = "1", features = ["derive"] }
 futures-util = "0.3"
 zip = "2"
@@ -118,7 +118,7 @@ kuznyechik = "0.8"
 cbc = "0.1"
 fast_rsync = "0.2.0"
 io-uring = { version = "0.7", optional = true }
-libc = { version = "0.2", optional = true }
+libc = "0.2"
 tallow-net = { path = "crates/tallow-net", default-features = false, features = ["onion"] }
 # tallow-daemon is a workspace member (binary crate, not a library dependency)
 mimalloc = { version = "0.1", default-features = false }
@@ -131,11 +131,16 @@ zeroize = { version = "1", features = ["derive"] }
 secrecy = "0.10"
 
 [features]
-default = []
+# `stealth-http` is enabled BY DEFAULT so a stock build uses the real
+# wreq/BoringSSL ClientHello impersonation instead of falling back to the
+# ureq/rustls path (whose rustls ClientHello is flagged by Akamai/Cloudflare).
+# To force the pure-rustls fallback, build with --no-default-features.
+# NOTE: enabling this requires `cmake` (BoringSSL via boring-sys2).
+default = ["stealth-http"]
 packet-capture = ["dep:pcap"]
 tor = []
 wireguard = []
-io-uring-backend = ["dep:io-uring", "dep:libc"]
+io-uring-backend = ["dep:io-uring"]
 stealth-http = ["dep:wreq", "dep:wreq-util"]
 
 [target.'cfg(windows)'.dependencies]

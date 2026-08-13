@@ -1,0 +1,51 @@
+name: IdeaBrowser Scripts Smoke
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main, master]
+    paths:
+      - "tallow-search/scripts/ideabrowser_http_parallel_full_export.py"
+      - "tallow-search/scripts/ideabrowser_postprocess_export.py"
+      - "tallow-search/scripts/ideabrowser_postprocess_pptx_helper.js"
+      - "tallow-search/scripts/run_ideabrowser_mega.ps1"
+      - "tallow-search/scripts/ci_smoke_ideabrowser.ps1"
+      - ".github/workflows/ideabrowser-scripts-smoke.yml"
+  push:
+    branches: [main, master]
+    paths:
+      - "tallow-search/scripts/ideabrowser_http_parallel_full_export.py"
+      - "tallow-search/scripts/ideabrowser_postprocess_export.py"
+      - "tallow-search/scripts/ideabrowser_postprocess_pptx_helper.js"
+      - "tallow-search/scripts/run_ideabrowser_mega.ps1"
+      - "tallow-search/scripts/ci_smoke_ideabrowser.ps1"
+      - ".github/workflows/ideabrowser-scripts-smoke.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    name: Script Syntax Smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Run ideabrowser smoke checks
+        shell: pwsh
+        run: ./tallow-search/scripts/ci_smoke_ideabrowser.ps1 -RepoRoot "$env:GITHUB_WORKSPACE"

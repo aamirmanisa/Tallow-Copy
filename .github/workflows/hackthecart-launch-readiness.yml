@@ -1,0 +1,133 @@
+name: HackTheCart Launch Readiness Checks
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "hackthecart/infra/compliance/verify_stripe_operational_readiness.ps1"
+      - "hackthecart/infra/compliance/verify_support_inbox_monitoring.ps1"
+      - "hackthecart/infra/compliance/verify_support_inbox_monitoring.sh"
+      - "hackthecart/infra/compliance/run_launch_readiness_suite.ps1"
+      - "hackthecart/infra/compliance/verify_counsel_review_signoffs_strict.ps1"
+      - "hackthecart/infra/compliance/verify_privacy_ops_readiness.ps1"
+      - "hackthecart/infra/compliance/verify_support_ops_live.ps1"
+      - "hackthecart/infra/compliance/verify_insurance_readiness.ps1"
+      - "hackthecart/infra/compliance/verify_signoff_readiness.ps1"
+      - "hackthecart/infra/compliance/verify_security_readiness.ps1"
+      - "hackthecart/infra/compliance/verify_backup_restore_evidence.ps1"
+      - "hackthecart/infra/compliance/verify_private_secret_audit_report.ps1"
+      - "hackthecart/infra/compliance/validate_processor_inventory.mjs"
+      - "hackthecart/legal/payments-readiness/**"
+      - "hackthecart/legal/counsel-review/**"
+      - "hackthecart/legal/privacy-ops/**"
+      - "hackthecart/legal/support-ops/**"
+      - "hackthecart/legal/insurance/**"
+      - "hackthecart/legal/signoff/**"
+      - "hackthecart/legal/external-blockers/**"
+      - "hackthecart/legal/launch-evidence/**"
+      - "hackthecart/legal/INBOX_ROUTING.md"
+      - "hackthecart/legal/SUPPORT_INBOX_MONITORING_RUNBOOK.md"
+      - "hackthecart/legal/DMCA_RUNBOOK.md"
+      - "hackthecart/legal/CEASE_AND_DESIST_RUNBOOK.md"
+      - "hackthecart/legal/MAP_TAKEDOWN_RUNBOOK.md"
+      - "hackthecart/legal/SECURITY_ONCALL_ROTATION.md"
+      - "hackthecart/legal/ACCEPTABLE_USE.md"
+      - "hackthecart/legal/PRIVACY_POLICY.md"
+      - "hackthecart/legal/processor_inventory.json"
+      - "hackthecart/legal/processor_inventory.schema.json"
+      - "hackthecart/legal/launch-evidence/scripts/Generate-LaunchEvidenceStatusBoard.ps1"
+      - "hackthecart/legal/launch-evidence/launch_evidence_manifest.json"
+      - "hackthecart/web/src/pages/privacy.astro"
+      - ".github/workflows/hackthecart-launch-readiness.yml"
+  pull_request:
+    paths:
+      - "hackthecart/infra/compliance/verify_stripe_operational_readiness.ps1"
+      - "hackthecart/infra/compliance/verify_support_inbox_monitoring.ps1"
+      - "hackthecart/infra/compliance/verify_support_inbox_monitoring.sh"
+      - "hackthecart/infra/compliance/run_launch_readiness_suite.ps1"
+      - "hackthecart/infra/compliance/verify_counsel_review_signoffs_strict.ps1"
+      - "hackthecart/infra/compliance/verify_privacy_ops_readiness.ps1"
+      - "hackthecart/infra/compliance/verify_support_ops_live.ps1"
+      - "hackthecart/infra/compliance/verify_insurance_readiness.ps1"
+      - "hackthecart/infra/compliance/verify_signoff_readiness.ps1"
+      - "hackthecart/infra/compliance/verify_security_readiness.ps1"
+      - "hackthecart/infra/compliance/verify_backup_restore_evidence.ps1"
+      - "hackthecart/infra/compliance/verify_private_secret_audit_report.ps1"
+      - "hackthecart/infra/compliance/validate_processor_inventory.mjs"
+      - "hackthecart/legal/payments-readiness/**"
+      - "hackthecart/legal/counsel-review/**"
+      - "hackthecart/legal/privacy-ops/**"
+      - "hackthecart/legal/support-ops/**"
+      - "hackthecart/legal/insurance/**"
+      - "hackthecart/legal/signoff/**"
+      - "hackthecart/legal/external-blockers/**"
+      - "hackthecart/legal/launch-evidence/**"
+      - "hackthecart/legal/INBOX_ROUTING.md"
+      - "hackthecart/legal/SUPPORT_INBOX_MONITORING_RUNBOOK.md"
+      - "hackthecart/legal/DMCA_RUNBOOK.md"
+      - "hackthecart/legal/CEASE_AND_DESIST_RUNBOOK.md"
+      - "hackthecart/legal/MAP_TAKEDOWN_RUNBOOK.md"
+      - "hackthecart/legal/SECURITY_ONCALL_ROTATION.md"
+      - "hackthecart/legal/ACCEPTABLE_USE.md"
+      - "hackthecart/legal/PRIVACY_POLICY.md"
+      - "hackthecart/legal/processor_inventory.json"
+      - "hackthecart/legal/processor_inventory.schema.json"
+      - "hackthecart/legal/launch-evidence/scripts/Generate-LaunchEvidenceStatusBoard.ps1"
+      - "hackthecart/legal/launch-evidence/launch_evidence_manifest.json"
+      - "hackthecart/web/src/pages/privacy.astro"
+      - ".github/workflows/hackthecart-launch-readiness.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hackthecart-launch-readiness-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  launch-readiness-strict-suite:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run strict launch readiness suite (non-blocking)
+        run: |
+          $suiteDir = Join-Path $PWD "hackthecart/legal/launch-evidence/generated/suites/ci-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          New-Item -ItemType Directory -Force -Path $suiteDir | Out-Null
+
+          ./hackthecart/infra/compliance/run_launch_readiness_suite.ps1 `
+            -RootDir . `
+            -OutputDir $suiteDir
+
+      - name: Refresh launch evidence board from strict suite
+        run: |
+          $suiteDir = Join-Path $PWD "hackthecart/legal/launch-evidence/generated/suites/ci-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $suiteJson = Join-Path $suiteDir "launch_readiness_suite.json"
+
+          ./hackthecart/legal/launch-evidence/scripts/Generate-LaunchEvidenceStatusBoard.ps1 `
+            -ManifestPath "hackthecart/legal/launch-evidence/launch_evidence_manifest.json" `
+            -OutputPath "hackthecart/legal/launch-evidence/generated/LAUNCH_EVIDENCE_STATUS_BOARD.md" `
+            -SuiteReportPath $suiteJson `
+            -RefreshManifest
+
+      - name: Upload launch readiness suite artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hackthecart-launch-readiness-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            hackthecart/legal/launch-evidence/launch_evidence_manifest.json
+            hackthecart/legal/launch-evidence/generated/LAUNCH_EVIDENCE_STATUS_BOARD.md
+            hackthecart/legal/launch-evidence/generated/suites/**
+            hackthecart/legal/audit-reports/private-secret/**
+            hackthecart/legal/payments-readiness/checks/**
+            hackthecart/legal/privacy-ops/checks/**
+            hackthecart/legal/support-ops/checks/**
+            hackthecart/legal/insurance/checks/**
+            hackthecart/legal/signoff/checks/**
+            hackthecart/infra/security-readiness/checks/**
+          if-no-files-found: warn
