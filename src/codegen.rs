@@ -75,6 +75,15 @@ impl LLType {
 
 // ── Function Signature ──────────────────────────────────────────────────────
 
+/// Compile-time value of a constant expression during collection
+/// (`const X = 1 + 2 * 3`, `const FLAG = 1 < 2`, etc.).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ConstEvalValue {
+    Int(i128),
+    Float(f64),
+    Bool(bool),
+}
+
 #[derive(Debug, Clone)]
 struct FnSig {
     params: Vec<(String, LLType)>,
@@ -1476,146 +1485,181 @@ void tallow_async_runtime_shutdown(void) {
             })
             .collect();
 
+        // Accumulates compile-time values of constants already collected so a
+        // later `const` may reference an earlier one (e.g. `const B = A + 1`).
+        let mut folded: HashMap<String, ConstEvalValue> = HashMap::new();
+
         for (name, kind) in const_data {
-            match &kind {
-                ExprKind::IntLit(n) => {
+            // String constants are interned as globals (not foldable numerics).
+            if let ExprKind::StringLit(s) = &kind {
+                let global = self.intern_string(s);
+                self.constants.insert(name, (global, LLType::I8Ptr));
+                continue;
+            }
+
+            // Recursive compile-time constant folding of numeric / boolean
+            // expressions: `const X = 1 + 2 * 3`, `const FLAG = 1 < 2`,
+            // unary negation, and references to earlier constants.
+            match Self::const_eval(&kind, &folded) {
+                Some(ConstEvalValue::Int(n)) => {
+                    folded.insert(name.clone(), ConstEvalValue::Int(n));
                     self.constants.insert(name, (format!("{n}"), LLType::I64));
                 }
-                ExprKind::FloatLit(n) => {
-                    let bits = n.to_bits();
+                Some(ConstEvalValue::Float(f)) => {
+                    folded.insert(name.clone(), ConstEvalValue::Float(f));
                     self.constants
-                        .insert(name, (format!("0x{bits:016X}"), LLType::F64));
+                        .insert(name, (format!("0x{:016X}", f.to_bits()), LLType::F64));
                 }
-                ExprKind::BoolLit(b) => {
-                    self.constants
-                        .insert(name, (if *b { "1".into() } else { "0".into() }, LLType::I1));
+                Some(ConstEvalValue::Bool(b)) => {
+                    folded.insert(name.clone(), ConstEvalValue::Bool(b));
+                    self.constants.insert(
+                        name,
+                        (if b { "1".into() } else { "0".into() }, LLType::I1),
+                    );
                 }
-                ExprKind::StringLit(s) => {
-                    let global = self.intern_string(s);
-                    self.constants.insert(name, (global, LLType::I8Ptr));
-                }
-                ExprKind::Binary { op, left, right } => {
-                    // Compile-time constant folding for binary ops on literals
-                    if let Some((val, ty)) = Self::const_fold_binary(op, &left.kind, &right.kind) {
-                        self.constants.insert(name, (val, ty));
+                None => {
+                    // Not a compile-time-foldable numeric expression.
+                    if let ExprKind::Call { .. } = &kind {
+                        // Function-call const init: emit a global + initializer function
+                        let global_name = format!("@__const_{name}");
+                        self.globals.push_str(&format!(
+                            "{global_name} = global i64 0
+"
+                        ));
+                        let init_fn_name = format!("__init_const_{name}");
+                        self.const_init_fns.push(init_fn_name);
+                        // The constant references the global; actual init happens in __tallow_entry
+                        self.constants.insert(name, (global_name, LLType::I64));
                     } else {
+                        // Non-foldable initializer — warn honestly rather than
+                        // silently emitting a wrong value.
                         eprintln!(
-                            "[codegen] warning: const '{}' has non-foldable binary expression, defaulting to 0",
+                            "[codegen] warning: const '{}' has non-foldable initializer, defaulting to 0",
                             name
                         );
                         self.constants.insert(name, ("0".into(), LLType::I64));
                     }
                 }
-                ExprKind::Call { .. } => {
-                    // Function-call const init: emit a global + initializer function
-                    let global_name = format!("@__const_{name}");
-                    self.globals.push_str(&format!(
-                        "{global_name} = global i64 0
-"
-                    ));
-                    let init_fn_name = format!("__init_const_{name}");
-                    self.const_init_fns.push(init_fn_name);
-                    // The constant references the global; actual init happens in __tallow_entry
-                    self.constants.insert(name, (global_name, LLType::I64));
-                }
-                _ => {
-                    // Non-literal, non-binary, non-call const — emit warning and default to 0
-                    eprintln!(
-                        "[codegen] warning: const '{}' has non-literal initializer, defaulting to 0",
-                        name
-                    );
-                    self.constants.insert(name, ("0".into(), LLType::I64));
-                }
             }
         }
     }
 
-    /// Compile-time constant folder for binary operations on literal operands.
-    fn const_fold_binary(
-        op: &BinOp,
-        left: &ExprKind,
-        right: &ExprKind,
-    ) -> Option<(String, LLType)> {
-        // Integer folding
-        if let (ExprKind::IntLit(l), ExprKind::IntLit(r)) = (left, right) {
-            let result = match op {
-                BinOp::Add => l.checked_add(*r)?,
-                BinOp::Sub => l.checked_sub(*r)?,
-                BinOp::Mul => l.checked_mul(*r)?,
+    /// Recursively evaluate a constant expression to a compile-time value.
+    /// Supports numeric/boolean literals, nested binary arithmetic,
+    /// comparisons, unary operators, and references to previously-folded
+    /// constants.
+    fn const_eval(
+        kind: &ExprKind,
+        consts: &HashMap<String, ConstEvalValue>,
+    ) -> Option<ConstEvalValue> {
+        match kind {
+            ExprKind::IntLit(n) => Some(ConstEvalValue::Int(*n)),
+            ExprKind::FloatLit(f) => Some(ConstEvalValue::Float(*f)),
+            ExprKind::BoolLit(b) => Some(ConstEvalValue::Bool(*b)),
+            ExprKind::Ident(name) => consts.get(name).copied(),
+            ExprKind::Binary { op, left, right } => {
+                let l = Self::const_eval(&left.kind, consts)?;
+                let r = Self::const_eval(&right.kind, consts)?;
+                Self::const_fold_value(*op, l, r)
+            }
+            ExprKind::Unary { op, operand } => {
+                let v = Self::const_eval(&operand.kind, consts)?;
+                Self::const_fold_unary(*op, v)
+            }
+            _ => None,
+        }
+    }
+
+    /// Apply a binary operator to two constant values, promoting int↔float.
+    fn const_fold_value(
+        op: BinOp,
+        l: ConstEvalValue,
+        r: ConstEvalValue,
+    ) -> Option<ConstEvalValue> {
+        // Boolean logic / equality.
+        if let (ConstEvalValue::Bool(a), ConstEvalValue::Bool(b)) = (l, r) {
+            return match op {
+                BinOp::And => Some(ConstEvalValue::Bool(a && b)),
+                BinOp::Or => Some(ConstEvalValue::Bool(a || b)),
+                BinOp::Eq => Some(ConstEvalValue::Bool(a == b)),
+                BinOp::Neq => Some(ConstEvalValue::Bool(a != b)),
+                _ => None,
+            };
+        }
+        // Integer-only arithmetic, bitwise, and comparison operators.
+        if let (ConstEvalValue::Int(a), ConstEvalValue::Int(b)) = (l, r) {
+            let int_result: Option<i128> = match op {
+                BinOp::Add => a.checked_add(b),
+                BinOp::Sub => a.checked_sub(b),
+                BinOp::Mul => a.checked_mul(b),
                 BinOp::Div => {
-                    if *r == 0 {
-                        return None;
+                    if b == 0 {
+                        None
+                    } else {
+                        a.checked_div(b)
                     }
-                    l.checked_div(*r)?
                 }
                 BinOp::Mod => {
-                    if *r == 0 {
-                        return None;
+                    if b == 0 {
+                        None
+                    } else {
+                        a.checked_rem(b)
                     }
-                    l.checked_rem(*r)?
                 }
-                BinOp::BitAnd => *l & *r,
-                BinOp::BitOr => *l | *r,
-                BinOp::BitXor => *l ^ *r,
-                BinOp::Shl => l.checked_shl((*r).try_into().ok()?)?,
-                BinOp::Shr => l.checked_shr((*r).try_into().ok()?)?,
-                _ => return None,
+                BinOp::BitAnd => Some(a & b),
+                BinOp::BitOr => Some(a | b),
+                BinOp::BitXor => Some(a ^ b),
+                BinOp::Shl => a.checked_shl(b.try_into().ok()?),
+                BinOp::Shr => a.checked_shr(b.try_into().ok()?),
+                BinOp::Pow => a.checked_pow(b.try_into().ok()?),
+                BinOp::Eq => return Some(ConstEvalValue::Bool(a == b)),
+                BinOp::Neq => return Some(ConstEvalValue::Bool(a != b)),
+                BinOp::Lt => return Some(ConstEvalValue::Bool(a < b)),
+                BinOp::Gt => return Some(ConstEvalValue::Bool(a > b)),
+                BinOp::Lte => return Some(ConstEvalValue::Bool(a <= b)),
+                BinOp::Gte => return Some(ConstEvalValue::Bool(a >= b)),
+                BinOp::And | BinOp::Or | BinOp::Range => None,
             };
-            return Some((format!("{result}"), LLType::I64));
+            return int_result.map(ConstEvalValue::Int);
         }
-        // Float folding
-        if let (ExprKind::FloatLit(l), ExprKind::FloatLit(r)) = (left, right) {
-            let result = match op {
-                BinOp::Add => l + r,
-                BinOp::Sub => l - r,
-                BinOp::Mul => l * r,
-                BinOp::Div => {
-                    if *r == 0.0 {
-                        return None;
-                    }
-                    l / r
+        // Any float operand → promote both to f64.
+        let (a, b) = match (l, r) {
+            (ConstEvalValue::Float(a), ConstEvalValue::Float(b)) => (a, b),
+            (ConstEvalValue::Float(a), ConstEvalValue::Int(b)) => (a, b as f64),
+            (ConstEvalValue::Int(a), ConstEvalValue::Float(b)) => (a as f64, b),
+            (ConstEvalValue::Int(a), ConstEvalValue::Int(b)) => (a as f64, b as f64),
+            _ => return None,
+        };
+        let float_result: Option<f64> = match op {
+            BinOp::Add => Some(a + b),
+            BinOp::Sub => Some(a - b),
+            BinOp::Mul => Some(a * b),
+            BinOp::Div => {
+                if b == 0.0 {
+                    None
+                } else {
+                    Some(a / b)
                 }
-                _ => return None,
-            };
-            let bits = result.to_bits();
-            return Some((format!("0x{bits:016X}"), LLType::F64));
-        }
-        // Mixed int/float folding
-        match (left, right) {
-            (ExprKind::IntLit(l), ExprKind::FloatLit(r)) => {
-                let lf = *l as f64;
-                let result = match op {
-                    BinOp::Add => lf + r,
-                    BinOp::Sub => lf - r,
-                    BinOp::Mul => lf * r,
-                    BinOp::Div => {
-                        if *r == 0.0 {
-                            return None;
-                        }
-                        lf / r
-                    }
-                    _ => return None,
-                };
-                let bits = result.to_bits();
-                Some((format!("0x{bits:016X}"), LLType::F64))
             }
-            (ExprKind::FloatLit(l), ExprKind::IntLit(r)) => {
-                let rf = *r as f64;
-                let result = match op {
-                    BinOp::Add => l + rf,
-                    BinOp::Sub => l - rf,
-                    BinOp::Mul => l * rf,
-                    BinOp::Div => {
-                        if rf == 0.0 {
-                            return None;
-                        }
-                        l / rf
-                    }
-                    _ => return None,
-                };
-                let bits = result.to_bits();
-                Some((format!("0x{bits:016X}"), LLType::F64))
-            }
+            BinOp::Pow => Some(a.powf(b)),
+            BinOp::Eq => return Some(ConstEvalValue::Bool(a == b)),
+            BinOp::Neq => return Some(ConstEvalValue::Bool(a != b)),
+            BinOp::Lt => return Some(ConstEvalValue::Bool(a < b)),
+            BinOp::Gt => return Some(ConstEvalValue::Bool(a > b)),
+            BinOp::Lte => return Some(ConstEvalValue::Bool(a <= b)),
+            BinOp::Gte => return Some(ConstEvalValue::Bool(a >= b)),
+            _ => None,
+        };
+        float_result.map(ConstEvalValue::Float)
+    }
+
+    /// Apply a unary operator to a constant value.
+    fn const_fold_unary(op: UnOp, v: ConstEvalValue) -> Option<ConstEvalValue> {
+        match (op, v) {
+            (UnOp::Neg, ConstEvalValue::Int(n)) => n.checked_neg().map(ConstEvalValue::Int),
+            (UnOp::Neg, ConstEvalValue::Float(f)) => Some(ConstEvalValue::Float(-f)),
+            (UnOp::Not, ConstEvalValue::Bool(b)) => Some(ConstEvalValue::Bool(!b)),
+            (UnOp::BitNot, ConstEvalValue::Int(n)) => Some(ConstEvalValue::Int(!n)),
             _ => None,
         }
     }

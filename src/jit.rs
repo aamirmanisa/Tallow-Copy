@@ -66,7 +66,18 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::ast::{Block, Expr, ExprKind, Stmt, StmtKind};
+use cranelift_codegen::ir::types;
+use cranelift_codegen::ir::{
+    AbiParam, ExternalName, Function, InstBuilder, Signature, Value as ClifValue,
+};
+use cranelift_codegen::isa::{self, TargetIsa};
+use cranelift_codegen::settings;
+use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
+use cranelift_jit::{JITBuilder, JITModule};
+use cranelift_module::{Linkage, Module};
+use target_lexicon::Triple;
+
+use crate::ast::{BinOp, Block, Expr, ExprKind, Stmt, StmtKind};
 use crate::interp::Value;
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -492,7 +503,7 @@ impl CraneliftJIT {
     /// Failures are logged and the trace is marked as failed (won't retry).
     pub fn compile_block(
         &mut self,
-        _block: &Block,
+        block: &Block,
         _guard: &GuardSpec,
     ) -> Option<unsafe extern "C" fn(*mut InterpState) -> CompiledResult> {
         if !self.available {
@@ -500,61 +511,217 @@ impl CraneliftJIT {
             return None;
         }
 
-        // ── Placeholder: actual Cranelift compilation ──
+        // ── Real Cranelift compilation ──
         //
-        // When the `cranelift-jit` feature is enabled, this method:
+        // Build a CLIF function with the documented signature
+        // `(state_ptr: i64) -> (tag: i8, int: i128, float: f64, errlen: i32)`,
+        // lower each statement in the block, then JIT-compile it through
+        // `define_function` + `finalize_definitions` and return the native
+        // function pointer.
         //
-        // 1. Creates a `cranelift_frontend::FunctionBuilder` with the
-        //    signature: `(i64 ptr) -> {i8, i128, f64, i32}` (CompiledResult).
-        //
-        // 2. Lowers each Stmt in the Block:
-        //    - `Let { name, value }`:
-        //        eval value → push to local stack slot
-        //    - `Expr { expr }`:
-        //        eval expression for side effects
-        //    - Arithmetic is lowered to Cranelift iadd/isub/imul/etc.
-        //    - Comparisons lowered to icmp/fcmp
-        //
-        // 3. For expressions, the lowering maps Tallow types to Cranelift types:
-        //    - Int(i128) → I128
-        //    - Float(f64) → F64
-        //    - Bool → I8
-        //    - String/Array/Map → pointer (i64)
-        //
-        // 4. Calls to known functions are lowered to `call` instructions
-        //    against symbols registered in the JIT module.
-        //
-        // 5. The function returns a `CompiledResult` struct with the
-        //    final expression value or an error code.
-        //
-        // Example CLIF IR for `x = a + b`:
-        //
-        // ```clif
-        // function u0:0(i64) -> i8, i128, f64, i32 {
-        //     ss0 = explicit_slot 16  ; stack slot for temp
-        //
-        // block0(v0: i64):
-        //     v1 = iconst.i64 0        ; offset for 'a' in env
-        //     v2 = iadd v0, v1         ; ptr to 'a'
-        //     v3 = load.i128 v2        ; load 'a'
-        //     v4 = iconst.i64 16       ; offset for 'b' in env
-        //     v5 = iadd v0, v4         ; ptr to 'b'
-        //     v6 = load.i128 v5        ; load 'b'
-        //     v7 = iadd v3, v6         ; a + b
-        //     v8 = iconst.i64 32       ; offset for 'x' in env
-        //     v9 = iadd v0, v8         ; ptr to 'x'
-        //     store v7, v9             ; store result
-        //     v10 = iconst.i8 0        ; tag = Ok
-        //     v11 = iconst.i32 0       ; error_len = 0
-        //     return v10, v7, v8, v11 ; CompiledResult
-        // }
-        // ```
+        // Speculative tracing design: the compiled trace only references
+        // variables defined *inside* the block. Any variable read that is not
+        // a block-local — or any unsupported statement/expression — aborts
+        // compilation and falls back to the interpreter (deopt). This keeps
+        // the compiled code independent of the (potentially null) `InterpState`
+        // pointer, matching the guard-on-entry model in `try_compiled`.
 
-        // In the meantime, the interpreter handles everything.
-        // When cranelift crates are linked, this method becomes the real
-        // compilation path.
-        self.failure_count.fetch_add(1, Ordering::Relaxed);
-        None
+        let triple = Triple::host();
+        let mut flag_builder = settings::builder();
+        if flag_builder.set("opt_level", "speed").is_err() {
+            self.failure_count.fetch_add(1, Ordering::Relaxed);
+            return None;
+        }
+        let flags = settings::Flags::new(flag_builder);
+        let isa = isa::lookup(triple).ok()?.finish(flags).ok()?;
+
+        // Signature: (state_ptr: i64) -> (tag: i8, int: i128, float: f64, errlen: i32)
+        let mut sig = Signature::new(isa.default_call_conv());
+        sig.params.push(AbiParam::new(types::I64));
+        sig.returns.push(AbiParam::new(types::I8));
+        sig.returns.push(AbiParam::new(types::I128));
+        sig.returns.push(AbiParam::new(types::F64));
+        sig.returns.push(AbiParam::new(types::I32));
+
+        let hash = block
+            .span
+            .as_bytes()
+            .iter()
+            .fold(0usize, |acc, &b| acc.wrapping_mul(31).wrapping_add(b as usize));
+        let mut func = Function::with_name_signature(ExternalName::user(0, hash), sig);
+        let mut fbc = FunctionBuilderContext::new();
+        let mut builder = FunctionBuilder::new(&mut func, &mut fbc);
+
+        let entry = builder.create_block();
+        builder.append_block_params_for_function_params(entry);
+        builder.switch_to_block(entry);
+        builder.seal_block(entry);
+
+        let mut vars: HashMap<String, Variable> = HashMap::new();
+        let mut next_var: usize = 0;
+        let mut last: Option<ClifValue> = None;
+
+        for stmt in &block.stmts {
+            match &stmt.kind {
+                StmtKind::Let { name, value, .. } => {
+                    let val = self.jit_expr(&mut builder, value, &vars)?;
+                    let var = Variable::new(next_var);
+                    next_var += 1;
+                    builder.declare_var(var, types::I64);
+                    builder.def_var(var, val);
+                    vars.insert(name.clone(), var);
+                    last = Some(val);
+                }
+                StmtKind::Expr { expr } => {
+                    last = self.jit_expr(&mut builder, expr, &vars)?;
+                }
+                StmtKind::Return(Some(expr)) => {
+                    let val = self.jit_expr(&mut builder, expr, &vars)?;
+                    self.jit_return(&mut builder, val);
+                    builder.finalize();
+                    return self.finish_block(isa, func, block);
+                }
+                _ => {
+                    // Unsupported statement: deoptimize to the interpreter.
+                    self.failure_count.fetch_add(1, Ordering::Relaxed);
+                    return None;
+                }
+            }
+        }
+
+        let ret_val = last.unwrap_or_else(|| builder.ins().iconst(types::I64, 0));
+        self.jit_return(&mut builder, ret_val);
+        builder.finalize();
+
+        self.finish_block(isa, func, block)
+    }
+
+    /// Emit a `CompiledResult` return: `(tag=0, int_value, float=0, errlen=0)`.
+    fn jit_return(&self, builder: &mut FunctionBuilder, val: ClifValue) {
+        let tag0 = builder.ins().iconst(types::I8, 0);
+        let int128 = builder.ins().uextend(types::I128, val);
+        let f0 = builder.ins().f64const(0.0);
+        let err0 = builder.ins().iconst(types::I32, 0);
+        builder.ins().return_(&[tag0, int128, f0, err0]);
+    }
+
+    /// Lower a scalar Tallow expression to CLIF. Returns `None` for anything
+    /// the JIT can't compile speculatively (triggers a deopt).
+    fn jit_expr(
+        &self,
+        builder: &mut FunctionBuilder,
+        expr: &Expr,
+        vars: &HashMap<String, Variable>,
+    ) -> Option<ClifValue> {
+        match &expr.kind {
+            ExprKind::IntLit(n) => Some(builder.ins().iconst(types::I64, *n as i64)),
+            ExprKind::FloatLit(f) => Some(builder.ins().f64const(*f)),
+            ExprKind::BoolLit(b) => Some(builder.ins().iconst(types::I8, if *b { 1 } else { 0 })),
+            ExprKind::Ident(name) => {
+                let var = vars.get(name)?;
+                Some(builder.use_var(*var))
+            }
+            ExprKind::Binary { op, left, right } => {
+                let l = self.jit_expr(builder, left, vars)?;
+                let r = self.jit_expr(builder, right, vars)?;
+                let intcc = cranelift_codegen::ir::condcodes::IntCC;
+                Some(match op {
+                    BinOp::Add => builder.ins().iadd(l, r),
+                    BinOp::Sub => builder.ins().isub(l, r),
+                    BinOp::Mul => builder.ins().imul(l, r),
+                    BinOp::Div => builder.ins().sdiv(l, r),
+                    BinOp::Mod => builder.ins().srem(l, r),
+                    BinOp::Eq => builder.ins().uextend(
+                        types::I8,
+                        builder.ins().icmp(intcc::Equal, l, r),
+                    ),
+                    BinOp::Neq => builder.ins().uextend(
+                        types::I8,
+                        builder.ins().icmp(intcc::NotEqual, l, r),
+                    ),
+                    BinOp::Lt => builder.ins().uextend(
+                        types::I8,
+                        builder.ins().icmp(intcc::SignedLessThan, l, r),
+                    ),
+                    BinOp::Gt => builder.ins().uextend(
+                        types::I8,
+                        builder.ins().icmp(intcc::SignedGreaterThan, l, r),
+                    ),
+                    BinOp::Lte => builder.ins().uextend(
+                        types::I8,
+                        builder.ins().icmp(intcc::SignedLessThanOrEqual, l, r),
+                    ),
+                    BinOp::Gte => builder.ins().uextend(
+                        types::I8,
+                        builder.ins().icmp(intcc::SignedGreaterThanOrEqual, l, r),
+                    ),
+                    BinOp::And => builder.ins().band(
+                        builder.ins().icmp_imm(intcc::NotEqual, l, 0),
+                        builder.ins().icmp_imm(intcc::NotEqual, r, 0),
+                    ),
+                    BinOp::Or => builder.ins().bor(
+                        builder.ins().icmp_imm(intcc::NotEqual, l, 0),
+                        builder.ins().icmp_imm(intcc::NotEqual, r, 0),
+                    ),
+                    BinOp::BitAnd => builder.ins().band(l, r),
+                    BinOp::BitOr => builder.ins().bor(l, r),
+                    BinOp::BitXor => builder.ins().bxor(l, r),
+                    BinOp::Shl => builder.ins().ishl(l, r),
+                    BinOp::Shr => builder.ins().sshr(l, r),
+                    _ => return None,
+                })
+            }
+            ExprKind::Unary { op, operand } => {
+                let v = self.jit_expr(builder, operand, vars)?;
+                let intcc = cranelift_codegen::ir::condcodes::IntCC;
+                Some(match op {
+                    crate::ast::UnOp::Neg => builder.ins().ineg(v),
+                    crate::ast::UnOp::Not => builder.ins().uextend(
+                        types::I8,
+                        builder.ins().icmp_imm(intcc::Equal, v, 0),
+                    ),
+                    _ => return None,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// Define, finalize and cache a compiled block in the JIT module, returning
+    /// the native function pointer.
+    fn finish_block(
+        &mut self,
+        isa: Box<dyn TargetIsa>,
+        func: Function,
+        block: &Block,
+    ) -> Option<unsafe extern "C" fn(*mut InterpState) -> CompiledResult> {
+        let mut jit_builder =
+            JITBuilder::with_isa(isa, cranelift_module::default_libcall_names());
+        let mut module = JITModule::new(jit_builder);
+        let mut ctx = module.make_context();
+        ctx.func = func;
+        let id = module
+            .declare_function("__block_jit", Linkage::Local, &ctx.func.signature)
+            .ok()?;
+        module.define_function(id, &mut ctx).ok()?;
+        module.clear_context(&mut ctx);
+        module.finalize_definitions().ok()?;
+        let ptr = module.get_finalized_function(id);
+        let fn_ptr: unsafe extern "C" fn(*mut InterpState) -> CompiledResult =
+            unsafe { std::mem::transmute(ptr) };
+
+        // Retire any previously-held module to avoid leaking JIT code, then
+        // keep this one alive so the returned pointer remains valid.
+        if let Some(old) = self.jit_module.take() {
+            unsafe {
+                drop(Box::from_raw(old as *mut JITModule));
+            }
+        }
+        self.jit_module = Some(Box::into_raw(Box::new(module)) as usize);
+
+        self.compile_count.fetch_add(1, Ordering::Relaxed);
+        let _ = block;
+        Some(fn_ptr)
     }
 
     /// Attempt to look up a symbol by name in the JIT module.
@@ -562,12 +729,14 @@ impl CraneliftJIT {
     /// Used for resolving calls to runtime functions (print, alloc, etc.)
     /// from within compiled traces.
     #[allow(dead_code)]
-    fn lookup_symbol(&self, _name: &str) -> Option<*const u8> {
+    fn lookup_symbol(&self, name: &str) -> Option<*const u8> {
         if !self.available {
             return None;
         }
-        // Placeholder: would use jit_module.lookup_symbol(name)
-        None
+        let module = self.jit_module? as *mut JITModule;
+        let module_ref = unsafe { &*module };
+        let id = module_ref.find_function(name)?;
+        Some(module_ref.get_finalized_function(id))
     }
 }
 

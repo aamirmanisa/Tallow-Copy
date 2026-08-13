@@ -8,7 +8,7 @@
 //! - W2002: classical algorithm used where PQC alternative exists
 
 use crate::ast::*;
-use crate::error::Diagnostics;
+use crate::error::{Diagnostic, Diagnostics};
 
 // ── BSI TR-02102 Algorithm Status ──────────────────────────────────────────
 
@@ -577,13 +577,24 @@ impl<'a> Nis2Pass<'a> {
             Some(policy) => {
                 match policy.status {
                     BsiStatus::Forbidden => {
-                        self.diags.error(
-                            "E2000",
-                            format!(
-                                "NIS2: forbidden algorithm `{}` — {}",
-                                algo, policy.note
-                            ),
-                            span,
+                        let replacement = policy
+                            .recommended_replacement
+                            .map(|r| format!(" Replace it with `{r}`."))
+                            .unwrap_or_default();
+                        self.diags.push(
+                            Diagnostic::error(
+                                "E2000",
+                                format!(
+                                    "NIS2: forbidden algorithm `{}` — {}",
+                                    algo, policy.note
+                                ),
+                                span,
+                            )
+                            .with_help(format!(
+                                "`{algo}` is forbidden by BSI TR-02102-1.{replacement} Remove the \
+                                 call and migrate to a BSI-recommended (PQC-safe) algorithm before \
+                                 this code can be deployed."
+                            )),
                         );
                     }
                     BsiStatus::Deprecated => {

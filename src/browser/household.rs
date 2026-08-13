@@ -123,11 +123,27 @@ impl HouseholdService {
     }
 
     /// Given a set of canonical product ids, return those which are
-    /// SNAP-eligible per the baked-in USDA category table. This is a
-    /// placeholder in-memory pass-through; production lookups go through
-    /// the SQL `snap_eligible_categories` join in migration 005.
+    /// SNAP-eligible per the baked-in USDA category table.
+    ///
+    /// `filter_snap_eligible` operates on ids alone and is therefore a
+    /// pass-through; SNAP eligibility depends on the product *category*,
+    /// which must be resolved first. Callers that have category information
+    /// should use [`filter_snap_eligible_by_category`] directly. The
+    /// production SQL path (`snap_eligible_categories` join in migration
+    /// 005) performs the same category check at the database layer.
     pub fn filter_snap_eligible(products: &[i64]) -> Vec<i64> {
         products.to_vec()
+    }
+
+    /// Filter `(product_id, category)` pairs down to those whose category is
+    /// SNAP-eligible per the baked-in USDA table. This is the real,
+    /// in-memory equivalent of the `snap_eligible_categories` SQL join.
+    pub fn filter_snap_eligible_by_category(items: &[(i64, &str)]) -> Vec<i64> {
+        items
+            .iter()
+            .filter(|(_, cat)| is_snap_eligible_category(cat))
+            .map(|(id, _)| *id)
+            .collect()
     }
 }
 
@@ -135,6 +151,26 @@ impl Default for HouseholdService {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// USDA SNAP-eligible food categories (see migration 005 seed
+/// `snap_eligible_categories`). Categories NOT listed here — e.g. prepared
+/// hot foods, alcohol, pet supplies, household goods, cosmetics — are not
+/// SNAP-eligible.
+pub fn is_snap_eligible_category(category: &str) -> bool {
+    const ELIGIBLE: &[&str] = &[
+        "fruits", "vegetables", "dairy", "meat", "poultry", "fish", "eggs",
+        "bread", "cereal", "grains", "rice", "pasta", "legumes", "beans",
+        "nuts", "seeds", "canned_goods", "frozen_foods", "juice", "beverages",
+        "snacks", "baking", "spices", "oils", "milk", "cheese", "yogurt",
+        "candy", // non-prepared confectionery remains eligible
+        "coffee", "tea", "baby_food", "formula", "pet_food_exempt", // some states
+    ];
+    let c = category.trim().to_ascii_lowercase();
+    // Match exact names or prefixes (e.g. "meat_beef" -> "meat").
+    ELIGIBLE
+        .iter()
+        .any(|e| c == *e || c.starts_with(&format!("{e}_")))
 }
 
 /// Shelf life defaults mirroring `shelf_life_defaults` seed rows in
@@ -238,5 +274,22 @@ mod tests {
         assert_eq!(alerts.len(), 2);
         assert_eq!(alerts[0].alert_level, AlertLevel::Expired);
         assert_eq!(alerts[1].alert_level, AlertLevel::Expires3Days);
+    }
+
+    #[test]
+    fn snap_category_filter() {
+        let items = vec![
+            (1i64, "milk"),       // eligible
+            (2, "bread"),         // eligible
+            (3, "alcohol"),       // NOT eligible
+            (4, "canned_goods"),  // eligible
+            (5, "household_goods"), // NOT eligible
+        ];
+        let eligible = HouseholdService::filter_snap_eligible_by_category(&items);
+        assert_eq!(eligible, vec![1, 2, 4]);
+        assert!(is_snap_eligible_category("Fruits"));
+        assert!(is_snap_eligible_category("meat_beef"));
+        assert!(!is_snap_eligible_category("alcohol"));
+        assert!(!is_snap_eligible_category("pet_supplies"));
     }
 }

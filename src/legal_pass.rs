@@ -337,18 +337,43 @@ impl<'a> LegalPass<'a> {
 
             for v in violations {
                 let code: &'static str = match v.code.as_str() {
-                    "E0112" => "E0112",
                     "E0113" => "E0113",
                     "E0114" => "E0114",
                     _ => "E0112",
                 };
+                // Real, actionable per-code help for composed-legal (transitive dependency)
+                // constraint violations. These arise because @legal annotations compose across
+                // the dependency tree: a consumer inherits the legal requirements of every
+                // package it transitively depends on.
+                let help = match v.code.as_str() {
+                    "E0113" => {
+                        "A transitive dependency handles personal data, so this consumer must too. \
+                         Add `personal_data: true` (plus a `retain_for` limit) to this @legal \
+                         annotation so the inherited personal-data flow is covered."
+                    }
+                    "E0114" => {
+                        "A transitive dependency's data flows require jurisdiction coverage that this \
+                         @legal does not satisfy. Add the missing jurisdiction(s) to the package's \
+                         `[legal]` `jurisdictions` (or `default_jurisdiction`) so the consumer's \
+                         coverage is a superset of every dependency's coverage."
+                    }
+                    _ => {
+                        "A transitive dependency's data flow uses a legal basis this @legal does not \
+                         cover. Add the matching basis, or for `.consent` flows add a `consent_ref`, \
+                         so the consumer is legally covered for the data it inherits from its \
+                         dependencies."
+                    }
+                };
                 self.diags.push(
                     Diagnostic::error(
                         code,
-                        format!("@legal on `{}`: {}", f.name, v.message),
+                        format!(
+                            "transitive dependency legal constraint on `{}`: {}",
+                            f.name, v.message
+                        ),
                         info.span,
                     )
-                    .with_help("ensure your @legal annotation satisfies all transitive dependency requirements"),
+                    .with_help(help),
                 );
             }
         }

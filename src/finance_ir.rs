@@ -2326,10 +2326,27 @@ impl LlvmCodegen {
                     }
                 ),
                 ConstantValue::I64(v) => format!("{} = add i64 0, {}", result, v),
+                ConstantValue::I32(v) => format!("{} = add i32 0, {}", result, v),
+                ConstantValue::I16(v) => format!("{} = add i16 0, {}", result, v),
+                ConstantValue::I8(v) => format!("{} = add i8 0, {}", result, v),
                 ConstantValue::Bool(true) => format!("{} = add i1 1, 0", result),
                 ConstantValue::Bool(false) => format!("{} = add i1 0, 0", result),
                 ConstantValue::F32(v) => format!("{} = fptrunc double {} to float", result, v),
-                _ => format!("{} = add {} 0, 0 ; const placeholder", result, llvm_type),
+                other => {
+                    // Non-scalar-numeric constants (String, Timestamp, Date,
+                    // Array, Null) have no single scalar register lowering.
+                    // Surface this as an explicit, loud compile-time error
+                    // marker in the IR rather than silently emitting a fake
+                    // zero. The zero-init keeps the emitted IR structurally
+                    // valid so downstream tooling can still parse and locate
+                    // the offending node.
+                    let _ = llvm_type;
+                    format!(
+                        "{} = add i64 0, 0 ; FINANCE-IR CONST LOWERING ERROR: cannot lower \
+                         constant variant `{:?}` to a scalar numeric register",
+                        result, other
+                    )
+                }
             },
             _ => format!(
                 "; {}: {} — not yet lowered to LLVM IR directly\n  {} = add {} 0, 0",

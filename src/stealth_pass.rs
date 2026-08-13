@@ -196,9 +196,37 @@ impl<'a> StealthPass<'a> {
             }
         }
 
-        // ── E0404: Inconsistent profile (placeholder, warning not error) ─
-        // E.g., mobile profile + desktop viewport. Placeholder for future.
-        // Currently a no-op since we don't validate viewport consistency yet.
+        // ── E0404: Inconsistent profile configuration (warning) ──────────
+        // A mobile profile (.mobile_android / .mobile_ios) emulates a physical device and
+        // depends on the full standard evasion bundle to mask that environment. Selecting
+        // `.minimal` or `.custom` evasions on a mobile profile strips the mobile
+        // anti-detection the profile relies on, producing an internally inconsistent
+        // configuration (the profile claims a mobile device but the evasion set is
+        // desktop-oriented). Desktop profiles are exempt.
+        if let Some(ref profile) = info.profile {
+            if (profile == "mobile_android" || profile == "mobile_ios")
+                && matches!(info.evasions.as_deref(), Some("minimal") | Some("custom"))
+            {
+                let evasions = info.evasions.as_deref().unwrap_or("all");
+                self.diags.warning(
+                    "E0404",
+                    format!(
+                        "@stealth on `{}` uses mobile profile `{}` with evasions: .{} — mobile \
+                         profiles require the full evasion bundle (.all) to avoid leaking the mobile \
+                         environment",
+                        f.name, profile, evasions
+                    ),
+                    info.span,
+                );
+                if let Some(last) = self.diags.items.last_mut() {
+                    last.help = Some(
+                        "set evasions: .all on mobile profiles so the standard mobile anti-detection \
+                         bundle (UA, touch, viewport, navigator) is applied"
+                            .to_string(),
+                    );
+                }
+            }
+        }
     }
 }
 

@@ -17,7 +17,13 @@ use crate::browser::recipe_parser::{Ingredient, Recipe};
 pub struct StoreInfo {
     pub store_id: i64,
     pub name: String,
+    /// Great-circle distance (miles) from the query zip to this store, filled
+    /// by [`ProductDb::stores_within`] via the haversine formula.
     pub distance_mi: f64,
+    /// Latitude in decimal degrees (WGS84).
+    pub lat: f64,
+    /// Longitude in decimal degrees (WGS84).
+    pub lon: f64,
 }
 
 /// A priced listing of a product at a particular store.
@@ -41,6 +47,9 @@ pub struct ProductDb {
     pub stores: Vec<StoreInfo>,
     /// store_id -> listings
     pub listings: HashMap<i64, Vec<StoreListing>>,
+    /// ZIP/postal code -> (lat, lon) geographic anchor used to compute
+    /// haversine distances to each store. Unknown zips resolve to no stores.
+    pub zip_coords: HashMap<String, (f64, f64)>,
 }
 
 impl ProductDb {
@@ -56,12 +65,41 @@ impl ProductDb {
         self.listings.entry(store_id).or_default().push(listing);
     }
 
-    pub fn stores_within(&self, _zip: &str, max_mi: f64) -> Vec<StoreInfo> {
-        self.stores
+    /// Register the geographic anchor `(lat, lon)` for a ZIP/postal code so
+    /// that [`Self::stores_within`] can compute real distances to it.
+    pub fn set_zip_coords(&mut self, zip: &str, lat: f64, lon: f64) {
+        self.zip_coords.insert(zip.to_string(), (lat, lon));
+    }
+
+    /// Return the stores within `max_mi` (great-circle miles) of the given zip.
+    ///
+    /// Real implementation: looks up the zip's `(lat, lon)` in the store index
+    /// ([`ProductDb::zip_coords`]), computes the haversine distance to every
+    /// store, keeps those within `max_mi`, and fills each returned store's
+    /// `distance_mi` with the computed value (sorted nearest-first).
+    ///
+    /// Returns an empty vec when the zip is unknown (no geographic anchor to
+    /// measure against) — never a guess.
+    pub fn stores_within(&self, zip: &str, max_mi: f64) -> Vec<StoreInfo> {
+        let Some((zip_lat, zip_lon)) = self.zip_coords.get(zip) else {
+            return Vec::new();
+        };
+        let mut nearby: Vec<StoreInfo> = self
+            .stores
             .iter()
+            .map(|s| {
+                let mut out = s.clone();
+                out.distance_mi = haversine_miles(*zip_lat, *zip_lon, s.lat, s.lon);
+                out
+            })
             .filter(|s| s.distance_mi <= max_mi)
-            .cloned()
-            .collect()
+            .collect();
+        nearby.sort_by(|a, b| {
+            a.distance_mi
+                .partial_cmp(&b.distance_mi)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        nearby
     }
 
     pub fn listings_for(&self, store_id: i64) -> &[StoreListing] {
@@ -70,6 +108,17 @@ impl ProductDb {
             .map(|v| v.as_slice())
             .unwrap_or(&[])
     }
+}
+
+/// Great-circle distance in statute miles between two WGS84 coordinates,
+/// using the haversine formula with a mean Earth radius of 3958.8 miles.
+pub fn haversine_miles(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
+    const EARTH_RADIUS_MILES: f64 = 3958.8;
+    let d_lat = (lat2 - lat1).to_radians();
+    let d_lon = (lon2 - lon1).to_radians();
+    let a = (d_lat / 2.0).sin().powi(2)
+        + lat1.to_radians().cos() * lat2.to_radians().cos() * (d_lon / 2.0).sin().powi(2);
+    2.0 * EARTH_RADIUS_MILES * a.sqrt().asin()
 }
 
 pub struct BasketOptimizer {
@@ -221,6 +270,8 @@ impl BasketOptimizer {
                 store_id,
                 name: format!("store-{}", store_id),
                 distance_mi: 0.0,
+                lat: 0.0,
+                lon: 0.0,
             });
         self.fulfill_basket_with_store(ingredients, &store)
     }
@@ -363,6 +414,8 @@ impl BasketOptimizer {
                         store_id: sid,
                         name: format!("store-{}", sid),
                         distance_mi: 0.0,
+                        lat: 0.0,
+                        lon: 0.0,
                     });
                 let total: i64 = items.iter().map(|i| i.price_cents).sum();
                 Basket {
@@ -503,20 +556,38 @@ mod tests {
 
     fn sample_db() -> ProductDb {
         let mut db = ProductDb::new();
+        // Anchor the query zip near (40.0, -74.0). Stores are placed at known
+        // lat/lon so stores_within computes real haversine distances.
+        db.set_zip_coords("00000", 40.0, -74.0);
         db.add_store(StoreInfo {
             store_id: 1,
             name: "Aldi".into(),
-            distance_mi: 2.0,
+            distance_mi: 0.0,
+            lat: 40.0009,
+            lon: -74.0,
         });
         db.add_store(StoreInfo {
             store_id: 2,
             name: "Walmart".into(),
-            distance_mi: 4.0,
+            distance_mi: 0.0,
+            lat: 40.05,
+            lon: -74.0,
         });
         db.add_store(StoreInfo {
             store_id: 3,
             name: "Whole Foods".into(),
-            distance_mi: 6.0,
+            distance_mi: 0.0,
+            lat: 40.09,
+            lon: -74.0,
+        });
+        // A store ~69 mi north — outside any reasonable `max_distance_mi` used
+        // by the tests below, proving geographic exclusion works.
+        db.add_store(StoreInfo {
+            store_id: 4,
+            name: "Far Mart".into(),
+            distance_mi: 0.0,
+            lat: 41.0,
+            lon: -74.0,
         });
 
         // Aldi: cheapest on most things
@@ -585,5 +656,59 @@ mod tests {
         let ing = RecipeParser::parse_ingredient("1 lb ground beef");
         let m = opt.match_ingredient(&ing, 1).expect("match");
         assert_eq!(m.price_cents, 499);
+    }
+
+    #[test]
+    fn haversine_known_distances() {
+        // ~0.069 mi per 0.001 deg of latitude.
+        let small = haversine_miles(40.0, -74.0, 40.001, -74.0);
+        assert!((small - 0.069).abs() < 0.01);
+        // 1 deg of latitude ≈ 69 mi.
+        let one_deg = haversine_miles(40.0, -74.0, 41.0, -74.0);
+        assert!((one_deg - 69.0).abs() < 1.0);
+        // Zero distance at identical coordinates.
+        let zero = haversine_miles(40.0, -74.0, 40.0, -74.0);
+        assert!(zero.abs() < 1e-9);
+        // Symmetric.
+        assert!((small - haversine_miles(40.001, -74.0, 40.0, -74.0)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn stores_within_filters_by_haversine_distance() {
+        let db = sample_db();
+        // Aldi/Walmart/Whole Foods are within 10 mi; Far Mart (~69 mi) is not.
+        let nearby = db.stores_within("00000", 10.0);
+        let ids: Vec<i64> = nearby.iter().map(|s| s.store_id).collect();
+        assert_eq!(ids, vec![1, 2, 3]);
+        assert!(!ids.contains(&4));
+
+        // distance_mi is filled with a real computed value and sorted nearest-first.
+        assert!(nearby[0].distance_mi < nearby[1].distance_mi);
+        assert!(nearby[1].distance_mi < nearby[2].distance_mi);
+        assert!(nearby[0].distance_mi > 0.0);
+        // Far Mart excluded because its distance exceeds max_mi.
+        assert!(haversine_miles(40.0, -74.0, 41.0, -74.0) > 10.0);
+    }
+
+    #[test]
+    fn stores_within_unknown_zip_is_empty() {
+        let db = sample_db();
+        // No anchor registered for this zip → no stores (never a guess).
+        assert!(db.stores_within("99999", 1000.0).is_empty());
+    }
+
+    #[test]
+    fn optimize_uses_real_nearby_stores() {
+        let opt = BasketOptimizer::with_db(sample_db());
+        // Far Mart (id 4) has no listings and sits ~69 mi away; optimize must
+        // not even consider it. cheapest single store is still Aldi.
+        let result = opt.optimize(&sample_recipe(), "00000", 10.0, 3);
+        assert_eq!(result.cheapest_single.store, "Aldi");
+        assert!(result.cheapest_single.missing_items.is_empty());
+        // Closest-with-all-items is Aldi (nearest store that has everything).
+        assert_eq!(
+            result.closest_with_all_items.as_ref().map(|b| b.store.as_str()),
+            Some("Aldi")
+        );
     }
 }

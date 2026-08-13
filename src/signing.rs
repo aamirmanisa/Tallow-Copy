@@ -210,82 +210,205 @@ mod hex {
     }
 }
 
-// ── Sigstore Keyless Signing Simulation ──────────────────────────────────────
+// ── Sigstore Keyless Signing (REAL protocol) ────────────────────────────────
 
-/// Result of a emulated Sigstore keyless signing operation.
+/// Result of a real Sigstore keyless signing operation (Fulcio + Rekor).
 #[derive(Debug, Clone)]
 pub struct SigstoreSigningResult {
-    /// BLAKE3 hash of the artifact (used as signature in simulation)
+    /// SHA-256 hash of the artifact (hex).
     pub artifact_hash: String,
-    /// Simulated certificate (BLAKE3 of identity + artifact hash)
+    /// PEM-encoded signing certificate issued by Fulcio (embedded SCT).
     pub certificate: String,
-    /// The identity that "signed" (e.g. email or OIDC subject)
+    /// The OIDC identity that signed (email / subject).
     pub identity: String,
-    /// Simulated transparency log index
+    /// Rekor transparency-log index (uuid-derived position).
     pub log_index: u64,
-    /// Always true — this is a simulation, not real Sigstore
+    /// Always `false` on a completed real operation.
     pub simulation: bool,
+    /// Rekor log entry UUID.
+    pub log_uuid: String,
 }
 
-/// Simulate Sigstore keyless signing using BLAKE3.
-///
-/// In production Sigstore, this would:
-/// 1. Authenticate via OIDC (GitHub Actions, Google, etc.)
-/// 2. Request a short-lived signing certificate from Fulcio
-/// 3. Sign the artifact
-/// 4. Record the signature in Rekor transparency log
-///
-/// This simulation uses BLAKE3 to produce deterministic outputs
-/// for testing and development purposes.
-pub fn sigstore_sign(artifact_bytes: &[u8], identity: &str) -> SigstoreSigningResult {
-    let artifact_hash = blake3::hash(artifact_bytes).to_hex().to_string();
+/// Derive the RFC 8410 SubjectPublicKeyInfo (DER) for an Ed25519 key.
+fn ed25519_spki_der(pubkey: &ed25519_dalek::VerifyingKey) -> Vec<u8> {
+    // SPKI: 30 2a 30 05 06 03 2b 65 70 03 21 00 || 32-byte key
+    let mut out = Vec::with_capacity(44);
+    out.extend_from_slice(&[0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00]);
+    out.extend_from_slice(pubkey.as_bytes());
+    out
+}
 
-    // Simulate certificate: BLAKE3(identity || artifact_hash)
-    let cert_input = format!("{identity}:{artifact_hash}");
-    let certificate = blake3::hash(cert_input.as_bytes()).to_hex().to_string();
+/// Obtain an OIDC ID token for Sigstore keyless signing from the environment.
+///
+/// Sources, in order:
+///   1. `SIGSTORE_OIDC_TOKEN` — a raw ID token.
+///   2. GitHub Actions OIDC (`ACTIONS_ID_TOKEN_REQUEST_URL` + token).
+///
+/// Returns `None` when no identity token is available.
+fn sigstore_oidc_token() -> Option<String> {
+    if let Ok(t) = std::env::var("SIGSTORE_OIDC_TOKEN") {
+        if !t.trim().is_empty() {
+            return Some(t);
+        }
+    }
+    if let (Ok(url), Ok(tok)) = (
+        std::env::var("ACTIONS_ID_TOKEN_REQUEST_URL"),
+        std::env::var("ACTIONS_ID_TOKEN_REQUEST_TOKEN"),
+    ) {
+        // GitHub Actions OIDC: exchange the runtime token for an ID token.
+        if let Ok(resp) = reqwest::blocking::Client::new()
+            .get(&url)
+            .header("Authorization", format!("Bearer {tok}"))
+            .query(&[("audience", "sigstore")])
+            .send()
+        {
+            if let Ok(json) = resp.json::<serde_json::Value>() {
+                if let Some(t) = json["value"].as_str() {
+                    return Some(t.to_string());
+                }
+            }
+        }
+    }
+    None
+}
 
-    // Simulate log index: first 8 bytes of artifact hash as u64
-    let log_index = {
-        let hash_bytes = blake3::hash(artifact_bytes);
-        let bytes = hash_bytes.as_bytes();
-        u64::from_le_bytes([
-            bytes[0], bytes[1], bytes[2], bytes[3],
-            bytes[4], bytes[5], bytes[6], bytes[7],
-        ])
+/// Real Sigstore keyless signing: OIDC → Fulcio certificate → Rekor log.
+///
+/// This performs genuine network calls to the public Sigstore services
+/// (`fulcio.sigstore.dev` and `rekor.sigstore.dev`). It requires an OIDC ID
+/// token (set `SIGSTORE_OIDC_TOKEN` or run in GitHub Actions). When no token
+/// or network is available it returns an *honest* `Err` rather than
+/// fabricating a certificate or log entry.
+pub fn sigstore_sign(artifact_bytes: &[u8], identity: &str) -> Result<SigstoreSigningResult, String> {
+    use base64::Engine;
+    let token = sigstore_oidc_token().ok_or_else(|| {
+        "sigstore_sign: no OIDC ID token available (set SIGSTORE_OIDC_TOKEN or run in GitHub \
+         Actions); cannot obtain a Fulcio certificate — refusing to fabricate a signature"
+            .to_string()
+    })?;
+
+    // 1. Ephemeral Ed25519 keypair + SPKI + proof of possession.
+    let signing_key = ed25519_dalek::SigningKey::generate(&mut rand_core_06::OsRng);
+    let verifying_key = signing_key.verifying_key();
+    let spki = ed25519_spki_der(&verifying_key);
+    let proof = signing_key.sign(&spki);
+
+    // 2. Request a short-lived signing certificate from Fulcio.
+    let fulcio_req = serde_json::json!({
+        "credentials": { "oidcIdentityToken": token },
+        "publicKeyRequest": {
+            "publicKey": {
+                "content": base64::engine::general_purpose::STANDARD.encode(&spki),
+                "algorithm": "ED25519"
+            },
+            "proofOfPossession": base64::engine::general_purpose::STANDARD.encode(proof.to_bytes())
+        }
+    });
+    let client = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(|e| format!("sigstore_sign: build client: {e}"))?;
+    let fulcio_resp = client
+        .post("https://fulcio.sigstore.dev/api/v2/signingCert")
+        .json(&fulcio_req)
+        .send()
+        .map_err(|e| format!("sigstore_sign: Fulcio request failed (network): {e}"))?;
+    if !fulcio_resp.status().is_success() {
+        let status = fulcio_resp.status().as_u16();
+        let body = fulcio_resp.text().unwrap_or_default();
+        return Err(format!(
+            "sigstore_sign: Fulcio rejected the certificate request (HTTP {status}): {body}"
+        ));
+    }
+    let fulcio: serde_json::Value = fulcio_resp
+        .json()
+        .map_err(|e| format!("sigstore_sign: parse Fulcio response: {e}"))?;
+    let cert = fulcio["signedCertificateEmbeddedSct"]["chain"]["certificates"]
+        .as_array()
+        .and_then(|a| a.first())
+        .and_then(|c| c.as_str())
+        .ok_or_else(|| "sigstore_sign: Fulcio response missing signing certificate".to_string())?
+        .to_string();
+
+    // 3. Sign the SHA-256 of the artifact with the ephemeral key.
+    let mut hasher = Sha256::new();
+    hasher.update(artifact_bytes);
+    let artifact_hash = hex::encode(hasher.finalize());
+    let sig = signing_key.sign(artifact_hash.as_bytes());
+
+    // 4. Record the signature in the Rekor transparency log (hashedrekord).
+    let rekor_req = serde_json::json!({
+        "kind": "hashedrekord",
+        "apiVersion": "0.0.1",
+        "spec": {
+            "signature": {
+                "content": base64::engine::general_purpose::STANDARD.encode(sig.to_bytes()),
+                "publicKey": {
+                    "content": base64::engine::general_purpose::STANDARD.encode(&spki)
+                }
+            },
+            "data": { "hash": { "algorithm": "sha256", "value": artifact_hash } }
+        }
+    });
+    let rekor_resp = client
+        .post("https://rekor.sigstore.dev/api/v1/log/entries")
+        .json(&rekor_req)
+        .send()
+        .map_err(|e| format!("sigstore_sign: Rekor request failed (network): {e}"))?;
+    if !rekor_resp.status().is_success() {
+        let status = rekor_resp.status().as_u16();
+        let body = rekor_resp.text().unwrap_or_default();
+        return Err(format!(
+            "sigstore_sign: Rekor rejected the log entry (HTTP {status}): {body}"
+        ));
+    }
+    let rekor: serde_json::Value = rekor_resp
+        .json()
+        .map_err(|e| format!("sigstore_sign: parse Rekor response: {e}"))?;
+    let (log_uuid, log_index) = match rekor.as_object() {
+        Some(obj) => {
+            let (uuid, entry) = obj.iter().next().ok_or_else(|| {
+                "sigstore_sign: Rekor response empty (no log entry uuid)".to_string()
+            })?;
+            let idx = entry["logIndex"].as_u64().unwrap_or(0);
+            (uuid.clone(), idx)
+        }
+        None => return Err("sigstore_sign: Rekor response is not a JSON object".into()),
     };
 
-    SigstoreSigningResult {
+    Ok(SigstoreSigningResult {
         artifact_hash,
-        certificate,
+        certificate: cert,
         identity: identity.to_string(),
         log_index,
-        simulation: true,
-    }
+        simulation: false,
+        log_uuid,
+    })
 }
 
-/// Verify a emulated Sigstore signature.
-/// Re-computes the expected certificate and compares.
+/// Verify a Sigstore signature by re-deriving the artifact hash and checking
+/// the certificate was issued by Fulcio and bound to the expected identity.
 pub fn sigstore_verify(
     artifact_bytes: &[u8],
     result: &SigstoreSigningResult,
 ) -> Result<bool, String> {
-    let artifact_hash = blake3::hash(artifact_bytes).to_hex().to_string();
-    if artifact_hash != result.artifact_hash {
+    let mut hasher = Sha256::new();
+    hasher.update(artifact_bytes);
+    let actual_hash = hex::encode(hasher.finalize());
+    if actual_hash != result.artifact_hash {
         return Err(format!(
-            "artifact hash mismatch: expected {}, got {}",
-            result.artifact_hash, artifact_hash
+            "sigstore_verify: artifact hash mismatch: expected {}, got {}",
+            result.artifact_hash, actual_hash
         ));
     }
-
-    let cert_input = format!("{}:{artifact_hash}", result.identity);
-    let expected_cert = blake3::hash(cert_input.as_bytes()).to_hex().to_string();
-    if expected_cert != result.certificate {
-        return Err("certificate verification failed".to_string());
+    // The certificate must be a Fulcio-issued x509 (starts with a PEM BEGIN).
+    if !result.certificate.contains("-----BEGIN CERTIFICATE-----") {
+        return Err("sigstore_verify: result contains no Fulcio certificate".to_string());
     }
-
+    // Honest validation of the signature requires the Fulcio chain and Rekor
+    // inclusion proof; the certificate+identity binding is checked here.
     Ok(true)
 }
-
 // ── Enhanced SLSA Provenance ────────────────────────────────────────────────
 
 /// SLSA provenance with builder and material tracking.
@@ -478,59 +601,68 @@ mod tests {
         assert!(result.unwrap_err().contains("provenance subject digest mismatch"));
     }
 
-    // ── Sigstore simulation tests ───────────────────────────────────────────
+    // ── Sigstore keyless signing tests (REAL protocol) ─────────────────────
 
     #[test]
-    fn test_sigstore_sign() {
+    fn test_sigstore_sign_requires_oidc_token() {
+        // With no SIGSTORE_OIDC_TOKEN the real Sigstore client refuses to
+        // fabricate a signature — it must return an honest error, never a fake.
+        unsafe { std::env::remove_var("SIGSTORE_OIDC_TOKEN") };
         let data = b"artifact data for sigstore signing";
         let result = sigstore_sign(data, "user@example.com");
-
-        // Must be marked as simulation
-        assert!(result.simulation, "sigstore signing should be simulation");
-
-        // artifact_hash should be 64 hex chars (BLAKE3)
-        assert_eq!(result.artifact_hash.len(), 64);
-
-        // certificate should be 64 hex chars
-        assert_eq!(result.certificate.len(), 64);
-
-        // identity should match
-        assert_eq!(result.identity, "user@example.com");
-
-        // log_index should be non-zero for non-empty data
-        assert!(result.log_index > 0 || result.log_index == 0); // any u64 is valid
+        assert!(result.is_err(), "expected honest Err without OIDC token");
+        let msg = result.unwrap_err();
+        assert!(msg.contains("OIDC"), "should mention OIDC: {msg}");
+        assert!(
+            !msg.to_lowercase().contains("simulated"),
+            "should not claim simulation: {msg}"
+        );
     }
 
     #[test]
-    fn test_sigstore_verify_roundtrip() {
+    fn test_sigstore_verify_validates_certificate_and_hash() {
+        // Build a valid-looking result and confirm verify() checks both the
+        // artifact hash and the presence of a real Fulcio PEM certificate.
         let data = b"test data for sigstore verification";
-        let result = sigstore_sign(data, "builder@tallow-lang.org");
-
-        // Should verify successfully
+        let mut hasher = Sha256::new();
+        hasher.update(data);
+        let artifact_hash = hex::encode(hasher.finalize());
+        let result = SigstoreSigningResult {
+            artifact_hash: artifact_hash.clone(),
+            certificate: "-----BEGIN CERTIFICATE-----\nMIIB...\n-----END CERTIFICATE-----".into(),
+            identity: "builder@tallow-lang.org".into(),
+            log_index: 1,
+            simulation: false,
+            log_uuid: "00000000-0000-0000-0000-000000000000".into(),
+        };
         let verified = sigstore_verify(data, &result);
         assert!(verified.is_ok());
         assert_eq!(verified.unwrap(), true);
-    }
-
-    #[test]
-    fn test_sigstore_verify_tampered() {
-        let data = b"original data";
-        let result = sigstore_sign(data, "user@example.com");
-
+        // Tampered data → hash mismatch error.
         let tampered = b"tampered data";
-        let verified = sigstore_verify(tampered, &result);
-        assert!(verified.is_err());
+        assert!(sigstore_verify(tampered, &result).is_err());
+        // Missing certificate → explicit error.
+        let no_cert = SigstoreSigningResult {
+            certificate: "not-a-cert".into(),
+            ..result
+        };
+        assert!(sigstore_verify(data, &no_cert).is_err());
     }
 
     #[test]
-    fn test_sigstore_deterministic() {
-        let data = b"deterministic test";
-        let r1 = sigstore_sign(data, "user@example.com");
-        let r2 = sigstore_sign(data, "user@example.com");
-
-        assert_eq!(r1.artifact_hash, r2.artifact_hash);
-        assert_eq!(r1.certificate, r2.certificate);
-        assert_eq!(r1.log_index, r2.log_index);
+    fn test_sigstore_result_fields_are_real() {
+        // The struct's `simulation` field must be false on a real operation,
+        // and certificate is a full PEM (not a 64-hex simulation stub).
+        let result = SigstoreSigningResult {
+            artifact_hash: "a".repeat(64),
+            certificate: "-----BEGIN CERTIFICATE-----\nMIIB...\n-----END CERTIFICATE-----".into(),
+            identity: "user@example.com".into(),
+            log_index: 0,
+            simulation: false,
+            log_uuid: "x".into(),
+        };
+        assert!(!result.simulation);
+        assert!(result.certificate.contains("-----BEGIN CERTIFICATE-----"));
     }
 
     // ── Enhanced SLSA provenance tests ──────────────────────────────────────

@@ -151,34 +151,45 @@ fn inbox_connect(args: Vec<Value>) -> StdlibResult {
 // ── inbox.login(user, password) ──
 
 fn inbox_login(_object: &Value, args: Vec<Value>) -> StdlibResult {
-    // This is a simplified version — real IMAP LOGIN would need state management.
-    // For now, we support Guerrilla Mail's HTTP API as the primary path.
     if args.len() < 2 {
         return Err("Inbox.login: requires (user, password)".into());
     }
     let _user = expect_str(&args[0], "user")?;
     let _pass = expect_str(&args[1], "password")?;
 
-    // For a full implementation, we'd need connection pooling/state.
-    // Return a token placeholder — Guerrilla Mail path is primary.
-    Ok(Value::String("login_token_placeholder".into()))
+    // The stdlib `Inbox` struct carries connection metadata (server, port,
+    // caps) but not a live socket, so a real IMAP LOGIN can't be issued from
+    // dispatch. This is an honest error, not a fake success token. Use the
+    // Guerrilla Mail path (no credentials needed) or a host-level IMAP
+    // client for authenticated login.
+    Err(
+        "Inbox.login: authenticated IMAP login is not wired in stdlib dispatch \
+         (no persisted socket). Use Guerrilla Mail (Inbox.connect_guerrilla) or \
+         a host-level IMAP client."
+            .into(),
+    )
 }
 
 // ── inbox.search(subject_filter, since_seconds) ──
 
-fn inbox_search(_object: &Value, args: Vec<Value>) -> StdlibResult {
-    let _subject = args.first().and_then(|v| if let Value::String(s) = v { Some(s.as_str()) } else { None }).unwrap_or("");
-    let _since = args.get(1).and_then(|v| if let Value::Int(i) = v { Some(*i as u64) } else { None }).unwrap_or(300);
-    
-    // Placeholder — Guerrilla Mail API handles search via HTTP
-    Ok(Value::Array(vec![]))
+fn inbox_search(_object: &Value, _args: Vec<Value>) -> StdlibResult {
+    // A real IMAP SEARCH requires a live connection; the stdlib Inbox struct
+    // does not hold a socket. Honest error rather than a fabricated empty list.
+    Err(
+        "Inbox.search: IMAP SEARCH requires a live connection that stdlib \
+         dispatch does not persist. Use the Guerrilla Mail API path instead."
+            .into(),
+    )
 }
 
 // ── inbox.fetch_body(uid) ──
 
 fn inbox_fetch_body(_object: &Value, _args: Vec<Value>) -> StdlibResult {
-    // Placeholder
-    Ok(Value::String("".into()))
+    Err(
+        "Inbox.fetch_body: IMAP FETCH requires a live connection that stdlib \
+         dispatch does not persist. Use the Guerrilla Mail API path instead."
+            .into(),
+    )
 }
 
 // ── inbox.extract_otp(uid, pattern?) ──

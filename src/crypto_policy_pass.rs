@@ -9,7 +9,7 @@
 use std::collections::HashSet;
 
 use crate::ast::*;
-use crate::error::Diagnostics;
+use crate::error::{Diagnostic, Diagnostics};
 
 // ── Known algorithm classifications ─────────────────────────────────────────
 
@@ -422,12 +422,19 @@ impl<'a> CryptoPolicyPass<'a> {
         if is_classical(algo) {
             match self.policy {
                 CryptoPolicy::PqcRequired => {
-                    self.diags.error(
-                        "E2700",
-                        format!(
-                            "deprecated classical algorithm `{algo}` in `{fn_name}` — project crypto policy requires PQC"
-                        ),
-                        span,
+                    self.diags.push(
+                        Diagnostic::error(
+                            "E2700",
+                            format!(
+                                "deprecated classical algorithm `{algo}` in `{fn_name}` — project crypto policy requires PQC"
+                            ),
+                            span,
+                        )
+                        .with_help(format!(
+                            "Project crypto policy (`CryptoPolicy::PqcRequired`) forbids the classical \
+                             algorithm `{algo}`. Replace it in `{fn_name}` with a NIST PQC standard \
+                             (e.g. `ml_kem_768`, `ml_dsa_65`, or a hybrid scheme)."
+                        )),
                     );
                 }
                 CryptoPolicy::PqcPreferred => {

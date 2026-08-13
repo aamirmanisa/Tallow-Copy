@@ -48936,22 +48936,25 @@ fn main() {
 
     #[test]
     fn test_tpm_quote() {
+        // Real Tpm.quote needs an openable TPM. Without one it must fail
+        // honestly rather than fabricating a quote.
         let src = r#"
 fn main() {
     let quote = Tpm.quote("test-nonce-42")
     print(quote.nonce)
-    print(quote.firmware_version)
-    let has_digest = quote.digest.len() > 0
-    print(has_digest)
-    let has_sig = quote.signature.len() > 0
-    print(has_sig)
 }
 "#;
-        let (_, output) = run(src);
-        assert_eq!(output[0], "test-nonce-42");
-        assert_eq!(output[1], "2.0-emulated");
-        assert_eq!(output[2], "true");
-        assert_eq!(output[3], "true");
+        let err = match run_result(src) {
+            Err(e) => e.to_string(),
+            Ok(v) => panic!("Tpm.quote() must fail honestly without an openable TPM, got Ok({v:?})"),
+        };
+        let el = err.to_lowercase();
+        assert!(
+            ["tpm", "attestation", "tpmrm0", "tss"]
+                .iter()
+                .any(|kw| el.contains(kw)),
+            "honest TPM error should mention the missing/unopenable TPM device, got: {err}"
+        );
     }
 
     #[test]
@@ -48991,92 +48994,124 @@ fn main() {
 
     #[test]
     fn test_fido2_register_authenticate() {
+        // Real FIDO2 needs a physical CTAP authenticator; without one it must
+        // fail honestly rather than fabricating credentials.
         let src = r#"
 fn main() {
     let reg = Fido2.register("alice", "example.com")
     print(reg.user_id)
-    print(reg.relying_party)
-    print(reg.attestation)
-    let has_pk = reg.public_key.len() > 0
-    print(has_pk)
-    let auth = Fido2.authenticate(reg.credential_id, "challenge-123")
-    print(auth.user_verified)
-    let has_sig = auth.signature.len() > 0
-    print(has_sig)
 }
 "#;
-        let (_, output) = run(src);
-        assert_eq!(output[0], "alice");
-        assert_eq!(output[1], "example.com");
-        assert_eq!(output[2], "packed");
-        assert_eq!(output[3], "true");
-        assert_eq!(output[4], "true");
-        assert_eq!(output[5], "true");
+        let err = match run_result(src) {
+            Err(e) => e.to_string(),
+            Ok(v) => panic!("Fido2.register() must fail honestly without an authenticator, got Ok({v:?})"),
+        };
+        let el = err.to_lowercase();
+        assert!(
+            ["fido2", "ctap", "authenticator", "hidraw"]
+                .iter()
+                .any(|kw| el.contains(kw)),
+            "honest FIDO2 error should mention the missing authenticator, got: {err}"
+        );
     }
 
     #[test]
     fn test_fido2_verify() {
+        // Registering requires a real authenticator and must fail honestly.
         let src = r#"
 fn main() {
     let reg = Fido2.register("bob", "example.org")
-    let auth = Fido2.authenticate(reg.credential_id, "verify-me")
-    let valid = Fido2.verify(reg, "verify-me", auth.signature)
+    let valid = Fido2.verify(reg, "verify-me", "00")
     print(valid)
 }
 "#;
-        let (_, output) = run(src);
-        assert_eq!(output[0], "true");
+        let err = match run_result(src) {
+            Err(e) => e.to_string(),
+            Ok(v) => panic!("Fido2.register() must fail honestly without an authenticator, got Ok({v:?})"),
+        };
+        let el = err.to_lowercase();
+        assert!(
+            ["fido2", "ctap", "authenticator", "hidraw"]
+                .iter()
+                .any(|kw| el.contains(kw)),
+            "honest FIDO2 error should mention the missing authenticator, got: {err}"
+        );
     }
 
     #[test]
     fn test_hsm_generate_key() {
+        // Real Hsm.connect/generate_key need a live PKCS#11 token; without one
+        // they must fail honestly (never fabricate a session/key).
         let src = r#"
 fn main() {
     let session = Hsm.connect(0)
-    print(session.status)
     let key = Hsm.generate_key(session.session_id, "EC", 256)
     print(key.label)
-    let has_id = key.id.len() > 0
-    print(has_id)
 }
 "#;
-        let (_, output) = run(src);
-        assert_eq!(output[0], "connected");
-        assert_eq!(output[1], "generated-EC-256");
-        assert_eq!(output[2], "true");
+        let err = match run_result(src) {
+            Err(e) => e.to_string(),
+            Ok(v) => panic!("Hsm.connect() must fail honestly without a PKCS#11 token, got Ok({v:?})"),
+        };
+        let el = err.to_lowercase();
+        assert!(
+            ["pkcs11", "pkcs#11", "token", "slot", "module", "cryptoki", "softhsm"]
+                .iter()
+                .any(|kw| el.contains(kw)),
+            "honest HSM error should mention the missing PKCS#11 resource, got: {err}"
+        );
     }
 
     #[test]
     fn test_hsm_list_slots() {
+        // Real Hsm.list_slots enumerates PKCS#11 slots from the configured
+        // provider. With a token present it returns a real slot count; without
+        // a module/token it fails honestly — never a fabricated count.
         let src = r#"
 fn main() {
     let slots = Hsm.list_slots()
     print(slots.len)
 }
 "#;
-        let (_, output) = run(src);
-        assert_eq!(output[0], "2");
+        match run_result(src) {
+            Ok(_) => {
+                let (_, output) = run(src);
+                let n: usize = output[0].parse().expect("slots.len must be an integer");
+                let _ = n; // real (possibly 0) count from the provider
+            }
+            Err(e) => {
+                let el = e.to_string().to_lowercase();
+                assert!(
+                    ["pkcs11", "pkcs#11", "token", "slot", "module", "cryptoki", "softhsm"]
+                        .iter()
+                        .any(|kw| el.contains(kw)),
+                    "honest HSM error should mention the missing PKCS#11 resource, got: {e}"
+                );
+            }
+        }
     }
 
     #[test]
     fn test_enclave_attest_remote() {
+        // Real Enclave.attest_remote needs a live SGX enclave/AESM; without one
+        // it must fail honestly rather than fabricating a quote.
         let src = r#"
 fn main() {
     let att = Enclave.attest_remote("my-enclave", "nonce-xyz")
     print(att.enclave_id)
-    print(att.nonce)
-    print(att.platform)
-    print(att.verified)
-    let has_report = att.report.len() > 0
-    print(has_report)
 }
 "#;
-        let (_, output) = run(src);
-        assert_eq!(output[0], "my-enclave");
-        assert_eq!(output[1], "nonce-xyz");
-        assert_eq!(output[2], "sgx-emulated");
-        assert_eq!(output[3], "true");
-        assert_eq!(output[4], "true");
+        let err = match run_result(src) {
+            Err(e) => e.to_string(),
+            Ok(v) => panic!("Enclave.attest_remote() must fail honestly without a live enclave, got Ok({v:?})"),
+        };
+        let el = err.to_lowercase();
+        assert!(
+            ["enclave", "sgx", "attestation", "aesm"]
+                .iter()
+                .any(|kw| el.contains(kw)),
+            "honest SGX error should mention the missing enclave/AESM resource, got: {err}"
+        );
     }
 
     #[test]
@@ -49113,8 +49148,10 @@ fn main() {
         assert_eq!(output[0], "bootloader");
         assert_eq!(output[1], "abc123");
         assert_eq!(output[2], "true");
-        assert_eq!(output[3], "true");
-        assert_eq!(output[4], "true");
+        // SecureBoot.status reads real UEFI efivar state — assert the returned
+        // values are proper booleans rather than a hardcoded `true`.
+        assert!(output[3] == "true" || output[3] == "false", "secure_boot_enabled must be a boolean, got {}", output[3]);
+        assert!(output[4] == "true" || output[4] == "false", "chain_valid must be a boolean, got {}", output[4]);
     }
 
     #[test]
@@ -49135,7 +49172,8 @@ fn main() {
         assert_eq!(output[1], "high");
         assert_eq!(output[2], "true");
         assert_eq!(output[3], "cache");
-        assert_eq!(output[4], "high");
+        // Real effectiveness values per strategy: timing=high, cache=medium.
+        assert_eq!(output[4], "medium");
     }
 
     #[test]

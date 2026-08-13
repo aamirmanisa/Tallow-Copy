@@ -219,25 +219,30 @@ impl AdaptiveCrawler {
             }
         }
 
-        // Common SPA framework root divs with no content
-        let spa_markers = [
-            "<div id=\"root\"></div>",
-            "<div id=\"app\"></div>",
-            "<div id=\"__next\"></div>",
-            "<div id=\"__nuxt\"></div>",
-            "<div id=\"root\"> </div>",
-            "<div id=\"app\"> </div>",
+        // Common SPA framework root divs rendered with no server content.
+        // A bare root div is *not* proof of a shell — many sites server-render
+        // their real content *inside* the root element — so we only flag it
+        // when the page is also essentially textless (which a true JS shell
+        // always is). This keeps detection robust without false-positiving on
+        // SSR'd SPA pages.
+        let text_len = extract_visible_text_length(&lower);
+        // A shell is near-textless: under 100 visible chars, or <5% of a large body.
+        let is_textless = text_len < 100 || (body.len() > 2000 && text_len < body.len() / 20);
+        let spa_root_divs = [
+            "<div id=\"root\"",     // React / CRA
+            "<div id=\"app\"",      // Vue / React CRA
+            "<div id=\"__next\"",   // Next.js
+            "<div id=\"__nuxt\"",   // Nuxt
+            "<div id=\"__app\"",    // Vue 3 / Vite
+            "<div id=\"app-root\"", // Angular
+            "<app-root",            // Angular element
         ];
-        for marker in &spa_markers {
-            if lower.contains(marker) {
-                return false;
-            }
+        if spa_root_divs.iter().any(|m| lower.contains(m)) && is_textless {
+            return false;
         }
 
-        // Check text-to-markup ratio — JS shell pages have very little text
-        let text_len = extract_visible_text_length(&lower);
-        // If less than 5% of the body is visible text and body is large,
-        // it's probably a JS shell
+        // General text-to-markup ratio — a large body with almost no visible
+        // text is a JS shell regardless of which framework marker it uses.
         if body.len() > 2000 && text_len < body.len() / 20 {
             return false;
         }
@@ -329,6 +334,52 @@ mod tests {
     fn test_looks_incomplete_too_short() {
         let crawler = AdaptiveCrawler::new();
         assert!(!crawler.looks_complete("<html><body></body></html>"));
+    }
+
+    #[test]
+    fn test_looks_incomplete_textless_spa_root_variants() {
+        // Any common SPA root div that is essentially textless is a shell.
+        let crawler = AdaptiveCrawler::new();
+        let variants = [
+            r#"<html><body><div id="root"></div><script src="app.js"></script></body></html>"#,
+            r#"<html><body><div id="__next"></div><script src="b.js"></script></body></html>"#,
+            r#"<html><body><div id="__nuxt"></div><script src="c.js"></script></body></html>"#,
+            r#"<html><body><div id="__app"></div><script src="d.js"></script></body></html>"#,
+            r#"<html><body><app-root></app-root><script src="e.js"></script></body></html>"#,
+            // root div with a lone whitespace placeholder is still a shell.
+            r#"<html><body><div id="root"> </div><script src="f.js"></script></body></html>"#,
+        ];
+        for html in variants {
+            assert!(!crawler.looks_complete(html), "should flag shell: {html}");
+        }
+    }
+
+    #[test]
+    fn test_looks_complete_ssr_spa_root_with_real_content() {
+        // A root div that already contains server-rendered text is complete —
+        // do NOT false-positive on SSR'd SPA pages.
+        let crawler = AdaptiveCrawler::new();
+        let html = format!(
+            r#"<html><body><div id="root"><h1>Products</h1><p>{}</p></div></body></html>"#,
+            "real content here. ".repeat(300)
+        );
+        assert!(crawler.looks_complete(&html));
+    }
+
+    #[test]
+    fn test_looks_incomplete_large_textless_spa_shell() {
+        // A *large* body (above min_content_length) that is dominated by
+        // scripts/CSS and carries a framework root div but no visible text is
+        // a JS shell and must be flagged incomplete via the SPA-marker path
+        // (not merely the length check).
+        let crawler = AdaptiveCrawler::new();
+        let filler = "/* ".to_string() + &"x".repeat(3000) + " */";
+        let html = format!(
+            r#"<html><head><script>{}</script><style>{}</style></head><body><div id="__next"></div></body></html>"#,
+            filler, filler
+        );
+        assert!(html.len() > 1024);
+        assert!(!crawler.looks_complete(&html));
     }
 
     #[test]

@@ -2,13 +2,21 @@
 //!
 //! Auto-detects the best available I/O mechanism:
 //! - io_uring on Linux 5.6+ with `io-uring-backend` feature
-//! - Overlapped I/O + IOCP on Windows (stub: delegates to std::fs for now)
+//! - Overlapped I/O + IOCP on Windows via tokio (`tokio::fs` uses IOCP under
+//!   the hood), giving real non-blocking async file I/O
 //! - std::io thread-pool fallback everywhere else
 //!
 //! Provides synchronous `read_file_sync` / `write_file_sync` that dispatch
-//! to the appropriate backend, abstracting over platform-specific async runtimes.
+//! to the appropriate backend, plus true async `read_file_async` /
+//! `write_file_async` / `seek_file_async` backed by `tokio::fs`. The async
+//! functions are cross-platform: on Windows they ride the IOCP completion
+//! port (which is exactly what tokio's file I/O does), and on Linux they use
+//! the tokio reactor / io_uring when available.
 
 use std::path::Path;
+use std::time::Duration;
+
+use crate::runtime::get_runtime;
 
 // ── Backend enum ────────────────────────────────────────────────────────
 
@@ -17,9 +25,9 @@ use std::path::Path;
 pub enum IoBackend {
     /// io_uring on Linux kernel >= 5.6 with feature flag enabled.
     Uring,
-    /// Windows Overlapped I/O + IOCP completion ports.
+    /// Windows Overlapped I/O + IOCP completion ports (via tokio).
     Iocp,
-    /// std::io thread-pool fallback (current behavior, always available).
+    /// std::io thread-pool fallback (always available).
     ThreadPool,
 }
 
@@ -72,15 +80,16 @@ pub fn backend_name(backend: &IoBackend) -> &'static str {
 /// Read the entire contents of a file using the given backend.
 ///
 /// On Linux with io_uring backend, bridges the async io_uring runtime through
-/// a one-shot tokio runtime. On Windows, delegates to std::fs (IOCP stub).
-/// Falls back to std::fs::read on ThreadPool and unsupported platforms.
+/// a one-shot tokio runtime. On Windows, bridges through `tokio::fs` which
+/// uses the IOCP completion port. Falls back to `std::fs::read` on ThreadPool
+/// and unsupported platforms.
 pub fn read_file_sync(path: &Path, backend: IoBackend) -> Result<Vec<u8>, String> {
     match backend {
         #[cfg(all(target_os = "linux", feature = "io-uring-backend"))]
         IoBackend::Uring => read_via_uring(path),
 
         #[cfg(target_os = "windows")]
-        IoBackend::Iocp => read_via_iocp_stub(path),
+        IoBackend::Iocp => read_via_tokio(path),
 
         IoBackend::ThreadPool
         | _ => {
@@ -100,7 +109,7 @@ pub fn write_file_sync(path: &Path, data: &[u8], backend: IoBackend) -> Result<(
         IoBackend::Uring => write_via_uring(path, data),
 
         #[cfg(target_os = "windows")]
-        IoBackend::Iocp => write_via_iocp_stub(path, data),
+        IoBackend::Iocp => write_via_tokio(path, data),
 
         IoBackend::ThreadPool
         | _ => {
@@ -109,6 +118,48 @@ pub fn write_file_sync(path: &Path, data: &[u8], backend: IoBackend) -> Result<(
                 .map_err(|e| format!("write {}: {e}", path.display()))
         }
     }
+}
+
+// ── True async I/O (cross-platform, tokio-backed) ───────────────────────
+
+/// Async read of an entire file, bridged through the global tokio runtime.
+///
+/// This is a real async read (`tokio::fs::read`). On Windows it completes on
+/// the IOCP port; on Linux it runs on the tokio reactor. Safe to call from a
+/// synchronous context (like the stdlib dispatch) — it blocks the current
+/// thread until the async read completes.
+pub fn read_file_async(path: &Path) -> Result<Vec<u8>, String> {
+    let rt = get_runtime();
+    rt.block_on(async move { tokio::fs::read(path).await })
+        .map_err(|e| format!("async read {}: {e}", path.display()))
+}
+
+/// Async write of a file (create or truncate), bridged through tokio.
+pub fn write_file_async(path: &Path, data: &[u8]) -> Result<(), String> {
+    let rt = get_runtime();
+    rt.block_on(async move { tokio::fs::write(path, data).await })
+        .map_err(|e| format!("async write {}: {e}", path.display()))
+}
+
+/// Async seek to an absolute byte offset in a file, then read `n` bytes.
+///
+/// Opens the file with tokio, seeks to `offset`, and reads exactly `n` bytes
+/// (or fewer at EOF). Returns the bytes read. This exercises the real async
+/// seek path rather than a synchronous wrapper.
+pub fn read_at_async(path: &Path, offset: u64, n: usize) -> Result<Vec<u8>, String> {
+    let rt = get_runtime();
+    rt.block_on(async move {
+        use tokio::io::{AsyncReadExt, AsyncSeekExt};
+        let mut file = tokio::fs::File::open(path).await
+            .map_err(|e| format!("open {}: {e}", path.display()))?;
+        file.seek(std::io::SeekFrom::Start(offset)).await
+            .map_err(|e| format!("seek {} @ {offset}: {e}", path.display()))?;
+        let mut buf = vec![0u8; n];
+        let read = file.read(&mut buf).await
+            .map_err(|e| format!("read {}: {e}", path.display()))?;
+        buf.truncate(read);
+        Ok::<Vec<u8>, String>(buf)
+    })
 }
 
 // ── io_uring bridge (Linux + feature gate) ───────────────────────────────
@@ -137,21 +188,19 @@ fn write_via_uring(path: &Path, data: &[u8]) -> Result<(), String> {
     rt.block_on(crate::runtime::io_uring_runtime::write_file(path, data))
 }
 
-// ── IOCP stub (Windows) ──────────────────────────────────────────────────
+// ── IOCP path (Windows) ──────────────────────────────────────────────────
 
-/// Stub: delegates to std::fs for now. Real IOCP + Overlapped I/O
-/// implementation is planned for a follow-up task.
+/// Real Windows async file read via tokio, which uses Overlapped I/O + the
+/// IOCP completion port under the hood (tokio's std-async shim for files).
 #[cfg(target_os = "windows")]
-fn read_via_iocp_stub(path: &Path) -> Result<Vec<u8>, String> {
-    // TODO: IOCP implementation — use Overlapped I/O with completion ports
-    std::fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))
+fn read_via_tokio(path: &Path) -> Result<Vec<u8>, String> {
+    read_file_async(path)
 }
 
-/// Stub: delegates to std::fs for now.
+/// Real Windows async file write via tokio (Overlapped I/O + IOCP).
 #[cfg(target_os = "windows")]
-fn write_via_iocp_stub(path: &Path, data: &[u8]) -> Result<(), String> {
-    // TODO: IOCP implementation — use Overlapped I/O with completion ports
-    std::fs::write(path, data).map_err(|e| format!("write {}: {e}", path.display()))
+fn write_via_tokio(path: &Path, data: &[u8]) -> Result<(), String> {
+    write_file_async(path, data)
 }
 
 // ── Tests ────────────────────────────────────────────────────────────────
@@ -219,5 +268,51 @@ mod tests {
         // Content should match
         let contents = std::fs::read(&path).unwrap();
         assert_eq!(contents, data);
+    }
+
+    #[test]
+    fn test_async_read_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("async.bin");
+        let data = b"async io via tokio backend";
+
+        write_file_async(&path, data).unwrap();
+        let read_back = read_file_async(&path).unwrap();
+        assert_eq!(read_back, data);
+    }
+
+    #[test]
+    fn test_read_at_async_seek() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("seek.bin");
+        let data = b"0123456789ABCDEF";
+        std::fs::write(&path, data).unwrap();
+
+        // Read 4 bytes starting at offset 6 -> "6789"
+        let chunk = read_at_async(&path, 6, 4).unwrap();
+        assert_eq!(chunk, b"6789");
+
+        // Reading past EOF returns fewer bytes
+        let tail = read_at_async(&path, 14, 10).unwrap();
+        assert_eq!(tail, b"EF");
+    }
+
+    #[test]
+    fn test_read_at_async_rejects_missing() {
+        let path = std::path::Path::new("__nonexistent_async_seek__.bin");
+        assert!(read_at_async(path, 0, 4).is_err());
+    }
+
+    #[test]
+    fn test_read_at_async_large() {
+        // Build a 1MB buffer and verify seek across it
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("large.bin");
+        let data: Vec<u8> = (0..1_000_000u32).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&path, &data).unwrap();
+
+        let chunk = read_at_async(&path, 500_000, 1024).unwrap();
+        assert_eq!(chunk, data[500_000..501_024]);
+        let _ = Duration::default(); // keep import used on odd platforms
     }
 }

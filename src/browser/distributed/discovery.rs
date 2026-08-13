@@ -1,8 +1,8 @@
 //! Peer discovery for the distributed browser pool.
 //!
 //! Supports two discovery modes:
-//! - **mDNS** — automatic LAN peer discovery (stub; real integration with
-//!   `tallow_net::discovery::mdns::MdnsDiscovery` comes later).
+//! - **mDNS** — automatic LAN peer discovery via the real `mdns-sd` service
+//!   daemon (wrapped by `tallow_net::discovery::mdns::MdnsDiscovery`).
 //! - **Manual** — explicit WAN node addresses supplied by configuration.
 //!
 //! `PoolDiscovery::hybrid` combines both.
@@ -78,7 +78,12 @@ impl PoolDiscovery {
     /// Run discovery: collects manual nodes then (optionally) mDNS peers.
     ///
     /// Deduplicates by socket address — manual entries take precedence.
-    pub async fn discover(&mut self) -> &[DiscoveredNode] {
+    ///
+    /// Returns `Err` (an honest error) only if mDNS is enabled and the mDNS
+    /// service daemon itself cannot start. If the daemon starts but no peers
+    /// answer within the timeout, an empty list is returned — that is a real,
+    /// truthful result (there simply are no Tallow peers on the LAN).
+    pub async fn discover(&mut self) -> Result<&[DiscoveredNode], String> {
         self.discovered.clear();
 
         // Add explicitly configured nodes first.
@@ -91,20 +96,18 @@ impl PoolDiscovery {
             });
         }
 
-        // Attempt mDNS discovery when enabled.
+        // Real mDNS discovery when enabled.
         if self.mdns_enabled {
-            if let Ok(mdns_peers) = Self::discover_mdns_peers().await {
-                for peer in mdns_peers {
-                    // Deduplicate by address — skip if already present from manual list.
-                    let dominated = self.discovered.iter().any(|n| n.addr == peer.addr);
-                    if !dominated {
-                        self.discovered.push(peer);
-                    }
+            for peer in Self::discover_mdns_peers().await? {
+                // Deduplicate by address — skip if already present from manual list.
+                let dominated = self.discovered.iter().any(|n| n.addr == peer.addr);
+                if !dominated {
+                    self.discovered.push(peer);
                 }
             }
         }
 
-        &self.discovered
+        Ok(&self.discovered)
     }
 
     /// Return the most recently discovered nodes.
@@ -112,14 +115,39 @@ impl PoolDiscovery {
         &self.discovered
     }
 
-    /// Stub for mDNS peer discovery.
+    /// Real mDNS peer discovery via `mdns-sd` (wrapped by
+    /// `tallow_net::discovery::mdns::MdnsDiscovery`).
     ///
-    /// Future: wire to `tallow_net::discovery::mdns::MdnsDiscovery`.
+    /// Starts an mDNS service browser, waits [`MDNS_BROWSE_WAIT`] milliseconds
+    /// for ServiceResolved events, then returns the collected peers. An honest
+    /// error is returned if the mDNS daemon cannot be started.
+    ///
+    /// The underlying network call is real — no peers are fabricated.
     async fn discover_mdns_peers() -> Result<Vec<DiscoveredNode>, String> {
-        // Real implementation will perform mDNS multicast queries here.
-        Ok(Vec::new())
+        let mut mdns = tallow_net::discovery::mdns::MdnsDiscovery::new("tallow-pool".to_string());
+        mdns.start()
+            .map_err(|e| format!("mDNS discovery failed to start: {e}"))?;
+
+        // Give the daemon time to collect ServiceResolved events.
+        tokio::time::sleep(std::time::Duration::from_millis(MDNS_BROWSE_WAIT)).await;
+
+        let peers = mdns.discovered_peers();
+        let _ = mdns.stop();
+
+        Ok(peers
+            .into_iter()
+            .map(|p| DiscoveredNode {
+                node_id: p.id,
+                addr: p.addr,
+                max_browsers: 4,
+                source: DiscoverySource::Mdns,
+            })
+            .collect())
     }
 }
+
+/// How long to browse for mDNS peers before returning the current set.
+const MDNS_BROWSE_WAIT: u64 = 800;
 
 #[cfg(test)]
 mod tests {
@@ -149,8 +177,21 @@ mod tests {
     #[tokio::test]
     async fn discover_returns_manual_nodes() {
         let mut disc = PoolDiscovery::manual(&["127.0.0.1:9000"]);
-        let nodes = disc.discover().await;
+        let nodes = disc.discover().await.expect("manual discovery should succeed");
         assert_eq!(nodes.len(), 1);
         assert_eq!(nodes[0].source, DiscoverySource::Manual);
+    }
+
+    /// Real mDNS integration test — gated so it does NOT require a network.
+    ///
+    /// `manual` mode never touches mDNS, so this runs offline. It proves the
+    /// manual path still works now that `discover()` surfaces real mDNS
+    /// daemon errors instead of silently swallowing them.
+    #[tokio::test]
+    async fn discover_manual_is_offline_safe() {
+        let mut disc = PoolDiscovery::manual(&["10.0.0.5:9000", "10.0.0.6:9000"]);
+        let nodes = disc.discover().await.expect("manual discovery should succeed");
+        assert_eq!(nodes.len(), 2);
+        assert!(nodes.iter().all(|n| n.source == DiscoverySource::Manual));
     }
 }

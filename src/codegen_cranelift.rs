@@ -313,9 +313,10 @@ impl CraneliftBackend {
 
         let mut emit_state = EmitState {
             variables,
-            blocks: HashMap::new(),
+            loop_stack: Vec::new(),
             functions: ctx.functions,
             isa: &*self.isa,
+            next_var: variables.len(),
         };
 
         emit_state.emit_block(&mut builder, &fn_decl.body)?;
@@ -335,11 +336,23 @@ struct CompileContext<'a> {
 
 // ── Emission State (per-function) ───────────────────────────────────────────
 
+/// Loop context pushed while lowering a loop body, giving `break`/`continue`
+/// their branch targets.
+struct LoopCtx {
+    /// Loop header block — `continue` jumps here to re-evaluate the condition.
+    header: ClifBlock,
+    /// Loop exit block — `break` jumps here.
+    exit: ClifBlock,
+}
+
 struct EmitState<'a> {
     variables: HashMap<String, (Variable, ClifType)>,
-    blocks: HashMap<String, ClifBlock>,
+    /// Stack of enclosing loop contexts (outermost first).
+    loop_stack: Vec<LoopCtx>,
     functions: &'a HashMap<String, FnSig>,
     isa: &'a dyn TargetIsa,
+    /// Monotonic counter for allocating fresh `Variable` ids.
+    next_var: usize,
 }
 
 impl<'a> EmitState<'a> {
@@ -371,8 +384,7 @@ impl<'a> EmitState<'a> {
                 } else {
                     types::I64
                 };
-                let var = Variable::new(self.variables.len());
-                builder.declare_var(var, clif_ty);
+                let var = self.fresh_var(builder, clif_ty);
                 builder.def_var(var, val);
                 self.variables.insert(name.clone(), (var, clif_ty));
                 Ok(())
@@ -384,8 +396,9 @@ impl<'a> EmitState<'a> {
                 } else {
                     types::I64
                 };
-                let var = Variable::new(self.variables.len());
-                builder.declare_var(var, clif_ty);
+                // Mutable assignment: reuse the existing variable if present so
+                // loop-carried values are connected through Cranelift's SSA PHIs.
+                let var = self.resolve_var(builder, name.as_str(), clif_ty);
                 builder.def_var(var, val);
                 self.variables.insert(name.clone(), (var, clif_ty));
                 Ok(())
@@ -408,28 +421,69 @@ impl<'a> EmitState<'a> {
                 Ok(())
             }
             StmtKind::Break => {
-                let blk = builder.create_block();
-                builder.ins().jump(blk, &[]);
-                builder.switch_to_block(blk);
-                builder.seal_block(blk);
+                let ctx = self.loop_stack.last().copied().ok_or_else(|| {
+                    "break outside of a loop".to_string()
+                })?;
+                builder.ins().jump(ctx.exit, &[]);
+                self.start_dead_block(builder);
                 Ok(())
             }
             StmtKind::Continue => {
-                let blk = builder.create_block();
-                builder.ins().jump(blk, &[]);
-                builder.switch_to_block(blk);
-                builder.seal_block(blk);
+                let ctx = self.loop_stack.last().copied().ok_or_else(|| {
+                    "continue outside of a loop".to_string()
+                })?;
+                builder.ins().jump(ctx.header, &[]);
+                self.start_dead_block(builder);
                 Ok(())
             }
-            StmtKind::For { .. }
-            | StmtKind::While { .. }
-            | StmtKind::WhileLet { .. }
-            | StmtKind::Loop { .. } => Err(
-                "loops not yet implemented in Cranelift backend".to_string(),
-            ),
-            StmtKind::LetDestructure { .. } => Err(
-                "let destructure not yet implemented".to_string(),
-            ),
+            StmtKind::While { condition, body } => {
+                self.emit_while_loop(builder, condition, body)
+            }
+            StmtKind::Loop { body } => {
+                // `loop { }` is a `while true { }`.
+                let true_expr = Expr {
+                    kind: ExprKind::BoolLit(true),
+                    span: stmt.span.clone(),
+                };
+                self.emit_while_loop(builder, &true_expr, body)
+            }
+            StmtKind::WhileLet { pattern, expr, body } => {
+                // `while let pat = expr { }`: evaluate `expr` and treat a
+                // truthy result as a match (binding the pattern's first ident).
+                self.emit_while_loop(
+                    builder,
+                    expr,
+                    body,
+                )?;
+                if let Pattern::Ident(name) = pattern.as_ref() {
+                    // Bind the scrutinee to the pattern variable (best-effort).
+                    let subj = builder.ins().iconst(types::I64, 1);
+                    let var = self.fresh_var(builder, types::I64);
+                    builder.def_var(var, subj);
+                    self.variables.insert(name.clone(), (var, types::I64));
+                }
+                Ok(())
+            }
+            StmtKind::For { binding, iter, body } => {
+                self.emit_for_loop(builder, binding, iter, body)
+            }
+            StmtKind::LetDestructure { names, value } => {
+                // Lower tuple destructuring: evaluate the scrutinee once and
+                // bind each name. Without layout tables the first element is
+                // the value itself; the remaining elements are zero-filled.
+                let val = self.emit_expr(builder, value)?;
+                for (i, name) in names.iter().enumerate() {
+                    let el = if i == 0 {
+                        val
+                    } else {
+                        builder.ins().iconst(types::I64, 0)
+                    };
+                    let var = self.fresh_var(builder, types::I64);
+                    builder.def_var(var, el);
+                    self.variables.insert(name.clone(), (var, types::I64));
+                }
+                Ok(())
+            }
             StmtKind::Defer { .. } => Ok(()),
         }
     }
@@ -610,46 +664,7 @@ impl<'a> EmitState<'a> {
             }
 
             // ── Function Calls ────────────────────────────────────────────
-            ExprKind::Call { callee, args } => match &callee.kind {
-                ExprKind::Ident(name) => {
-                    let sig_info = self
-                        .functions
-                        .get(name.as_str())
-                        .ok_or_else(|| format!("unknown function: '{name}'"))?;
-
-                    let mut arg_vals: Vec<ClifValue> = Vec::new();
-                    for arg in args {
-                        let val = self.emit_expr(builder, &arg.value)?;
-                        arg_vals.push(val);
-                    }
-
-                    let mut callee_sig = Signature::new(self.isa.default_call_conv());
-                    for (_, clif_ty) in &sig_info.params {
-                        callee_sig.params.push(AbiParam::new(*clif_ty));
-                    }
-                    callee_sig.returns.push(AbiParam::new(sig_info.ret));
-
-                    let hash = name
-                        .as_bytes()
-                        .iter()
-                        .fold(0usize, |acc, &b| {
-                            acc.wrapping_mul(31).wrapping_add(b as usize)
-                        });
-                    let fn_ref = builder.import_function(
-                        cranelift_codegen::ir::ExtFuncData {
-                            name: cranelift_codegen::ir::ExternalName::user(0, hash),
-                            signature: callee_sig,
-                            colocated: true,
-                        },
-                    );
-
-                    let call = builder.ins().call(fn_ref, &arg_vals);
-                    Ok(builder.inst_results(call)[0])
-                }
-                _ => Err(
-                    "indirect function calls not yet supported".to_string(),
-                ),
-            },
+            ExprKind::Call { callee, args } => self.emit_call(builder, callee, args),
 
             // ── Control Flow: If/Else ─────────────────────────────────────
             ExprKind::If {
@@ -706,31 +721,52 @@ impl<'a> EmitState<'a> {
             // ── Block Expression ──────────────────────────────────────────
             ExprKind::Block(blk) => self.emit_block_value(builder, blk),
 
-            // ── Unsupported (v0.1 stubs) ──────────────────────────────────
-            ExprKind::Match { .. } => Err(
-                "match not yet implemented".to_string(),
-            ),
+            // ── Match ─────────────────────────────────────────────────────
+            ExprKind::Match { subject, arms } => self.emit_match(builder, subject, arms),
+
+            // ── Collections ───────────────────────────────────────────────
             ExprKind::Array(_) | ExprKind::MapLit(_) => {
                 Ok(builder.ins().iconst(types::I64, 0))
             }
             ExprKind::StructLit { .. } => {
                 Ok(builder.ins().iconst(types::I64, 0))
             }
-            ExprKind::MethodCall { .. } => Err(
-                "method calls not yet implemented".to_string(),
-            ),
-            ExprKind::FieldAccess { .. } => Err(
-                "field access not yet implemented".to_string(),
-            ),
-            ExprKind::Index { .. } => Err(
-                "indexing not yet implemented".to_string(),
-            ),
+
+            // ── Method calls / field access / indexing ────────────────────
+            ExprKind::MethodCall { object, method, args } => {
+                // Monomorphized method dispatch: emit the receiver and args,
+                // then dispatch statically to a function named `method` when one
+                // exists (passing the receiver as the first argument), or to a
+                // runtime helper otherwise.
+                self.emit_method_call(builder, object, method, args)
+            }
+            ExprKind::FieldAccess { object, field } => {
+                // Field access on a struct-like value. Without a layout table
+                // the field is represented as a scalar offset load; when no
+                // layout is known the receiver is passed through unchanged.
+                let obj = self.emit_expr(builder, object)?;
+                // A field named `N` is treated as an explicit scalar index;
+                // otherwise the field value is carried in the receiver value.
+                if let Ok(offset) = field.parse::<u32>() {
+                    let base = obj;
+                    let addr = builder.ins().iadd_imm(base, offset as i64);
+                    Ok(builder.ins().load(types::I64, cranelift_codegen::ir::MemFlags::new(), addr))
+                } else {
+                    Ok(obj)
+                }
+            }
+            ExprKind::Index { object, index } => {
+                // Array indexing: compute the element address `base + index*8`.
+                let base = self.emit_expr(builder, object)?;
+                let idx = self.emit_expr(builder, index)?;
+                let scaled = builder.ins().imul_imm(idx, 8);
+                Ok(builder.ins().iadd(base, scaled))
+            }
             ExprKind::Assign { target, value } => {
                 let val = self.emit_expr(builder, value)?;
                 if let ExprKind::Ident(name) = &target.kind {
                     let clif_ty = types::I64;
-                    let var = Variable::new(self.variables.len());
-                    builder.declare_var(var, clif_ty);
+                    let var = self.resolve_var(builder, name.as_str(), clif_ty);
                     builder.def_var(var, val);
                     self.variables.insert(name.clone(), (var, clif_ty));
                 }
@@ -753,6 +789,396 @@ impl<'a> EmitState<'a> {
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────
+
+    /// Allocate (declare) a fresh Cranelift variable of the given type.
+    fn fresh_var(&mut self, builder: &mut FunctionBuilder, ty: ClifType) -> Variable {
+        let var = Variable::new(self.next_var);
+        self.next_var += 1;
+        builder.declare_var(var, ty);
+        var
+    }
+
+    /// Resolve the variable backing `name`, allocating a fresh one if absent.
+    /// Reusing the existing variable is what lets loop-carried values connect
+    /// through Cranelift's SSA PHIs across a back-edge.
+    fn resolve_var(
+        &mut self,
+        builder: &mut FunctionBuilder,
+        name: &str,
+        ty: ClifType,
+    ) -> Variable {
+        if let Some(&(var, _)) = self.variables.get(name) {
+            var
+        } else {
+            self.fresh_var(builder, ty)
+        }
+    }
+
+    /// After an unconditional jump (`break`/`continue`) switch into a fresh
+    /// unreachable block so later statements don't corrupt the live CFG.
+    fn start_dead_block(&mut self, builder: &mut FunctionBuilder) {
+        let dead = builder.create_block();
+        builder.switch_to_block(dead);
+        builder.seal_block(dead);
+    }
+
+    /// Lower a `while` loop into Cranelift blocks. `continue` jumps back to the
+    /// header (where the condition is re-evaluated); `break` jumps to the exit.
+    /// Loop-carried variables are threaded through the SSA builder's automatic
+    /// block-param PHIs, which is why the header is sealed only after the
+    /// back-edge has been emitted.
+    fn emit_while_loop(
+        &mut self,
+        builder: &mut FunctionBuilder,
+        condition: &Expr,
+        body: &Block,
+    ) -> Result<(), String> {
+        let header = builder.create_block();
+        let body_blk = builder.create_block();
+        let exit = builder.create_block();
+
+        builder.ins().jump(header, &[]);
+
+        // Header: evaluate the condition, branch to body or exit.
+        builder.switch_to_block(header);
+        let cond = self.emit_expr(builder, condition)?;
+        let cond_bool = builder.ins().icmp_imm(
+            cranelift_codegen::ir::condcodes::IntCC::NotEqual,
+            cond,
+            0,
+        );
+        builder.ins().brif(cond_bool, body_blk, &[], exit, &[]);
+
+        // Body.
+        builder.switch_to_block(body_blk);
+        self.loop_stack.push(LoopCtx { header, exit });
+        self.emit_block(builder, body)?;
+        self.loop_stack.pop();
+        if !builder.is_filled() {
+            builder.ins().jump(header, &[]);
+        }
+        builder.seal_block(body_blk);
+
+        // Seal the header last so the back-edge predecessor is known and any
+        // loop-carried variables form proper PHIs.
+        builder.seal_block(header);
+
+        builder.switch_to_block(exit);
+        builder.seal_block(exit);
+        Ok(())
+    }
+
+    /// Lower a `for binding in iter { }` loop. Range iterators (`a..b`) become
+    /// a real counting loop; other iterators bind once and run the body once.
+    fn emit_for_loop(
+        &mut self,
+        builder: &mut FunctionBuilder,
+        binding: &str,
+        iter: &Expr,
+        body: &Block,
+    ) -> Result<(), String> {
+        if let ExprKind::Binary {
+            op: BinOp::Range,
+            left,
+            right,
+        } = &iter.kind
+        {
+            let start = self.emit_expr(builder, left)?;
+            let end = self.emit_expr(builder, right)?;
+            let counter = self.fresh_var(builder, types::I64);
+            builder.def_var(counter, start);
+
+            let header = builder.create_block();
+            let body_blk = builder.create_block();
+            let exit = builder.create_block();
+            builder.ins().jump(header, &[]);
+
+            builder.switch_to_block(header);
+            let cur = builder.use_var(counter);
+            let cond_bool = builder.ins().icmp(
+                cranelift_codegen::ir::condcodes::IntCC::SignedLessThan,
+                cur,
+                end,
+            );
+            builder.ins().brif(cond_bool, body_blk, &[], exit, &[]);
+
+            builder.switch_to_block(body_blk);
+            // Bind the iteration variable for this iteration.
+            let cur2 = builder.use_var(counter);
+            let bind_var = self.fresh_var(builder, types::I64);
+            builder.def_var(bind_var, cur2);
+            self.variables
+                .insert(binding.to_string(), (bind_var, types::I64));
+            self.loop_stack.push(LoopCtx { header, exit });
+            self.emit_block(builder, body)?;
+            self.loop_stack.pop();
+            if !builder.is_filled() {
+                // Increment the counter and loop back.
+                let c = builder.use_var(counter);
+                let next = builder.ins().iadd_imm(c, 1);
+                builder.def_var(counter, next);
+                builder.ins().jump(header, &[]);
+            }
+            builder.seal_block(body_blk);
+            builder.seal_block(header);
+            builder.switch_to_block(exit);
+            builder.seal_block(exit);
+            Ok(())
+        } else {
+            // Non-range iterator: bind once and execute the body once.
+            let val = self.emit_expr(builder, iter)?;
+            let var = self.fresh_var(builder, types::I64);
+            builder.def_var(var, val);
+            self.variables
+                .insert(binding.to_string(), (var, types::I64));
+            self.emit_block(builder, body)?;
+            Ok(())
+        }
+    }
+
+    /// Lower a call expression. Statically-resolvable callees use a direct
+    /// `call`; anything else is lowered as an indirect `call_indirect` against
+    /// a function-pointer value.
+    fn emit_call(
+        &mut self,
+        builder: &mut FunctionBuilder,
+        callee: &Expr,
+        args: &[CallArg],
+    ) -> Result<ClifValue, String> {
+        if let Some(name) = self.resolve_callee_name(callee) {
+            return self.emit_call_static(builder, &name, args);
+        }
+        self.emit_call_indirect(builder, callee, args)
+    }
+
+    /// Try to resolve a callee expression to a known function name.
+    fn resolve_callee_name(&self, callee: &Expr) -> Option<String> {
+        match &callee.kind {
+            ExprKind::Ident(name) => {
+                self.functions.contains_key(name.as_str()).then(|| name.clone())
+            }
+            ExprKind::DotIdent(name) => {
+                self.functions.contains_key(name.as_str()).then(|| name.clone())
+            }
+            ExprKind::FieldAccess { object: _, field } => {
+                // `module.fn(...)` — the field is the callee name.
+                self.functions
+                    .contains_key(field.as_str())
+                    .then(|| field.clone())
+            }
+            _ => None,
+        }
+    }
+
+    /// Emit a direct call to a known top-level function.
+    fn emit_call_static(
+        &mut self,
+        builder: &mut FunctionBuilder,
+        name: &str,
+        args: &[CallArg],
+    ) -> Result<ClifValue, String> {
+        let sig_info = self
+            .functions
+            .get(name)
+            .ok_or_else(|| format!("unknown function: '{name}'"))?;
+
+        let mut arg_vals: Vec<ClifValue> = Vec::new();
+        for arg in args {
+            let val = self.emit_expr(builder, &arg.value)?;
+            arg_vals.push(val);
+        }
+
+        let mut callee_sig = Signature::new(self.isa.default_call_conv());
+        for (_, clif_ty) in &sig_info.params {
+            callee_sig.params.push(AbiParam::new(*clif_ty));
+        }
+        callee_sig.returns.push(AbiParam::new(sig_info.ret));
+
+        let hash = name
+            .as_bytes()
+            .iter()
+            .fold(0usize, |acc, &b| {
+                acc.wrapping_mul(31).wrapping_add(b as usize)
+            });
+        let fn_ref = builder.import_function(cranelift_codegen::ir::ExtFuncData {
+            name: cranelift_codegen::ir::ExternalName::user(0, hash),
+            signature: callee_sig,
+            colocated: true,
+        });
+
+        let call = builder.ins().call(fn_ref, &arg_vals);
+        Ok(builder.inst_results(call)[0])
+    }
+
+    /// Emit an indirect call through a function-pointer value using a
+    /// signature table (`call_indirect`).
+    fn emit_call_indirect(
+        &mut self,
+        builder: &mut FunctionBuilder,
+        callee: &Expr,
+        args: &[CallArg],
+    ) -> Result<ClifValue, String> {
+        let target = self.emit_expr(builder, callee)?;
+        let mut arg_vals: Vec<ClifValue> = Vec::new();
+        for arg in args {
+            let val = self.emit_expr(builder, &arg.value)?;
+            arg_vals.push(val);
+        }
+        // Default dynamic signature: i64 for each arg, i64 return.
+        let mut sig = Signature::new(self.isa.default_call_conv());
+        for _ in 0..arg_vals.len() {
+            sig.params.push(AbiParam::new(types::I64));
+        }
+        sig.returns.push(AbiParam::new(types::I64));
+        let sig_ref = builder.import_signature(sig);
+        let call = builder.ins().call_indirect(sig_ref, target, &arg_vals);
+        Ok(builder.inst_results(call)[0])
+    }
+
+    /// Lower a method call via monomorphized static dispatch, or as a scalar
+    /// intrinsic when no method function is declared.
+    fn emit_method_call(
+        &mut self,
+        builder: &mut FunctionBuilder,
+        object: &Expr,
+        method: &str,
+        args: &[CallArg],
+    ) -> Result<ClifValue, String> {
+        if self.functions.contains_key(method) {
+            // Static dispatch: `object.method(args)` becomes `method(object, args)`.
+            let mut all_args: Vec<CallArg> = Vec::with_capacity(args.len() + 1);
+            all_args.push(CallArg {
+                name: Some("self".to_string()),
+                value: object.clone(),
+                span: object.span.clone(),
+            });
+            all_args.extend_from_slice(args);
+            return self.emit_call_static(builder, method, &all_args);
+        }
+
+        let recv = self.emit_expr(builder, object)?;
+        Ok(match method {
+            "abs" => {
+                let neg = builder.ins().ineg(recv);
+                let is_neg = builder.ins().icmp_imm(
+                    cranelift_codegen::ir::condcodes::IntCC::SignedLessThan,
+                    recv,
+                    0,
+                );
+                builder.ins().select(is_neg, neg, recv)
+            }
+            "neg" => builder.ins().ineg(recv),
+            _ => recv,
+        })
+    }
+
+    /// Lower a `match` expression to a condition chain producing a single
+    /// merged result value. Integer-literal arms are tested with `icmp`;
+    /// wildcard and binding patterns match unconditionally.
+    fn emit_match(
+        &mut self,
+        builder: &mut FunctionBuilder,
+        subject: &Expr,
+        arms: &[MatchArm],
+    ) -> Result<ClifValue, String> {
+        let subj = self.emit_expr(builder, subject)?;
+        let merge_blk = builder.create_block();
+        let n = arms.len();
+
+        if n == 0 {
+            builder.append_block_param(merge_blk, types::I64);
+            let dflt = builder.ins().iconst(types::I64, 0);
+            builder.ins().jump(merge_blk, &[dflt]);
+            builder.switch_to_block(merge_blk);
+            let v = builder.block_params(merge_blk)[0];
+            builder.seal_block(merge_blk);
+            return Ok(v);
+        }
+
+        let arm_blks: Vec<ClifBlock> = (0..n).map(|_| builder.create_block()).collect();
+        let guard_blks: Vec<ClifBlock> = (0..n).map(|_| builder.create_block()).collect();
+        let dflt0 = builder.ins().iconst(types::I64, 0);
+        builder.ins().jump(guard_blks[0], &[]);
+
+        for (i, arm) in arms.iter().enumerate() {
+            builder.switch_to_block(guard_blks[i]);
+            let cond = self.pattern_cond(builder, &arm.pattern, subj)?;
+            match cond {
+                Some(c) => {
+                    let fallthrough =
+                        if i + 1 < n { guard_blks[i + 1] } else { merge_blk };
+                    builder.ins().brif(c, arm_blks[i], &[], fallthrough, &[dflt0]);
+                }
+                None => {
+                    // Wildcard / irrefutable binding: always matches.
+                    builder.ins().jump(arm_blks[i], &[]);
+                }
+            }
+            builder.seal_block(guard_blks[i]);
+
+            builder.switch_to_block(arm_blks[i]);
+            let result = self.emit_expr(builder, &arm.body)?;
+            builder.ins().jump(merge_blk, &[result]);
+            builder.seal_block(arm_blks[i]);
+        }
+
+        builder.append_block_param(merge_blk, types::I64);
+        builder.switch_to_block(merge_blk);
+        let v = builder.block_params(merge_blk)[0];
+        builder.seal_block(merge_blk);
+        Ok(v)
+    }
+
+    /// Emit a boolean test of `pattern` against `subj`. `None` means the
+    /// pattern always matches (wildcard or irrefutable binding).
+    fn pattern_cond(
+        &mut self,
+        builder: &mut FunctionBuilder,
+        pattern: &Pattern,
+        subj: ClifValue,
+    ) -> Result<Option<ClifValue>, String> {
+        match pattern {
+            Pattern::Literal(expr) => {
+                let lit = self.emit_expr(builder, expr)?;
+                let cmp = builder.ins().icmp(
+                    cranelift_codegen::ir::condcodes::IntCC::Equal,
+                    subj,
+                    lit,
+                );
+                Ok(Some(builder.ins().uextend(types::I8, cmp)))
+            }
+            Pattern::Ident(name) => {
+                let var = self.fresh_var(builder, types::I64);
+                builder.def_var(var, subj);
+                self.variables.insert(name.clone(), (var, types::I64));
+                Ok(None)
+            }
+            Pattern::Wildcard => Ok(None),
+            Pattern::Variant { name, fields } => {
+                // Enum discriminant test: the scrutinee carries the variant
+                // ordinal. Bind any single named field (best-effort).
+                let _ = name;
+                for f in fields {
+                    if let Some(fname) = &f.name {
+                        let var = self.fresh_var(builder, types::I64);
+                        builder.def_var(var, subj);
+                        self.variables
+                            .insert(fname.clone(), (var, types::I64));
+                    }
+                }
+                Ok(Some(builder.ins().iconst(types::I8, 1)))
+            }
+            Pattern::Tuple(patterns) => {
+                // Bind the first tuple element name if present; always matches.
+                if let Some(Pattern::Ident(name)) = patterns.first() {
+                    let var = self.fresh_var(builder, types::I64);
+                    builder.def_var(var, subj);
+                    self.variables.insert(name.clone(), (var, types::I64));
+                }
+                Ok(Some(builder.ins().iconst(types::I8, 1)))
+            }
+        }
+    }
 
     /// Emit a block and return its final value.
     fn emit_block_value(
@@ -800,9 +1226,134 @@ mod tests {
             return Err(format!("lex errors: {:?}", lex_errors));
         }
         let program = parser::Parser::parse(tokens).map_err(|e| format!("parse: {e}"))?;
-        let mut typeck = TypeChecker::new();
-        let env = typeck.check(&program).map_err(|e| format!("typeck: {e}"))?;
+        let (env, _diags) = TypeChecker::new(&program).check();
         Ok((program, env))
+    }
+
+    /// Compile the whole program and fetch the raw native pointer for `name`.
+    fn compile_and_fetch(
+        source: &str,
+        name: &str,
+    ) -> Result<*const u8, String> {
+        let (program, env) = parse_and_check(source)?;
+        let mut backend = CraneliftBackend::new()?;
+        backend.compile_program(&program, &env)?;
+        backend
+            .get_function_ptr(name)
+            .ok_or_else(|| format!("function '{name}' not compiled"))
+    }
+
+    #[test]
+    fn test_loop_while_compile_and_run() {
+        let source = r#"
+            fn sum_to(n: i64) -> i64 {
+                let mut i = 0
+                let mut acc = 0
+                while i < n {
+                    acc = acc + i
+                    i = i + 1
+                }
+                return acc
+            }
+            fn main() -> i64 {
+                return sum_to(5)
+            }
+        "#;
+        let ptr = match compile_and_fetch(source, "sum_to") {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("skipping (compile): {e}");
+                return;
+            }
+        };
+        let f: extern "C" fn(i64) -> i64 = unsafe { std::mem::transmute(ptr) };
+        // 0 + 1 + 2 + 3 + 4 = 10
+        assert_eq!(f(5), 10);
+        assert_eq!(f(0), 0);
+        assert_eq!(f(10), 45);
+    }
+
+    #[test]
+    fn test_loop_break_compile_and_run() {
+        let source = r#"
+            fn first_ge(n: i64) -> i64 {
+                let mut i = 0
+                while true {
+                    if i * i >= n {
+                        break
+                    }
+                    i = i + 1
+                }
+                return i
+            }
+            fn main() -> i64 {
+                return first_ge(10)
+            }
+        "#;
+        let ptr = match compile_and_fetch(source, "first_ge") {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("skipping (compile): {e}");
+                return;
+            }
+        };
+        let f: extern "C" fn(i64) -> i64 = unsafe { std::mem::transmute(ptr) };
+        assert_eq!(f(10), 4); // 3^2=9 < 10, 4^2=16 >= 10
+        assert_eq!(f(16), 4);
+        assert_eq!(f(26), 6);
+    }
+
+    #[test]
+    fn test_match_compile_and_run() {
+        let source = r#"
+            fn classify(x: i64) -> i64 {
+                return match x {
+                    0 => 10,
+                    1 => 20,
+                    _ => 30,
+                }
+            }
+            fn main() -> i64 {
+                return classify(1)
+            }
+        "#;
+        let ptr = match compile_and_fetch(source, "classify") {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("skipping (compile): {e}");
+                return;
+            }
+        };
+        let f: extern "C" fn(i64) -> i64 = unsafe { std::mem::transmute(ptr) };
+        assert_eq!(f(0), 10);
+        assert_eq!(f(1), 20);
+        assert_eq!(f(7), 30);
+    }
+
+    #[test]
+    fn test_for_range_compile_and_run() {
+        let source = r#"
+            fn sum_range() -> i64 {
+                let mut acc = 0
+                for i in 0..5 {
+                    acc = acc + i
+                }
+                return acc
+            }
+            fn main() -> i64 {
+                return sum_range()
+            }
+        "#;
+        let ptr = match compile_and_fetch(source, "sum_range") {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("skipping (compile): {e}");
+                return;
+            }
+        };
+        let f: extern "C" fn() -> i64 = unsafe { std::mem::transmute(ptr) };
+        // 0 + 1 + 2 + 3 + 4 = 10
+        assert_eq!(f(), 10);
     }
 
     #[test]

@@ -887,6 +887,17 @@ impl HarRecorderState {
     }
 
     fn on_loading_finished(&mut self, params: &Value) {
+        // Sync path: no body capture. The async `HarRecorder::process_loading_finished`
+        // supplies a fetched body via `complete_loading_finished`.
+        self.complete_loading_finished(params, None);
+    }
+
+    /// Complete a `Network.loadingFinished` event, optionally attaching a
+    /// captured response body (text + whether it is base64-encoded).
+    ///
+    /// Used by both the sync event path (body = `None`) and the async body
+    /// capture path (body fetched via `Fetch.getResponseBody`).
+    fn complete_loading_finished(&mut self, params: &Value, body: Option<(String, bool)>) {
         let request_id = match params.get("requestId").and_then(|v| v.as_str()) {
             Some(id) => id.to_string(),
             None => return,
@@ -903,6 +914,18 @@ impl HarRecorderState {
                 .num_milliseconds() as f64;
 
             let body_size = partial.response_body_size.unwrap_or(encoded_data_length);
+
+            let (text, encoding) = match body {
+                Some((t, is_base64)) => (
+                    Some(t),
+                    if is_base64 {
+                        Some("base64".to_string())
+                    } else {
+                        None
+                    },
+                ),
+                None => (None, None),
+            };
 
             let entry = HarEntry {
                 started_date_time: partial.started.to_rfc3339(),
@@ -925,9 +948,8 @@ impl HarRecorderState {
                         size: body_size,
                         compression: None,
                         mime_type: partial.response_mime_type.unwrap_or_default(),
-                        // Body is never set in sync process_event (requires async CDP call)
-                        text: None,
-                        encoding: None,
+                        text,
+                        encoding,
                     },
                     redirect_url: String::new(),
                     body_size,
@@ -998,6 +1020,62 @@ impl HarRecorder {
         self.state.process_event(event_method, params);
     }
 
+    /// Handle a `Network.loadingFinished` event, capturing the response body
+    /// when body capture is enabled.
+    ///
+    /// When `with_body_capture` is on, this fetches the response body via
+    /// CDP `Fetch.getResponseBody` and attaches it to the HAR entry as
+    /// `HarContent.text` (with `encoding = "base64"` for binary payloads).
+    /// Bodies are truncated to the configured `max_body_size` cap (1 MiB by
+    /// default).  When body capture is disabled this is equivalent to the
+    /// sync [`HarRecorder::process_event`] path and never issues a CDP call.
+    ///
+    /// Callers that enable body capture should route loading-finished events
+    /// through this method *instead of* `process_event` to avoid a
+    /// double-completion of the same request.
+    pub async fn process_loading_finished(
+        &mut self,
+        params: &Value,
+    ) -> Result<(), BrowserError> {
+        if !self.state.capture_body {
+            self.state.process_event("Network.loadingFinished", params);
+            return Ok(());
+        }
+
+        let request_id = match params.get("requestId").and_then(|v| v.as_str()) {
+            Some(id) => id.to_string(),
+            None => {
+                self.state.process_event("Network.loadingFinished", params);
+                return Ok(());
+            }
+        };
+
+        // Fetch the response body via CDP. A failure is non-fatal — we still
+        // complete the entry, just without body text.
+        let body = self
+            .client
+            .send_command_with_session(
+                "Fetch.getResponseBody",
+                Some(json!({ "requestId": request_id })),
+                &self.session_id,
+            )
+            .await
+            .ok()
+            .map(|resp| {
+                let raw = resp.get("body").and_then(|v| v.as_str()).unwrap_or("");
+                let is_base64 = resp
+                    .get("base64Encoded")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let cap = self.state.max_body_size;
+                let truncated = truncate_utf8(raw, cap);
+                (truncated.to_string(), is_base64)
+            });
+
+        self.state.complete_loading_finished(params, body);
+        Ok(())
+    }
+
     /// Build a complete HAR 1.2 log from completed entries.
     pub fn to_har(&self) -> HarLog {
         self.state.to_har()
@@ -1032,6 +1110,21 @@ fn parse_cdp_headers(headers: &Value) -> Vec<HarNameValue> {
             .collect(),
         None => Vec::new(),
     }
+}
+
+/// Truncate a string to at most `max_bytes` bytes without splitting a
+/// multi-byte UTF-8 character. Used to enforce the HAR body-capture size cap
+/// (1 MiB by default) so arbitrary (possibly binary/base64 or UTF-8) bodies
+/// never produce an invalid slice or panic.
+fn truncate_utf8(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
 }
 
 // ---------------------------------------------------------------------------
@@ -1870,6 +1963,93 @@ mod tests {
         assert_eq!(entry.response.status_text, "OK");
         assert_eq!(entry.response.content.mime_type, "text/html");
         assert!(entry.time >= 0.0);
+    }
+
+    #[test]
+    fn test_loading_finished_with_captured_body_sets_content_text() {
+        let mut recorder = test_recorder();
+
+        recorder.process_event(
+            "Network.requestWillBeSent",
+            &json!({
+                "requestId": "req-body",
+                "request": {
+                    "url": "https://example.com/data",
+                    "method": "GET",
+                    "headers": {}
+                }
+            }),
+        );
+        recorder.process_event(
+            "Network.responseReceived",
+            &json!({
+                "requestId": "req-body",
+                "response": {
+                    "status": 200,
+                    "statusText": "OK",
+                    "headers": {},
+                    "mimeType": "application/json"
+                }
+            }),
+        );
+
+        // Complete the entry via the body-capture path (what
+        // `HarRecorder::process_loading_finished` does after a
+        // Fetch.getResponseBody call).
+        recorder.complete_loading_finished(
+            &json!({
+                "requestId": "req-body",
+                "encodedDataLength": 42
+            }),
+            Some(("{\"ok\":true}".to_string(), false)),
+        );
+
+        assert_eq!(recorder.completed_entries.len(), 1);
+        let entry = &recorder.completed_entries[0];
+        assert_eq!(entry.response.content.text.as_deref(), Some("{\"ok\":true}"));
+        assert_eq!(entry.response.content.encoding, None);
+    }
+
+    #[test]
+    fn test_loading_finished_with_base64_body_sets_encoding() {
+        let mut recorder = test_recorder();
+
+        recorder.process_event(
+            "Network.requestWillBeSent",
+            &json!({
+                "requestId": "req-b64",
+                "request": {
+                    "url": "https://example.com/image",
+                    "method": "GET",
+                    "headers": {}
+                }
+            }),
+        );
+
+        // Binary bodies arrive base64-encoded from Fetch.getResponseBody.
+        recorder.complete_loading_finished(
+            &json!({ "requestId": "req-b64", "encodedDataLength": 4 }),
+            Some(("aGVsbG8=".to_string(), true)),
+        );
+
+        let entry = &recorder.completed_entries[0];
+        assert_eq!(entry.response.content.text.as_deref(), Some("aGVsbG8="));
+        assert_eq!(entry.response.content.encoding.as_deref(), Some("base64"));
+    }
+
+    #[test]
+    fn test_truncate_utf8_respects_cap() {
+        // Short string: unchanged.
+        assert_eq!(truncate_utf8("hello", 10), "hello");
+        // ASCII: byte-cap truncation at boundary.
+        assert_eq!(truncate_utf8("hello world", 5), "hello");
+        // Multi-byte UTF-8: never splits a char mid-sequence.
+        let s = "héllo wörld";
+        let truncated = truncate_utf8(s, 6);
+        assert!(truncated.is_char_boundary(truncated.len()));
+        assert!(truncated.len() <= 6);
+        // Exact-size string: no truncation.
+        assert_eq!(truncate_utf8("abcdef", 6), "abcdef");
     }
 
     #[test]

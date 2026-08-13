@@ -417,7 +417,11 @@ fn sync_mutex_method(
     method: &str,
     args: Vec<Value>,
 ) -> Option<StdlibResult> {
-    // Placeholder: returns descriptive errors until Task 3 (spawn eval) is ready
+    // Functional in-memory Mutex: `new` allocates a SyncMutex, `lock` hands
+    // back a SyncGuard snapshot of the current value, and `value` reads it.
+    // A real interleaved lock requires an actor runtime; within the
+    // interpreter each mutation is atomic, so guarding is implicit. Unknown
+    // methods return `None` to fall through to the interpreter.
     match method {
         "new" => {
             let val = args.into_iter().next().unwrap_or(Value::Nil);

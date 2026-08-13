@@ -304,19 +304,37 @@ pub enum DeltaNeed {
     /// Has prior cache metadata — send a conditional GET and confirm whether
     /// content actually changed via `304` or a matching body hash.
     Conditional,
+    /// Has prior cache metadata *and* the origin advertises revalidation
+    /// validators (ETag / Last-Modified). The delta scheduler trusts the
+    /// cached copy and skips re-crawling this URL entirely.
+    Skip,
 }
 
 impl DeltaNeed {
     /// Classify a URL's re-crawl need from its cached metadata.
     ///
-    /// Conservative default: any URL that lacks a stored content hash must be
-    /// re-fetched in full; any URL with a stored hash can attempt a cheap
-    /// conditional re-fetch.
+    /// Consult the cache the way `plan_incremental_crawl` does:
+    /// * [`CachedUrl::has_cache`] — does the crawl-queue content cache hold a
+    ///   stored `content_hash` for this URL (i.e. have we crawled it before)?
+    /// * [`CachedUrl::conditional_headers`] — do we have a revalidation
+    ///   validator (`If-None-Match` / `If-Modified-Since`)?
+    ///
+    /// Rules:
+    /// * `Full` — no stored content hash: first crawl / unknown content, must
+    ///   fetch the whole body.
+    /// * `Skip` — stored hash **and** a validator: the origin revalidates the
+    ///   resource, so the delta crawler trusts its cached copy and skips the
+    ///   URL (no re-fetch this pass).
+    /// * `Conditional` — stored hash but no validator: we must re-fetch and
+    ///   confirm via a matching body hash (`is_unchanged_after_fetch`).
     pub fn classify(entry: &CachedUrl) -> DeltaNeed {
-        if entry.has_cache() {
-            DeltaNeed::Conditional
+        if !entry.has_cache() {
+            return DeltaNeed::Full;
+        }
+        if !entry.conditional_headers().is_empty() {
+            DeltaNeed::Skip
         } else {
-            DeltaNeed::Full
+            DeltaNeed::Conditional
         }
     }
 }
@@ -363,9 +381,15 @@ impl IncrementalPlan {
 ///
 /// Returns the subset that must be re-fetched (`IncrementalPlan::re_crawl`),
 /// classifying each as either `Full` (no cache → fetch everything) or
-/// `Conditional` (has cache → send `If-None-Match`/`If-Modified-Since` and
-/// confirm via [`is_unchanged_after_fetch`]). URLs without prior metadata are
-/// always re-crawled (a conservative first-crawl default).
+/// `Conditional` (has cache but no validator → re-fetch and confirm via
+/// [`is_unchanged_after_fetch`]). URLs whose cached copy is trusted — a stored
+/// content hash plus a revalidation validator (ETag / Last-Modified) — are
+/// classified `DeltaNeed::Skip` and placed in `IncrementalPlan::unchanged`, so
+/// they are **not** re-crawled.
+///
+/// The classification consults the crawl-queue content cache via
+/// [`CachedUrl::has_cache`] and [`CachedUrl::conditional_headers`], exactly the
+/// signals a real delta scheduler uses to decide whether a URL changed.
 ///
 /// *Backward compatible:* a caller that ignores this function and simply
 /// re-crawls everything behaves exactly as before; this only *adds* the
@@ -373,8 +397,12 @@ impl IncrementalPlan {
 pub fn plan_incremental_crawl(urls_with_cache: &[CachedUrl]) -> IncrementalPlan {
     let mut plan = IncrementalPlan::default();
     for entry in urls_with_cache {
-        // Full and Conditional entries both require a (possibly cheap) fetch.
-        plan.re_crawl.push(entry.clone());
+        match DeltaNeed::classify(entry) {
+            // Trusted cache (hash + validator): skip, do not re-crawl.
+            DeltaNeed::Skip => plan.unchanged.push(entry.clone()),
+            // Full and Conditional entries both require a (possibly cheap) fetch.
+            DeltaNeed::Full | DeltaNeed::Conditional => plan.re_crawl.push(entry.clone()),
+        }
     }
     plan
 }
@@ -1609,28 +1637,95 @@ mod tests {
     }
 
     #[test]
-    fn test_plan_incremental_crawl_re_crawls_all_and_classifies() {
+    fn test_plan_incremental_crawl_classifies_by_cache() {
         let urls = vec![
             // No cache → Full.
             CachedUrl { url: "https://a".into(), ..Default::default() },
-            // Has cache → Conditional.
+            // Cache + ETag validator → Skip.
             CachedUrl {
                 url: "https://b".into(),
                 content_hash: Some("abc".into()),
                 etag: Some("\"xyz\"".into()),
                 ..Default::default()
             },
+            // Cache + Last-Modified validator → Skip.
+            CachedUrl {
+                url: "https://c".into(),
+                content_hash: Some("def".into()),
+                last_modified: Some("Wed, 21 Oct 2015 07:28:00 GMT".into()),
+                ..Default::default()
+            },
+            // Cache, no validator → Conditional.
+            CachedUrl {
+                url: "https://d".into(),
+                content_hash: Some("ghi".into()),
+                ..Default::default()
+            },
         ];
-        let plan = plan_incremental_crawl(&urls);
-        assert_eq!(plan.re_crawl_count(), 2);
-        assert_eq!(plan.unchanged_count(), 0);
         assert_eq!(DeltaNeed::classify(&urls[0]), DeltaNeed::Full);
-        assert_eq!(DeltaNeed::classify(&urls[1]), DeltaNeed::Conditional);
+        assert_eq!(DeltaNeed::classify(&urls[1]), DeltaNeed::Skip);
+        assert_eq!(DeltaNeed::classify(&urls[2]), DeltaNeed::Skip);
+        assert_eq!(DeltaNeed::classify(&urls[3]), DeltaNeed::Conditional);
+
         assert!(urls[0].conditional_headers().is_empty());
         assert_eq!(
             urls[1].conditional_headers(),
             vec![("If-None-Match".to_string(), "\"xyz\"".to_string())]
         );
+        assert_eq!(urls[3].conditional_headers().len(), 0);
+    }
+
+    #[test]
+    fn test_plan_incremental_crawl_skips_unchanged_urls() {
+        // Three URLs: one never-crawled (Full), one cached-with-validator
+        // (Skip → unchanged), one cached-without-validator (Conditional).
+        let urls = vec![
+            CachedUrl { url: "https://fresh".into(), ..Default::default() },
+            CachedUrl {
+                url: "https://unchanged-etag".into(),
+                content_hash: Some("stored-hash".into()),
+                etag: Some("\"v1\"".into()),
+                ..Default::default()
+            },
+            CachedUrl {
+                url: "https://recheck".into(),
+                content_hash: Some("stored-hash".into()),
+                ..Default::default()
+            },
+        ];
+
+        let plan = plan_incremental_crawl(&urls);
+
+        // The unchanged (Skip) URL is NOT re-crawled.
+        let re_crawled: Vec<&str> = plan.re_crawl.iter().map(|c| c.url.as_str()).collect();
+        assert_eq!(re_crawled, vec!["https://fresh", "https://recheck"]);
+        assert_eq!(plan.re_crawl_count(), 2);
+
+        let unchanged: Vec<&str> = plan.unchanged.iter().map(|c| c.url.as_str()).collect();
+        assert_eq!(unchanged, vec!["https://unchanged-etag"]);
+        assert_eq!(plan.unchanged_count(), 1);
+
+        // 1 of 3 URLs skipped → skip ratio 1/3.
+        assert!((plan.skip_ratio() - 1.0 / 3.0).abs() < 1e-9);
+        assert!(describe_plan(&plan).contains("1 unchanged"));
+    }
+
+    #[test]
+    fn test_plan_incremental_crawl_skips_nothing_when_no_validators() {
+        // Entries with only a content hash (no etag/last_modified) must still
+        // be re-crawled (Conditional) — nothing may be silently dropped.
+        let urls = vec![
+            CachedUrl {
+                url: "https://x".into(),
+                content_hash: Some("h1".into()),
+                ..Default::default()
+            },
+            CachedUrl { url: "https://y".into(), ..Default::default() },
+        ];
+        let plan = plan_incremental_crawl(&urls);
+        assert_eq!(plan.re_crawl_count(), 2);
+        assert_eq!(plan.unchanged_count(), 0);
+        assert_eq!(DeltaNeed::classify(&urls[0]), DeltaNeed::Conditional);
     }
 
     #[test]

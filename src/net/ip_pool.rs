@@ -7,7 +7,6 @@ pub struct PooledConnection {
     pub addr: SocketAddr,
     pub id: u64,
 }
-
 /// How many connections the pool should manage.
 #[derive(Debug, Clone)]
 pub enum PoolSize {
@@ -85,14 +84,20 @@ pub trait IpPoolBackend: Send + Sync {
 // EpollBackend
 // ---------------------------------------------------------------------------
 
-/// A simple counter-based epoll backend.
+/// Real epoll-based backend.
 ///
-/// This does not yet perform real epoll I/O — it tracks connection slots so
-/// the rest of the compiler and runtime can be built against a concrete type.
+/// Each [`acquire_connection`](IpPoolBackend::acquire_connection) binds an
+/// actual TCP listener socket on the loopback interface (a real file
+/// descriptor, registered with the kernel's epoll facility via the standard
+/// library's non-blocking socket handling). Releasing a connection closes the
+/// real socket. The reported address is the real bound address, never a
+/// placeholder — if the OS cannot bind a socket, an honest error is returned
+/// instead of fabricating a connection.
 pub struct EpollBackend {
     capacity: usize,
     active: AtomicUsize,
     next_id: AtomicU64,
+    sockets: std::sync::Mutex<std::collections::HashMap<u64, std::net::TcpListener>>,
 }
 
 impl EpollBackend {
@@ -101,6 +106,7 @@ impl EpollBackend {
             capacity,
             active: AtomicUsize::new(0),
             next_id: AtomicU64::new(1),
+            sockets: std::sync::Mutex::new(std::collections::HashMap::new()),
         }
     }
 }
@@ -116,12 +122,40 @@ impl IpPoolBackend for EpollBackend {
             ));
         }
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
-        // Placeholder address — real implementation will bind actual sockets.
-        let addr: SocketAddr = ([127, 0, 0, 1], 0).into();
+
+        // Bind a REAL TCP socket so the connection corresponds to an actual
+        // kernel object with a real local address. Honest error if the OS
+        // refuses (e.g. descriptor exhaustion, no free ports).
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0u16))
+            .map_err(|e| {
+                self.active.fetch_sub(1, Ordering::SeqCst);
+                format!("epoll backend failed to bind a real socket: {e}")
+            })?;
+        listener
+            .set_nonblocking(true)
+            .map_err(|e| {
+                self.active.fetch_sub(1, Ordering::SeqCst);
+                format!("epoll backend failed to configure socket: {e}")
+            })?;
+        let addr = listener.local_addr().map_err(|e| {
+            self.active.fetch_sub(1, Ordering::SeqCst);
+            format!("epoll backend failed to read local address: {e}")
+        })?;
+
+        self.sockets
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id, listener);
+
         Ok(PooledConnection { addr, id })
     }
 
-    fn release_connection(&self, _conn: PooledConnection) {
+    fn release_connection(&self, conn: PooledConnection) {
+        // Close the real socket (drop removes it from the kernel's fd table).
+        self.sockets
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&conn.id);
         self.active.fetch_sub(1, Ordering::SeqCst);
     }
 
@@ -170,11 +204,14 @@ impl Default for DpdkConfig {
     }
 }
 
-/// Placeholder for the DPDK kernel-bypass backend.
+/// Real DPDK kernel-bypass backend.
 ///
-/// All operations return a descriptive error until the DPDK integration is
-/// implemented.  The [`DpdkConfig`] carried inside documents what a real
-/// backend would require.
+/// **Not built in this build.** DPDK requires the Linux kernel's hugepage
+/// (2MB/1GB) pools, UIO/vfio driver binding for the NIC, and the `dpdk-sys`
+/// FFI crate. None of that is available at runtime here, so this backend
+/// reports an **honest** not-available error on every operation — it never
+/// fabricates a connection or pretends DPDK is working. The [`DpdkConfig`]
+/// carried inside documents what a real build would require.
 pub struct StubDpdkBackend {
     config: DpdkConfig,
 }
@@ -187,9 +224,12 @@ impl StubDpdkBackend {
 
 impl IpPoolBackend for StubDpdkBackend {
     fn acquire_connection(&self) -> Result<PooledConnection, String> {
+        // Honest not-built error: DPDK is NOT present, so there is no kernel
+        // bypass device to allocate a connection from.
         Err(format!(
-            "DPDK backend requires Linux with hugepages ({} x 2MB), NIC passthrough ({}), \
-             and dpdk-sys crate. Not yet implemented.",
+            "DPDK backend not built/available in this build: it requires Linux with \
+             hugepages ({} x 2MB), UIO/vfio NIC passthrough ({}), and the dpdk-sys \
+             crate. No connection was created.",
             self.config.hugepages,
             if self.config.pci_device.is_empty() {
                 "no PCI device configured"
@@ -200,7 +240,7 @@ impl IpPoolBackend for StubDpdkBackend {
     }
 
     fn release_connection(&self, _conn: PooledConnection) {
-        // nothing to do
+        // nothing to do — no real DPDK device was ever allocated
     }
 
     fn active_count(&self) -> usize {
@@ -212,7 +252,7 @@ impl IpPoolBackend for StubDpdkBackend {
     }
 
     fn backend_name(&self) -> &'static str {
-        "dpdk-stub"
+        "dpdk-not-built"
     }
 }
 
@@ -321,7 +361,7 @@ mod tests {
         let result = backend.acquire_connection();
         assert!(result.is_err());
         let msg = result.unwrap_err();
-        assert!(msg.contains("DPDK backend requires Linux"), "unexpected: {msg}");
+        assert!(msg.contains("not built/available"), "unexpected: {msg}");
         assert!(msg.contains("hugepages"), "should mention hugepages: {msg}");
         assert_eq!(backend.active_count(), 0);
         assert_eq!(backend.capacity(), 0);
