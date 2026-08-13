@@ -44,7 +44,7 @@ use cranelift_codegen::ir::{
     Value as ClifValue,
 };
 use cranelift_codegen::isa::{self, TargetIsa};
-use cranelift_codegen::settings;
+use cranelift_codegen::settings::{self, Configurable};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{Linkage, Module};
@@ -101,7 +101,7 @@ pub struct CraneliftBackend {
     #[allow(dead_code)]
     module: Option<JITModule>,
     /// Target ISA for the host machine.
-    isa: Box<dyn TargetIsa>,
+    isa: std::sync::Arc<dyn TargetIsa>,
     /// Function builder context (reused across functions).
     func_ctx: FunctionBuilderContext,
 }
@@ -177,7 +177,7 @@ impl CraneliftBackend {
                 for (i, param) in fn_decl.params.iter().enumerate() {
                     let clif_ty = type_expr_to_clif(&param.ty);
                     params.push((param.name.clone(), clif_ty));
-                    param_vars.insert(param.name.clone(), Variable::new(i));
+                    param_vars.insert(param.name.clone(), Variable::from_u32(i as u32));
                 }
                 let ret_ty = if let Some(ref ret) = fn_decl.return_type {
                     type_expr_to_clif(ret)
@@ -209,7 +209,7 @@ impl CraneliftBackend {
         let mut ir_functions: Vec<(String, Function)> = Vec::new();
         let mut ctx = CompileContext {
             env,
-            functions: &self.functions,
+            functions: self.functions.clone(),
         };
 
         for item in &program.items {
@@ -235,6 +235,8 @@ impl CraneliftBackend {
         );
         let mut module = JITModule::new(jit_builder);
 
+        let mut func_ids: Vec<(String, cranelift_module::FuncId)> = Vec::new();
+
         for (name, func) in &ir_fns {
             let mut ctx = module.make_context();
             ctx.func = func.clone();
@@ -246,6 +248,7 @@ impl CraneliftBackend {
             module
                 .define_function(id, &mut ctx)
                 .map_err(|e| format!("failed to define function '{name}': {e}"))?;
+            func_ids.push((name.clone(), id));
 
             module.clear_context(&mut ctx);
         }
@@ -254,12 +257,8 @@ impl CraneliftBackend {
             .finalize_definitions()
             .map_err(|e| format!("JIT finalization failed: {e}"))?;
 
-        for (name, _) in &ir_fns {
-            let ptr = module.get_finalized_function(
-                module.find_function(name).ok_or_else(|| {
-                    format!("function '{name}' not found after finalization")
-                })?,
-            );
+        for (name, id) in &func_ids {
+            let ptr = module.get_finalized_function(*id);
             self.compiled_fns.insert(name.clone(), ptr);
         }
 
@@ -291,7 +290,7 @@ impl CraneliftBackend {
             .iter()
             .fold(0usize, |acc, &b| acc.wrapping_mul(31).wrapping_add(b as usize));
         let mut func = Function::with_name_signature(
-            cranelift_codegen::ir::ExternalName::user(0, hash),
+            cranelift_codegen::ir::UserFuncName::user(0, hash as u32),
             sig,
         );
 
@@ -311,12 +310,13 @@ impl CraneliftBackend {
             variables.insert(name.clone(), (var, *clif_ty));
         }
 
+        let next_var = variables.len();
         let mut emit_state = EmitState {
             variables,
             loop_stack: Vec::new(),
-            functions: ctx.functions,
+            functions: &ctx.functions,
             isa: &*self.isa,
-            next_var: variables.len(),
+            next_var,
         };
 
         emit_state.emit_block(&mut builder, &fn_decl.body)?;
@@ -331,18 +331,29 @@ impl CraneliftBackend {
 
 struct CompileContext<'a> {
     env: &'a TypeEnv,
-    functions: &'a HashMap<String, FnSig>,
+    functions: HashMap<String, FnSig>,
 }
 
 // ── Emission State (per-function) ───────────────────────────────────────────
 
 /// Loop context pushed while lowering a loop body, giving `break`/`continue`
 /// their branch targets.
+#[derive(Clone, Copy)]
 struct LoopCtx {
     /// Loop header block — `continue` jumps here to re-evaluate the condition.
     header: ClifBlock,
     /// Loop exit block — `break` jumps here.
     exit: ClifBlock,
+}
+
+/// Whether the given block already ends in a terminator (the 0.111
+/// replacement for the private `FunctionBuilder::is_filled()`).
+fn block_is_filled(builder: &FunctionBuilder, block: ClifBlock) -> bool {
+    builder
+        .func
+        .layout
+        .last_inst(block)
+        .map_or(false, |inst| builder.func.dfg.insts[inst].opcode().is_terminator())
 }
 
 struct EmitState<'a> {
@@ -379,7 +390,7 @@ impl<'a> EmitState<'a> {
         match &stmt.kind {
             StmtKind::Let { name, ty, value } => {
                 let val = self.emit_expr(builder, value)?;
-                let clif_ty = if let Some(ref t) = ty {
+                let clif_ty = if let Some(t) = ty {
                     type_expr_to_clif(t)
                 } else {
                     types::I64
@@ -391,7 +402,7 @@ impl<'a> EmitState<'a> {
             }
             StmtKind::Var { name, ty, value } => {
                 let val = self.emit_expr(builder, value)?;
-                let clif_ty = if let Some(ref t) = ty {
+                let clif_ty = if let Some(t) = ty {
                     type_expr_to_clif(t)
                 } else {
                     types::I64
@@ -688,7 +699,7 @@ impl<'a> EmitState<'a> {
                 // Then block
                 builder.switch_to_block(then_blk);
                 let then_result = self.emit_block_value(builder, then_block)?;
-                if !builder.is_filled() {
+                if !block_is_filled(builder, builder.current_block().unwrap()) {
                     builder.ins().jump(merge_blk, &[then_result]);
                 }
                 builder.seal_block(then_blk);
@@ -705,7 +716,7 @@ impl<'a> EmitState<'a> {
                     }
                     None => builder.ins().iconst(types::I64, 0),
                 };
-                if !builder.is_filled() {
+                if !block_is_filled(builder, builder.current_block().unwrap()) {
                     builder.ins().jump(merge_blk, &[else_result]);
                 }
                 builder.seal_block(else_blk);
@@ -750,7 +761,12 @@ impl<'a> EmitState<'a> {
                 if let Ok(offset) = field.parse::<u32>() {
                     let base = obj;
                     let addr = builder.ins().iadd_imm(base, offset as i64);
-                    Ok(builder.ins().load(types::I64, cranelift_codegen::ir::MemFlags::new(), addr))
+                    Ok(builder.ins().load(
+                        types::I64,
+                        cranelift_codegen::ir::MemFlags::new(),
+                        addr,
+                        cranelift_codegen::ir::immediates::Offset32::new(0),
+                    ))
                 } else {
                     Ok(obj)
                 }
@@ -781,7 +797,9 @@ impl<'a> EmitState<'a> {
             | ExprKind::Await(_)
             | ExprKind::IfLet { .. }
             | ExprKind::DotIdent(_)
-            | ExprKind::Interpolation(_) => Err(format!(
+            | ExprKind::Interpolation(_)
+            | ExprKind::Spawn { .. }
+            | ExprKind::Select { .. } => Err(format!(
                 "expression kind {:?} not yet implemented",
                 expr.kind
             )),
@@ -792,7 +810,7 @@ impl<'a> EmitState<'a> {
 
     /// Allocate (declare) a fresh Cranelift variable of the given type.
     fn fresh_var(&mut self, builder: &mut FunctionBuilder, ty: ClifType) -> Variable {
-        let var = Variable::new(self.next_var);
+        let var = Variable::from_u32(self.next_var as u32);
         self.next_var += 1;
         builder.declare_var(var, ty);
         var
@@ -854,7 +872,7 @@ impl<'a> EmitState<'a> {
         self.loop_stack.push(LoopCtx { header, exit });
         self.emit_block(builder, body)?;
         self.loop_stack.pop();
-        if !builder.is_filled() {
+        if !block_is_filled(builder, builder.current_block().unwrap()) {
             builder.ins().jump(header, &[]);
         }
         builder.seal_block(body_blk);
@@ -912,7 +930,7 @@ impl<'a> EmitState<'a> {
             self.loop_stack.push(LoopCtx { header, exit });
             self.emit_block(builder, body)?;
             self.loop_stack.pop();
-            if !builder.is_filled() {
+            if !block_is_filled(builder, builder.current_block().unwrap()) {
                 // Increment the counter and loop back.
                 let c = builder.use_var(counter);
                 let next = builder.ins().iadd_imm(c, 1);
@@ -1000,9 +1018,12 @@ impl<'a> EmitState<'a> {
             .fold(0usize, |acc, &b| {
                 acc.wrapping_mul(31).wrapping_add(b as usize)
             });
+        let sig_ref = builder.import_signature(callee_sig);
         let fn_ref = builder.import_function(cranelift_codegen::ir::ExtFuncData {
-            name: cranelift_codegen::ir::ExternalName::user(0, hash),
-            signature: callee_sig,
+            name: cranelift_codegen::ir::ExternalName::User(
+                cranelift_codegen::ir::UserExternalNameRef::from_u32(hash as u32),
+            ),
+            signature: sig_ref,
             colocated: true,
         });
 

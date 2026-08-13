@@ -7,6 +7,8 @@ pub mod agent_runtime;
 pub mod agent_safety_pass;
 pub mod ai_act_pass;
 pub mod ast;
+#[cfg(feature = "jit")]
+pub mod codegen_cranelift;
 pub mod browser;
 pub mod cli;
 pub mod codegen;
@@ -29,6 +31,8 @@ pub mod identity_pass;
 pub mod interp;
 pub use interp::Value;
 pub mod interp_hackthecart_dispatch;
+#[cfg(feature = "jit")]
+pub mod jit;
 pub mod legal_pass;
 pub mod lexer;
 pub mod lineage_pass;

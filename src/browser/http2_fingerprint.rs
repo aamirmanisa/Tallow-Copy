@@ -298,7 +298,7 @@ impl Http2ConnConfig {
         builder
             .header_table_size(self.header_table_size)
             .enable_push(self.enable_push)
-            .max_concurrent_streams(Some(self.max_concurrent_streams))
+            .max_concurrent_streams(self.max_concurrent_streams)
             .initial_window_size(self.initial_window_size)
             .max_frame_size(self.max_frame_size)
             .max_header_list_size(self.max_header_list_size);
@@ -438,7 +438,7 @@ where
     }
     let request = request.body(()).expect("request body");
 
-    let (mut send_stream, response) = client.send_request(request, false)?;
+    let (response, mut send_stream) = client.send_request(request, false)?;
     send_stream.send_data(bytes::Bytes::new(), true)?;
     drop(send_stream);
 

@@ -170,6 +170,17 @@ sp800-185 = { version = "0.2", features = ["parallelhash"] }
 sm2 = "0.13"
 cryptoki = { version = "0.7" }
 
+# Real Cranelift JIT backend (feature-gated, default OFF — see [features]):
+#   jit -> cranelift-codegen/frontend/jit/module + target-lexicon.
+# These replace no existing dependency; they are purely additive and only
+# pulled in when `--features jit` is requested. Versions pinned to 0.111
+# (cranelift-codegen 0.111.12) which is vendored in the local cargo cache.
+cranelift-codegen = { version = "0.111", optional = true }
+cranelift-frontend = { version = "0.111", optional = true }
+cranelift-jit = { version = "0.111", optional = true }
+cranelift-module = { version = "0.111", optional = true }
+target-lexicon = { version = "0.12", optional = true }
+
 [features]
 # `stealth-http` is enabled BY DEFAULT so a stock build uses the real
 # wreq/BoringSSL ClientHello impersonation instead of falling back to the
@@ -210,6 +221,20 @@ s3-storage = ["dep:object_store"]
 # src/browser/job_queue.rs). Requires a reachable Redis server; see
 # deploy/redis-backend.md for how to run a distributed Tallow cluster.
 redis-backend = ["dep:redis"]
+# Real Cranelift JIT backend (`src/codegen_cranelift.rs` + `src/jit.rs`).
+# OFF by default so a stock build stays dependency-light. When enabled, the
+# tracing JIT hooks the interpreter to hot-compile basic blocks to native
+# code via Cranelift 0.111. The JIT path only activates at runtime when the
+# `TALLOW_JIT` env var is set (default OFF), so behavior is unchanged unless
+# explicitly opted in. Cranelift 0.111 + target-lexicon 0.12 are vendored in
+# the local cargo cache and resolve offline.
+jit = [
+    "dep:cranelift-codegen",
+    "dep:cranelift-frontend",
+    "dep:cranelift-jit",
+    "dep:cranelift-module",
+    "dep:target-lexicon",
+]
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Storage_FileSystem", "Win32_Security", "Win32_System_IO", "Win32_System_Ioctl"] }
