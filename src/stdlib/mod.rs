@@ -8,6 +8,7 @@ use crate::interp::Value;
 /// Result type for all stdlib dispatch functions.
 pub type StdlibResult = Result<Value, String>;
 
+pub mod browser;
 pub mod compress;
 pub mod copy;
 pub mod copy_engine;
@@ -16,8 +17,10 @@ pub mod crypto;
 pub mod stealth_http;
 pub mod deals;
 pub mod docs;
+pub mod edgar;
 pub mod env;
 pub mod filter;
+pub mod filings;
 pub mod forensics;
 pub mod fs;
 pub mod gama_api;
@@ -26,6 +29,7 @@ pub mod http;
 pub mod io_backend;
 pub mod json;
 pub mod log;
+pub mod market;
 pub mod math;
 pub mod mesh;
 pub mod net;
@@ -42,6 +46,7 @@ pub mod url;
 pub mod beehiiv;
 pub mod medium;
 pub mod substack;
+pub mod cxense;
 pub mod wordpress;
 pub mod ghost;
 pub mod oauth;
@@ -59,12 +64,16 @@ pub mod azure_phish;
 /// (allowing the caller to fall through to other dispatch mechanisms).
 pub fn dispatch(module: &str, function: &str, args: Vec<Value>) -> Option<StdlibResult> {
     match module {
+        "browser" => browser::dispatch(function, args),
         "compress" => compress::dispatch(function, args),
         "copy" => copy::dispatch(function, args),
         "crypto" => crypto::dispatch(function, args),
+        "deals" => deals::dispatch(function, args),
         "docs" => docs::dispatch(function, args),
+        "edgar" => edgar::dispatch(function, args),
         "env" => env::dispatch(function, args),
         "filter" => filter::dispatch(function, args),
+        "filings" => filings::dispatch(function, args),
         "forensics" => forensics::dispatch(function, args),
         "fs" => fs::dispatch(function, args),
         "gama_api" => gama_api::dispatch(function, args),
@@ -72,6 +81,7 @@ pub fn dispatch(module: &str, function: &str, args: Vec<Value>) -> Option<Stdlib
         "http" => http::dispatch(function, args),
         "json" => json::dispatch(function, args),
         "log" => log::dispatch(function, args),
+        "market" => market::dispatch(function, args),
         "math" => math::dispatch(function, args),
         "mesh" => mesh::dispatch(function, args),
         "MeshNode" => mesh::dispatch(function, args),
@@ -116,6 +126,7 @@ pub fn dispatch(module: &str, function: &str, args: Vec<Value>) -> Option<Stdlib
         "sync" => sync::dispatch(function, args),
         "beehiiv" => beehiiv::dispatch(function, args),
         "medium" => medium::dispatch(function, args),
+        "cxense" => cxense::dispatch(function, args),
         "substack" => substack::dispatch(function, args),
         "wordpress" => wordpress::dispatch(function, args),
         "ghost" => ghost::dispatch(function, args),
@@ -205,6 +216,10 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
             // Document generator struct types
             "ExcelWorkbook" | "ExcelSheet" | "WordDocument" | "DocElement" => {
                 docs::dispatch_method(object, method, args)
+            }
+            "BrowserSurfaceManifest" | "BrowserSurfaceEntry" | "BrowserPipeTransportStatus"
+            | "BrowserFallbackBoundary" | "BrowserFallbackServiceStatus" => {
+                browser::dispatch_method(object, method, args)
             }
             "MeshNode" | "PeerInfo" => mesh::dispatch_method(object, method, args),
             "GrpcServer" => net::dispatch_method(object, method, args),
