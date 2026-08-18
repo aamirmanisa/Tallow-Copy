@@ -235,6 +235,21 @@ def _cxense_referrer(style: str) -> str:
         return "https://t.co/reader"
     return "https://news.google.com/"
 
+# Domains behind DataDome at the edge — direct/proxy fetches always 401, only the
+# stealth browser (JS proof-of-work or a configured DataDomeSliderTask solver) can
+# pass. Extraction jumps straight to the browser for these.
+DATADOME_DOMAINS = (
+    "wsj.com", "www.wsj.com",
+    "barrons.com", "www.barrons.com",
+    "marketwatch.com", "www.marketwatch.com",
+    "lemonde.fr", "www.lemonde.fr",
+    "lefigaro.fr", "www.lefigaro.fr",
+    "realmadrid.com",
+)
+def _is_datadome_domain(url: str) -> bool:
+    host = urllib.parse.urlparse(url).netloc.lower()
+    return host in DATADOME_DOMAINS
+
 PAYWALL_DOMAIN_RULES = {
     # WSJ: Cxense meter; BPC uses a plain desktop Chrome UA (NOT Googlebot for www),
     # a heavy-traffic referrer WSJ whitelists, and blocks Cxense/AMP-subscription JS.
@@ -905,17 +920,30 @@ def _tallow_reader(url, anon=False, budget=None):
         if r.status_code == 401:
             log.warning("tallow-reader rejected token (401) — re-run daemon to rotate")
             return None
-        r.raise_for_status()
-        d = r.json()
+        # The daemon returns 422 whenever extraction errored (e.g. DataDome
+        # unsolved), but the body STILL carries the harvested `cookies` dict —
+        # don't raise and discard them. Parse the body regardless of status.
+        try:
+            d = r.json()
+        except Exception as e:
+            log.warning("tallow-reader non-JSON response (%s): %s", r.status_code, e)
+            return None
         # Harvest cookies the browser obtained (e.g. DataDome `ct`) even if the
         # page didn't yield readable content — the caller may replay them.
         cookies = d.get("cookies") or {}
+        dd_cookie = cookies.get("datadome") if isinstance(cookies, dict) else None
         if d.get("error"):
             log.warning("tallow-reader extract error: %s", d["error"])
-            return {"_cookies": cookies} if cookies else None
+            out = {"_cookies": cookies} if cookies else None
+            if out is not None and dd_cookie:
+                out["_datadome_cookie"] = dd_cookie
+            return out
         if not d.get("content") or d.get("length", 0) < 80:
             log.warning("tallow-reader returned too-short content for %s", url)
-            return {"_cookies": cookies} if cookies else None
+            out = {"_cookies": cookies} if cookies else None
+            if out is not None and dd_cookie:
+                out["_datadome_cookie"] = dd_cookie
+            return out
         out = {
             "title": d.get("title", ""),
             "content": d["content"],
@@ -925,6 +953,8 @@ def _tallow_reader(url, anon=False, budget=None):
         }
         if cookies:
             out["_cookies"] = cookies
+        if dd_cookie:
+            out["_datadome_cookie"] = dd_cookie
         return out
     except Exception as e:
         log.warning("tallow-reader call failed: %s", e)
@@ -1466,6 +1496,28 @@ def extract_generic(url, anon=False):
         # 401/403 on every referrer → likely DataDome edge (WSJ). Fall through to
         # the archive ladder + stealth browser below, which handle the edge.
         log.warning("all Cxense referrers blocked for %s — falling through", url)
+    # DataDome-edge domains: the direct + proxy/archive ladder always 401s, and the
+    # ONLY path that can solve the challenge is the stealth browser (JS PoW or the
+    # DataDomeSliderTask solver). Jump to the browser immediately for these instead
+    # of burning the 30s budget on proxies that can never pass the edge.
+    if _is_datadome_domain(url):
+        log.info("DataDome-edge domain — going straight to stealth browser for %s", url)
+        remain = _deadline - _t.time()
+        if remain > 5:
+            sb = extract_via_stealth(url, anon=anon, budget=remain)
+            if sb and sb.get("content"):
+                return sb
+            if sb and sb.get("_cookies"):
+                replay = _extract_with_cookies(url, sb["_cookies"], rule)
+                if replay:
+                    return replay
+            if sb and sb.get("_datadome_cookie"):
+                # The browser got a DataDome cookie but couldn't read the page —
+                # report it so the caller knows a solver key is the unlock.
+                return {"error": sb.get("error") or "DataDome challenge unsolved",
+                        "datadome_cookie": sb["_datadome_cookie"], "datadome_blocked": True}
+        return {"error": "DataDome challenge unsolved — needs TALLOW_2CAPTCHA_API_KEY or residential proxy",
+                "datadome_blocked": True}
     # Reader-proxy ladder (smry.ai technique): jina → wayback /web/2/ → archive.is.
     # These mirrors fetch the SAME url but aren't paywalled, so the full body returns.
     for via in _reader_proxies(url, anon=anon, deadline=_deadline):

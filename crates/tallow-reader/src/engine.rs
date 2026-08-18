@@ -235,7 +235,8 @@ async fn run_extraction(page: &Page, url: &str) -> ExtractResult {
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     }
 
-    // Detect Cloudflare/JS challenge.
+    // Detect Cloudflare/JS challenge + DataDome interstitial.
+    let mut dd_cookie_harvested: Option<String> = None;
     if let Ok(diag) = page
         .evaluate_expression(
             r#"JSON.stringify({
@@ -250,6 +251,43 @@ async fn run_extraction(page: &Page, url: &str) -> ExtractResult {
         let s = diag.to_string();
         if s.contains("\"isChallenge\":true") {
             return ExtractResult::error(url, "blocked by JS/Cloudflare challenge");
+        }
+    }
+
+    // DataDome interstitial (WSJ/MarketWatch/Barron's + others). Two paths:
+    // 1) JS proof-of-work that auto-resolves when the stealth fingerprint passes —
+    //    wait for it; 2) interactive slider (flagged datacenter ASN) — solve via a
+    //    configured CAPTCHA service, inject the cookie, reload. Either way, harvest
+    //    the validated `datadome` cookie for the caller to replay server-side.
+    let dd = crate::datadome::detect(&page).await;
+    if dd.is_challenge {
+        tracing::info!("DataDome challenge detected (rt={:?}, has_cookie={})", dd.rt, dd.has_cookie);
+        // Path 1: wait for JS proof-of-work to auto-resolve (stealth passes).
+        let resolved = crate::datadome::wait_for_resolution(&page, 15).await;
+        if resolved {
+            tracing::info!("DataDome JS proof-of-work auto-resolved (stealth passed)");
+        } else {
+            // Path 2: challenge persists after the JS PoW window — try the
+            // configured CAPTCHA solver (handles interactive slider AND bot-mode
+            // interstitials; DataDomeSliderTask works for every DataDome mode).
+            tracing::warn!("DataDome challenge persisted after PoW wait; attempting solver (if configured)");
+            match crate::datadome::solve_interactive(&page, url).await {
+                Ok(Some(cookie)) => dd_cookie_harvested = Some(cookie),
+                Ok(None) => tracing::warn!("no CAPTCHA solver configured (set TALLOW_2CAPTCHA_API_KEY) — challenge unsolved"),
+                Err(e) => tracing::warn!("DataDome solve failed: {e}"),
+            }
+        }
+        // Harvest whatever `datadome` cookie exists now (initial or validated) so the
+        // caller can replay it server-side even if the browser couldn't read the page.
+        if dd_cookie_harvested.is_none() {
+            if let Ok(cookies) = page.get_cookies().await {
+                for c in cookies {
+                    if c.name.eq_ignore_ascii_case("datadome") && !c.value.is_empty() {
+                        dd_cookie_harvested = Some(c.value);
+                        break;
+                    }
+                }
+            }
         }
     }
 
@@ -322,9 +360,28 @@ async fn run_extraction(page: &Page, url: &str) -> ExtractResult {
     }
 
     if length < 80 {
-        return ExtractResult::error(url, "no readable content extracted");
+        // Even on failure, return the DataDome cookie so the caller can replay it.
+        let mut cookies = HashMap::new();
+        if let Some(c) = dd_cookie_harvested.clone() {
+            cookies.insert("datadome".to_string(), c);
+        }
+        return ExtractResult {
+            url: url.to_string(),
+            title,
+            content,
+            length,
+            source: "stealth-browser".to_string(),
+            member,
+            exit_ip: None,
+            error: Some("no readable content extracted".to_string()),
+            cookies,
+        };
     }
 
+    let mut cookies = HashMap::new();
+    if let Some(c) = dd_cookie_harvested {
+        cookies.insert("datadome".to_string(), c);
+    }
     ExtractResult {
         url: url.to_string(),
         title,
@@ -334,7 +391,7 @@ async fn run_extraction(page: &Page, url: &str) -> ExtractResult {
         member,
         exit_ip: None,
         error: None,
-        cookies: HashMap::new(),
+        cookies,
     }
 }
 
