@@ -184,6 +184,16 @@ impl Page {
         wait_until: WaitUntil,
         soft_timeout: bool,
     ) -> Result<NavigationResult, BrowserError> {
+        // Subscribe to events BEFORE enabling any domain or navigating. The
+        // broadcast channel drops events broadcast while zero subscribers are
+        // attached (`send()` → `Err(SendError)`). Enabling lifecycle events on
+        // a fresh page immediately emits lifecycle events for the current
+        // (about:blank) document — if we subscribe after those, the whole
+        // event stream can be lost and `Page.navigate` will hang waiting for a
+        // lifecycle event that was never delivered. Subscribe first so
+        // `receiver_count() >= 1` for every subsequent event.
+        let mut events = self.client.subscribe();
+
         // Enable lifecycle events
         self.client
             .send_command_with_session(
@@ -202,9 +212,6 @@ impl Page {
         // CDP-automation signal for anti-bot systems, and `Runtime.evaluate`
         // works without it (only `Runtime.*` event delivery requires enable).
         // Console capture opts in lazily via `Page::console_messages()`.
-
-        // Subscribe to events before navigating
-        let mut events = self.client.subscribe();
 
         // Send navigation command
         let result = self
@@ -1163,6 +1170,26 @@ impl Page {
             .and_then(|r| r.get("value"))
             .cloned()
             .unwrap_or(Value::Null))
+    }
+
+    /// Evaluate a JavaScript expression and return the RAW CDP `Runtime.evaluate`
+    /// response (serde_json), preserving the `objectId` for element returns.
+    ///
+    /// Unlike [`evaluate_expression`] (which forces `returnByValue` and extracts
+    /// only the `value` field), this keeps the full RemoteObject so callers can
+    /// build ElementHandles from `objectId`. Primitives still serialize by value.
+    pub async fn evaluate_raw(&self, expression: &str) -> Result<Value, BrowserError> {
+        self.client
+            .send_command_with_session(
+                "Runtime.evaluate",
+                Some(json!({
+                    "expression": expression,
+                    "returnByValue": false,
+                    "awaitPromise": true
+                })),
+                &self.session_id,
+            )
+            .await
     }
 
     /// Extract all matching elements' text content in ONE CDP call.
@@ -2715,6 +2742,15 @@ WebGLRenderingContext.prototype.getParameter = function(parameter) {
     /// Retrieve all cookies from the browser context via CDP Network.getCookies.
     pub async fn get_cookies(&self) -> Result<Vec<super::session::CdpCookie>, BrowserError> {
         super::session::get_cookies(&self.client, &self.session_id).await
+    }
+
+    /// Delete only cookies whose name starts with any `prefixes` (Cxense meter
+    /// counters, etc.). Returns the number deleted. See session helper docs.
+    pub async fn delete_cookies_by_prefix(
+        &self,
+        prefixes: &[&str],
+    ) -> Result<usize, BrowserError> {
+        super::session::delete_cookies_by_prefix(&self.client, &self.session_id, prefixes).await
     }
 
     /// Generate a Cookie header string from browser cookies for a given URL.

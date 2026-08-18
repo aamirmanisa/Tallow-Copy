@@ -102,6 +102,37 @@ pub async fn clear_cookies(
     Ok(())
 }
 
+/// Delete only the cookies whose name starts with any of `prefixes` (case-sensitive),
+/// leaving every other cookie intact. Used to reset Cxense meter counters (cX_P,
+/// cX_C, _cX_…) before a fresh navigation so the paywall quota never accumulates
+/// across pooled-browser reuse. Returns the number of cookies deleted.
+pub async fn delete_cookies_by_prefix(
+    client: &CdpClient,
+    session_id: &str,
+    prefixes: &[&str],
+) -> Result<usize, BrowserError> {
+    let cookies = get_cookies(client, session_id).await?;
+    let mut deleted = 0usize;
+    for cookie in cookies {
+        let matched = prefixes.iter().any(|p| cookie.name.starts_with(p));
+        if !matched {
+            continue;
+        }
+        let params = json!({
+            "name": cookie.name,
+            "domain": cookie.domain,
+            "path": cookie.path,
+        });
+        let r = client
+            .send_command_with_session("Network.deleteCookies", Some(params), session_id)
+            .await;
+        if r.is_ok() {
+            deleted += 1;
+        }
+    }
+    Ok(deleted)
+}
+
 // ── DOM Storage operations (BRSS-04) ─────────────────────────────────
 
 /// Build the DOMStorage `storageId` parameter.
