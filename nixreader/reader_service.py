@@ -223,6 +223,10 @@ CXENSE_DOMAINS = {
     "courant.com": "drudge", "chicagotribune.com": "drudge",
     "nypost.com": "social", "www.nypost.com": "social",
     "theglobeandmail.com": "social", "www.theglobeandmail.com": "social",
+    "fortune.com": "social", "www.fortune.com": "social",
+    "statnews.com": "google", "www.statnews.com": "google",
+    "politico.com": "google", "www.politico.com": "google",
+    "theinformation.com": "social", "www.theinformation.com": "social",
 }
 def _cxense_referrer(style: str) -> str:
     if style == "drudge":
@@ -278,6 +282,14 @@ PAYWALL_DOMAIN_RULES = {
     "www.nypost.com": {"ua": "desktop", "ref": "https://t.co/reader", "cxense": "social"},
     "theglobeandmail.com": {"ua": "desktop", "ref": "https://t.co/reader", "cxense": "social"},
     "www.theglobeandmail.com": {"ua": "desktop", "ref": "https://t.co/reader", "cxense": "social"},
+    "fortune.com": {"ua": "desktop", "ref": "https://t.co/reader", "cxense": "social"},
+    "www.fortune.com": {"ua": "desktop", "ref": "https://t.co/reader", "cxense": "social"},
+    "statnews.com": {"ua": "googlebot", "cxense": "google"},
+    "www.statnews.com": {"ua": "googlebot", "cxense": "google"},
+    "politico.com": {"ua": "googlebot", "cxense": "google"},
+    "www.politico.com": {"ua": "googlebot", "cxense": "google"},
+    "theinformation.com": {"ua": "desktop", "ref": "https://t.co/reader", "cxense": "social"},
+    "www.theinformation.com": {"ua": "desktop", "ref": "https://t.co/reader", "cxense": "social"},
 }
 
 def _reset_cxense_meter(cookie_header: str = "") -> str:
