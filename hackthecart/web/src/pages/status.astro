@@ -1,0 +1,78 @@
+---
+import Layout from "../layouts/Layout.astro";
+---
+
+<Layout title="Status — HackTheCart">
+  <main class="legal-page">
+    <h1>Status</h1>
+    <p class="legal-updated">Last updated: April 2026</p>
+
+    <section>
+      <h2>Service health</h2>
+      <p>Core API, search, and public web pages are monitored for uptime and latency. Current status: <strong>Operational</strong>.</p>
+    </section>
+
+    <section>
+      <h2>Incident updates</h2>
+      <p>If there is an active incident, updates will be published on this page with timeline and resolution notes.</p>
+    </section>
+
+    <section>
+      <h2>Contact</h2>
+      <p>Report issues to <a href="mailto:support@hackthecart.com">support@hackthecart.com</a>.</p>
+    </section>
+  </main>
+</Layout>
+
+<style>
+  .legal-page {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 48px 32px 80px;
+  }
+  .legal-page h1 {
+    font-family: var(--serif);
+    font-size: 36px;
+    font-weight: 400;
+    color: var(--ink);
+    letter-spacing: -0.01em;
+    padding-bottom: 4px;
+  }
+  .legal-updated {
+    font-family: var(--sans);
+    font-size: 13px;
+    color: var(--ink-30);
+    margin-top: 4px;
+    margin-bottom: 36px;
+    padding-bottom: 16px;
+    border-bottom: 2px solid var(--ink);
+  }
+  .legal-page section {
+    margin-bottom: 28px;
+    padding-bottom: 24px;
+    border-bottom: 1px solid var(--ink-08);
+  }
+  .legal-page section:last-child {
+    border-bottom: none;
+  }
+  .legal-page section h2 {
+    font-family: var(--serif);
+    font-size: 20px;
+    font-weight: 400;
+    color: var(--ink);
+    margin-bottom: 8px;
+  }
+  .legal-page section p {
+    font-family: var(--sans);
+    font-size: 15px;
+    line-height: 1.8;
+    color: var(--ink-50);
+  }
+  .legal-page a {
+    color: var(--teal);
+    text-decoration: none;
+  }
+  .legal-page a:hover {
+    text-decoration: underline;
+  }
+</style>

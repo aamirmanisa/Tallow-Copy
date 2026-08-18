@@ -1,0 +1,324 @@
+{
+    "schema_version":  "hackthecart.stripe_operational_readiness_check.v2",
+    "findings":  [
+                     {
+                         "category":  "stripe_prereqs",
+                         "severity":  "error",
+                         "item":  "STR-001",
+                         "message":  "not launch-ready (status=open). strict mode requires done"
+                     },
+                     {
+                         "category":  "stripe_prereqs",
+                         "severity":  "error",
+                         "item":  "STR-001",
+                         "message":  "strict mode requires evidence_path"
+                     },
+                     {
+                         "category":  "stripe_prereqs",
+                         "severity":  "error",
+                         "item":  "STR-002",
+                         "message":  "not launch-ready (status=open). strict mode requires done"
+                     },
+                     {
+                         "category":  "stripe_prereqs",
+                         "severity":  "error",
+                         "item":  "STR-002",
+                         "message":  "strict mode requires evidence_path"
+                     },
+                     {
+                         "category":  "stripe_prereqs",
+                         "severity":  "error",
+                         "item":  "STR-003",
+                         "message":  "not launch-ready (status=open). strict mode requires done"
+                     },
+                     {
+                         "category":  "stripe_prereqs",
+                         "severity":  "error",
+                         "item":  "STR-003",
+                         "message":  "strict mode requires evidence_path"
+                     },
+                     {
+                         "category":  "stripe_prereqs",
+                         "severity":  "error",
+                         "item":  "STR-004",
+                         "message":  "not launch-ready (status=open). strict mode requires done"
+                     },
+                     {
+                         "category":  "stripe_prereqs",
+                         "severity":  "error",
+                         "item":  "STR-004",
+                         "message":  "strict mode requires evidence_path"
+                     },
+                     {
+                         "category":  "stripe_prereqs",
+                         "severity":  "error",
+                         "item":  "STR-005",
+                         "message":  "not launch-ready (status=open). strict mode requires done"
+                     },
+                     {
+                         "category":  "stripe_prereqs",
+                         "severity":  "error",
+                         "item":  "STR-005",
+                         "message":  "strict mode requires evidence_path"
+                     },
+                     {
+                         "category":  "stripe_prereqs",
+                         "severity":  "error",
+                         "item":  "STR-006",
+                         "message":  "not launch-ready (status=open). strict mode requires done"
+                     },
+                     {
+                         "category":  "stripe_prereqs",
+                         "severity":  "error",
+                         "item":  "STR-006",
+                         "message":  "strict mode requires evidence_path"
+                     },
+                     {
+                         "category":  "stripe_prereqs",
+                         "severity":  "error",
+                         "item":  "STR-007",
+                         "message":  "not launch-ready (status=open). strict mode requires done"
+                     },
+                     {
+                         "category":  "stripe_prereqs",
+                         "severity":  "error",
+                         "item":  "STR-007",
+                         "message":  "strict mode requires evidence_path"
+                     },
+                     {
+                         "category":  "stripe_prereqs",
+                         "severity":  "error",
+                         "item":  "STR-008",
+                         "message":  "not launch-ready (status=open). strict mode requires done"
+                     },
+                     {
+                         "category":  "stripe_prereqs",
+                         "severity":  "error",
+                         "item":  "STR-008",
+                         "message":  "strict mode requires evidence_path"
+                     },
+                     {
+                         "category":  "sales_tax",
+                         "severity":  "error",
+                         "item":  "TX",
+                         "message":  "registration-required jurisdiction must be done in strict mode (status=open)"
+                     },
+                     {
+                         "category":  "sales_tax",
+                         "severity":  "error",
+                         "item":  "TX",
+                         "message":  "strict mode requires evidence_path for registration-required/conditional jurisdictions"
+                     },
+                     {
+                         "category":  "sales_tax",
+                         "severity":  "error",
+                         "item":  "CA",
+                         "message":  "conditional nexus row must be resolved (done/waived) in strict mode (status=open)"
+                     },
+                     {
+                         "category":  "sales_tax",
+                         "severity":  "error",
+                         "item":  "CA",
+                         "message":  "strict mode requires evidence_path for registration-required/conditional jurisdictions"
+                     },
+                     {
+                         "category":  "sales_tax",
+                         "severity":  "error",
+                         "item":  "NY",
+                         "message":  "conditional nexus row must be resolved (done/waived) in strict mode (status=open)"
+                     },
+                     {
+                         "category":  "sales_tax",
+                         "severity":  "error",
+                         "item":  "NY",
+                         "message":  "strict mode requires evidence_path for registration-required/conditional jurisdictions"
+                     },
+                     {
+                         "category":  "sales_tax",
+                         "severity":  "error",
+                         "item":  "FL",
+                         "message":  "conditional nexus row must be resolved (done/waived) in strict mode (status=open)"
+                     },
+                     {
+                         "category":  "sales_tax",
+                         "severity":  "error",
+                         "item":  "FL",
+                         "message":  "strict mode requires evidence_path for registration-required/conditional jurisdictions"
+                     },
+                     {
+                         "category":  "sales_tax",
+                         "severity":  "error",
+                         "item":  "WA",
+                         "message":  "conditional nexus row must be resolved (done/waived) in strict mode (status=open)"
+                     },
+                     {
+                         "category":  "sales_tax",
+                         "severity":  "error",
+                         "item":  "WA",
+                         "message":  "strict mode requires evidence_path for registration-required/conditional jurisdictions"
+                     },
+                     {
+                         "category":  "pci_saq_a",
+                         "severity":  "error",
+                         "item":  "PCI-A-001",
+                         "message":  "strict mode requires done status"
+                     },
+                     {
+                         "category":  "pci_saq_a",
+                         "severity":  "error",
+                         "item":  "PCI-A-001",
+                         "message":  "strict mode requires evidence_path"
+                     },
+                     {
+                         "category":  "pci_saq_a",
+                         "severity":  "error",
+                         "item":  "PCI-A-002",
+                         "message":  "strict mode requires done status"
+                     },
+                     {
+                         "category":  "pci_saq_a",
+                         "severity":  "error",
+                         "item":  "PCI-A-002",
+                         "message":  "strict mode requires evidence_path"
+                     },
+                     {
+                         "category":  "pci_saq_a",
+                         "severity":  "error",
+                         "item":  "PCI-A-003",
+                         "message":  "strict mode requires done status"
+                     },
+                     {
+                         "category":  "pci_saq_a",
+                         "severity":  "error",
+                         "item":  "PCI-A-003",
+                         "message":  "strict mode requires evidence_path"
+                     },
+                     {
+                         "category":  "pci_saq_a",
+                         "severity":  "error",
+                         "item":  "PCI-A-004",
+                         "message":  "strict mode requires done status"
+                     },
+                     {
+                         "category":  "pci_saq_a",
+                         "severity":  "error",
+                         "item":  "PCI-A-004",
+                         "message":  "strict mode requires evidence_path"
+                     },
+                     {
+                         "category":  "pci_saq_a",
+                         "severity":  "error",
+                         "item":  "PCI-A-005",
+                         "message":  "strict mode requires done status"
+                     },
+                     {
+                         "category":  "pci_saq_a",
+                         "severity":  "error",
+                         "item":  "PCI-A-005",
+                         "message":  "strict mode requires evidence_path"
+                     },
+                     {
+                         "category":  "pci_saq_a",
+                         "severity":  "error",
+                         "item":  "PCI-A-006",
+                         "message":  "strict mode requires done status"
+                     },
+                     {
+                         "category":  "pci_saq_a",
+                         "severity":  "error",
+                         "item":  "PCI-A-006",
+                         "message":  "strict mode requires evidence_path"
+                     },
+                     {
+                         "category":  "pci_saq_a",
+                         "severity":  "error",
+                         "item":  "PCI-A-007",
+                         "message":  "strict mode requires done status"
+                     },
+                     {
+                         "category":  "pci_saq_a",
+                         "severity":  "error",
+                         "item":  "PCI-A-007",
+                         "message":  "strict mode requires evidence_path"
+                     },
+                     {
+                         "category":  "pci_saq_a",
+                         "severity":  "error",
+                         "item":  "PCI-A-008",
+                         "message":  "strict mode requires done status"
+                     },
+                     {
+                         "category":  "pci_saq_a",
+                         "severity":  "error",
+                         "item":  "PCI-A-008",
+                         "message":  "strict mode requires evidence_path"
+                     },
+                     {
+                         "category":  "pci_saq_a",
+                         "severity":  "error",
+                         "item":  "PCI-A-009",
+                         "message":  "strict mode requires done status"
+                     },
+                     {
+                         "category":  "pci_saq_a",
+                         "severity":  "error",
+                         "item":  "PCI-A-009",
+                         "message":  "strict mode requires evidence_path"
+                     },
+                     {
+                         "category":  "pci_saq_a",
+                         "severity":  "error",
+                         "item":  "PCI-A-010",
+                         "message":  "strict mode requires done status"
+                     },
+                     {
+                         "category":  "pci_saq_a",
+                         "severity":  "error",
+                         "item":  "PCI-A-010",
+                         "message":  "strict mode requires evidence_path"
+                     },
+                     {
+                         "category":  "pci_saq_a",
+                         "severity":  "error",
+                         "item":  "PCI-A-011",
+                         "message":  "strict mode requires done status"
+                     },
+                     {
+                         "category":  "pci_saq_a",
+                         "severity":  "error",
+                         "item":  "PCI-A-011",
+                         "message":  "strict mode requires evidence_path"
+                     },
+                     {
+                         "category":  "pci_saq_a",
+                         "severity":  "error",
+                         "item":  "PCI-A-012",
+                         "message":  "strict mode requires done status"
+                     },
+                     {
+                         "category":  "pci_saq_a",
+                         "severity":  "error",
+                         "item":  "PCI-A-012",
+                         "message":  "strict mode requires evidence_path"
+                     },
+                     {
+                         "category":  "pci_saq_a",
+                         "severity":  "error",
+                         "item":  "PCI_SAQ_A_CHECKLIST_ARTIFACTS.md",
+                         "message":  "unchecked items remain (8)"
+                     }
+                 ],
+    "require_complete":  true,
+    "summary":  {
+                    "warnings":  0,
+                    "errors":  51
+                },
+    "files_checked":  {
+                          "stripe_prerequisites":  "E:\\Nixe\\hackthecart\\legal\\payments-readiness\\STRIPE_ACCOUNT_VERIFICATION_PREREQUISITES.csv",
+                          "pci_saq_a_checklist":  "E:\\Nixe\\hackthecart\\legal\\payments-readiness\\PCI_SAQ_A_CHECKLIST_ARTIFACTS.md",
+                          "sales_tax_tracker":  "E:\\Nixe\\hackthecart\\legal\\payments-readiness\\SALES_TAX_REGISTRATION_EVIDENCE.csv"
+                      },
+    "status":  "FAIL",
+    "generated_at_utc":  "2026-04-28T21:33:19Z",
+    "packet_path":  "E:\\Nixe\\hackthecart\\legal\\payments-readiness"
+}

@@ -1,0 +1,31 @@
+Strict Brand/IP Evidence Validation
+-----------------------------------
+Checklist rows: 7
+Missing expected IDs: 0
+Duplicate IDs: 0
+Rows with invalid status: 0
+Rows missing operational fields: 0
+Rows with invalid dates: 0
+Overdue rows: 0
+Missing required evidence files: 11
+Invalid evidence files: 0
+Done rows missing evidence_link: 0
+
+Missing required evidence files:
+
+blocker_id required_path                                      
+---------- -------------                                      
+BRIP-001   evidence/trademark/counsel-clearance-memo.md       
+BRIP-001   evidence/trademark/knockout-search-summary.md      
+BRIP-002   evidence/uspto/teas-filing-receipt.pdf             
+BRIP-002   evidence/uspto/uspto-serial-number.txt             
+BRIP-003   evidence/domains/domain-portfolio.csv              
+BRIP-003   evidence/domains/registrar-control-proof.md        
+BRIP-004   evidence/app-store/apple-developer-account-proof.md
+BRIP-005   evidence/app-store/google-play-account-proof.md    
+BRIP-006   evidence/app-store/name-reservation-proof.md       
+BRIP-007   evidence/brand/logo-package.sha256                 
+BRIP-007   evidence/brand/logo-wordmark-finalization.md       
+
+
+Validation report written: E:\Nixe\hackthecart\legal\external-blockers\checks\\brand_ip_validation_report.json

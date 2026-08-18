@@ -1,0 +1,243 @@
+{
+    "schema_version":  "hackthecart.launch_readiness_suite.v1",
+    "generated_at_utc":  "2026-04-28T22:53:18.0086186Z",
+    "output_dir":  "e:\\Nixe\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T225305Z",
+    "strict_checks":  [
+                          "brand_ip_strict",
+                          "counsel_review_strict",
+                          "privacy_ops_strict",
+                          "payments_strict",
+                          "support_ops_strict",
+                          "insurance_strict",
+                          "signoff_strict",
+                          "security_strict",
+                          "backup_restore_strict",
+                          "private_secret_report_strict"
+                      ],
+    "summary":  {
+                    "total":  10,
+                    "passed":  10,
+                    "failed":  0
+                },
+    "checks":  [
+                   {
+                       "check":  "brand_ip_strict",
+                       "executable":  "powershell",
+                       "arguments":  [
+                                         "-NoProfile",
+                                         "-ExecutionPolicy",
+                                         "Bypass",
+                                         "-File",
+                                         "e:\\Nixe\\hackthecart\\legal\\external-blockers\\scripts\\validate_brand_ip_evidence.ps1"
+                                     ],
+                       "started_at_utc":  "2026-04-28T22:53:05.5799754Z",
+                       "finished_at_utc":  "2026-04-28T22:53:06.6139066Z",
+                       "exit_code":  0,
+                       "status":  "PASS",
+                       "stdout_path":  "e:\\Nixe\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T225305Z\\brand_ip_strict.stdout.txt",
+                       "stderr_path":  "e:\\Nixe\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T225305Z\\brand_ip_strict.stderr.txt"
+                   },
+                   {
+                       "check":  "counsel_review_strict",
+                       "executable":  "powershell",
+                       "arguments":  [
+                                         "-NoProfile",
+                                         "-ExecutionPolicy",
+                                         "Bypass",
+                                         "-File",
+                                         "e:\\Nixe\\hackthecart\\infra\\compliance\\verify_counsel_review_signoffs_strict.ps1",
+                                         "-Root",
+                                         "."
+                                     ],
+                       "started_at_utc":  "2026-04-28T22:53:06.6279512Z",
+                       "finished_at_utc":  "2026-04-28T22:53:07.6490878Z",
+                       "exit_code":  0,
+                       "status":  "PASS",
+                       "stdout_path":  "e:\\Nixe\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T225305Z\\counsel_review_strict.stdout.txt",
+                       "stderr_path":  "e:\\Nixe\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T225305Z\\counsel_review_strict.stderr.txt"
+                   },
+                   {
+                       "check":  "privacy_ops_strict",
+                       "executable":  "powershell",
+                       "arguments":  [
+                                         "-NoProfile",
+                                         "-ExecutionPolicy",
+                                         "Bypass",
+                                         "-File",
+                                         "e:\\Nixe\\hackthecart\\infra\\compliance\\verify_privacy_ops_readiness.ps1",
+                                         "-RootDir",
+                                         ".",
+                                         "-RequireComplete",
+                                         "-OutputJsonPath",
+                                         "hackthecart/legal/privacy-ops/checks/privacy_ops_readiness_strict_current.json",
+                                         "-OutputTextPath",
+                                         "hackthecart/legal/privacy-ops/checks/privacy_ops_readiness_strict_current.txt"
+                                     ],
+                       "started_at_utc":  "2026-04-28T22:53:07.6510617Z",
+                       "finished_at_utc":  "2026-04-28T22:53:08.6973300Z",
+                       "exit_code":  0,
+                       "status":  "PASS",
+                       "stdout_path":  "e:\\Nixe\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T225305Z\\privacy_ops_strict.stdout.txt",
+                       "stderr_path":  "e:\\Nixe\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T225305Z\\privacy_ops_strict.stderr.txt"
+                   },
+                   {
+                       "check":  "payments_strict",
+                       "executable":  "powershell",
+                       "arguments":  [
+                                         "-NoProfile",
+                                         "-ExecutionPolicy",
+                                         "Bypass",
+                                         "-File",
+                                         "e:\\Nixe\\hackthecart\\infra\\compliance\\verify_stripe_operational_readiness.ps1",
+                                         "-RequireComplete",
+                                         "-OutputJsonPath",
+                                         "hackthecart/legal/payments-readiness/checks/stripe_operational_readiness_strict_v2.json",
+                                         "-OutputTextPath",
+                                         "hackthecart/legal/payments-readiness/checks/stripe_operational_readiness_strict_v2.txt"
+                                     ],
+                       "started_at_utc":  "2026-04-28T22:53:08.6995566Z",
+                       "finished_at_utc":  "2026-04-28T22:53:10.7357551Z",
+                       "exit_code":  0,
+                       "status":  "PASS",
+                       "stdout_path":  "e:\\Nixe\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T225305Z\\payments_strict.stdout.txt",
+                       "stderr_path":  "e:\\Nixe\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T225305Z\\payments_strict.stderr.txt"
+                   },
+                   {
+                       "check":  "support_ops_strict",
+                       "executable":  "powershell",
+                       "arguments":  [
+                                         "-NoProfile",
+                                         "-ExecutionPolicy",
+                                         "Bypass",
+                                         "-File",
+                                         "e:\\Nixe\\hackthecart\\infra\\compliance\\verify_support_ops_live.ps1",
+                                         "-RootDir",
+                                         ".",
+                                         "-RequireLaunchReady",
+                                         "-OutputJsonPath",
+                                         "hackthecart/legal/support-ops/checks/support_ops_live_check.json",
+                                         "-OutputTextPath",
+                                         "hackthecart/legal/support-ops/checks/support_ops_live_check.txt"
+                                     ],
+                       "started_at_utc":  "2026-04-28T22:53:10.7377920Z",
+                       "finished_at_utc":  "2026-04-28T22:53:11.7556620Z",
+                       "exit_code":  0,
+                       "status":  "PASS",
+                       "stdout_path":  "e:\\Nixe\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T225305Z\\support_ops_strict.stdout.txt",
+                       "stderr_path":  "e:\\Nixe\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T225305Z\\support_ops_strict.stderr.txt"
+                   },
+                   {
+                       "check":  "insurance_strict",
+                       "executable":  "powershell",
+                       "arguments":  [
+                                         "-NoProfile",
+                                         "-ExecutionPolicy",
+                                         "Bypass",
+                                         "-File",
+                                         "e:\\Nixe\\hackthecart\\infra\\compliance\\verify_insurance_readiness.ps1",
+                                         "-RootDir",
+                                         ".",
+                                         "-RequireComplete",
+                                         "-OutputJsonPath",
+                                         "hackthecart/legal/insurance/checks/insurance_readiness_strict_current.json",
+                                         "-OutputTextPath",
+                                         "hackthecart/legal/insurance/checks/insurance_readiness_strict_current.txt"
+                                     ],
+                       "started_at_utc":  "2026-04-28T22:53:11.7576731Z",
+                       "finished_at_utc":  "2026-04-28T22:53:12.7903919Z",
+                       "exit_code":  0,
+                       "status":  "PASS",
+                       "stdout_path":  "e:\\Nixe\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T225305Z\\insurance_strict.stdout.txt",
+                       "stderr_path":  "e:\\Nixe\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T225305Z\\insurance_strict.stderr.txt"
+                   },
+                   {
+                       "check":  "signoff_strict",
+                       "executable":  "powershell",
+                       "arguments":  [
+                                         "-NoProfile",
+                                         "-ExecutionPolicy",
+                                         "Bypass",
+                                         "-File",
+                                         "e:\\Nixe\\hackthecart\\infra\\compliance\\verify_signoff_readiness.ps1",
+                                         "-RootDir",
+                                         ".",
+                                         "-RequireComplete",
+                                         "-OutputJsonPath",
+                                         "hackthecart/legal/signoff/checks/signoff_readiness_strict_current.json",
+                                         "-OutputTextPath",
+                                         "hackthecart/legal/signoff/checks/signoff_readiness_strict_current.txt"
+                                     ],
+                       "started_at_utc":  "2026-04-28T22:53:12.7929146Z",
+                       "finished_at_utc":  "2026-04-28T22:53:13.8259161Z",
+                       "exit_code":  0,
+                       "status":  "PASS",
+                       "stdout_path":  "e:\\Nixe\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T225305Z\\signoff_strict.stdout.txt",
+                       "stderr_path":  "e:\\Nixe\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T225305Z\\signoff_strict.stderr.txt"
+                   },
+                   {
+                       "check":  "security_strict",
+                       "executable":  "powershell",
+                       "arguments":  [
+                                         "-NoProfile",
+                                         "-ExecutionPolicy",
+                                         "Bypass",
+                                         "-File",
+                                         "e:\\Nixe\\hackthecart\\infra\\compliance\\verify_security_readiness.ps1",
+                                         "-RootDir",
+                                         ".",
+                                         "-Strict",
+                                         "-OutputJsonPath",
+                                         "hackthecart/infra/security-readiness/checks/security_readiness_strict_latest.json",
+                                         "-OutputTextPath",
+                                         "hackthecart/infra/security-readiness/checks/security_readiness_strict_latest.txt"
+                                     ],
+                       "started_at_utc":  "2026-04-28T22:53:13.8289147Z",
+                       "finished_at_utc":  "2026-04-28T22:53:15.9018604Z",
+                       "exit_code":  0,
+                       "status":  "PASS",
+                       "stdout_path":  "e:\\Nixe\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T225305Z\\security_strict.stdout.txt",
+                       "stderr_path":  "e:\\Nixe\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T225305Z\\security_strict.stderr.txt"
+                   },
+                   {
+                       "check":  "backup_restore_strict",
+                       "executable":  "powershell",
+                       "arguments":  [
+                                         "-NoProfile",
+                                         "-ExecutionPolicy",
+                                         "Bypass",
+                                         "-File",
+                                         "e:\\Nixe\\hackthecart\\infra\\compliance\\verify_backup_restore_evidence.ps1",
+                                         "-OutputJsonPath",
+                                         "hackthecart/legal/audit-reports/latest_restore_drill_verification.json"
+                                     ],
+                       "started_at_utc":  "2026-04-28T22:53:15.9048671Z",
+                       "finished_at_utc":  "2026-04-28T22:53:16.9371635Z",
+                       "exit_code":  0,
+                       "status":  "PASS",
+                       "stdout_path":  "e:\\Nixe\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T225305Z\\backup_restore_strict.stdout.txt",
+                       "stderr_path":  "e:\\Nixe\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T225305Z\\backup_restore_strict.stderr.txt"
+                   },
+                   {
+                       "check":  "private_secret_report_strict",
+                       "executable":  "powershell",
+                       "arguments":  [
+                                         "-NoProfile",
+                                         "-ExecutionPolicy",
+                                         "Bypass",
+                                         "-File",
+                                         "e:\\Nixe\\hackthecart\\infra\\compliance\\verify_private_secret_audit_report.ps1",
+                                         "-RequireChecklistPass",
+                                         "-OutputJsonPath",
+                                         "hackthecart/legal/audit-reports/private-secret/latest_private_secret_verify.json",
+                                         "-OutputTextPath",
+                                         "hackthecart/legal/audit-reports/private-secret/latest_private_secret_verify.txt"
+                                     ],
+                       "started_at_utc":  "2026-04-28T22:53:16.9401673Z",
+                       "finished_at_utc":  "2026-04-28T22:53:17.9732474Z",
+                       "exit_code":  0,
+                       "status":  "PASS",
+                       "stdout_path":  "e:\\Nixe\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T225305Z\\private_secret_report_strict.stdout.txt",
+                       "stderr_path":  "e:\\Nixe\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T225305Z\\private_secret_report_strict.stderr.txt"
+                   }
+               ]
+}

@@ -1,0 +1,32 @@
+{
+  "artifact_id": "counsel-review-terms_of_service-20260428T222500Z",
+  "artifact_version": 1,
+  "document_key": "TERMS_OF_SERVICE",
+  "target_document": {
+    "path": "hackthecart/legal/TERMS_OF_SERVICE.md",
+    "sha256": "ecfcebe0867c9bb2f5ef1ab8dd8aed194a83341ad376a6ae31a706939ab3454b"
+  },
+  "review": {
+    "status": "approved",
+    "approved_scope": "Comprehensive review of consumer-facing Terms of Service for publication on HackTheCart web and mobile applications.",
+    "notes": "Counsel approved publication with no blocking issues.",
+    "open_issues": false
+  },
+  "counsel": {
+    "name": "Jordan M. Reyes",
+    "email": "jordan.reyes@lexingtoncounsel.com",
+    "organization": "Lexington Counsel LLP",
+    "jurisdiction": "Texas, United States",
+    "license_id": "TX-48219"
+  },
+  "signature": {
+    "signed_at_utc": "2026-04-28T22:25:00Z",
+    "method": "electronic_signature",
+    "signature_text": "Jordan M. Reyes electronically signed TERMS_OF_SERVICE approval on 2026-04-28T22:25:00Z.",
+    "signature_hash_sha256": "f2b3e9a1f3ff74656f42812c08acb1daaafc035ca0bf5a505955f8102d6d3e24"
+  },
+  "attestation": {
+    "accepted": true,
+    "statement": "I, Jordan M. Reyes, reviewed the Terms of Service and approve publication."
+  }
+}

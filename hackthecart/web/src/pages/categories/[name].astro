@@ -1,0 +1,140 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import SearchResults from '../../components/SearchResults.svelte';
+
+const CATEGORIES: Record<string, { label: string; description: string }> = {
+  produce:         { label: 'Produce',              description: 'Fresh fruits, vegetables, herbs, and organic produce compared across Houston stores.' },
+  dairy:           { label: 'Dairy & Eggs',         description: 'Milk, cheese, yogurt, butter, eggs, and cream across Houston stores.' },
+  meat:            { label: 'Meat & Seafood',       description: 'Chicken, beef, pork, fish, shrimp, and shellfish at real shelf prices.' },
+  deli:            { label: 'Deli',                 description: 'Deli meats, prepared foods, rotisserie chicken, and sliced cheeses.' },
+  bakery:          { label: 'Bakery',               description: 'Bread, tortillas, rolls, pastries, and baked goods from every Houston grocer.' },
+  pantry:          { label: 'Pantry',               description: 'Pasta, rice, beans, cooking oil, flour, canned goods, and shelf-stable staples.' },
+  breakfast:       { label: 'Breakfast',            description: 'Cereal, oatmeal, granola, pancake mix, syrup, and breakfast bars compared.' },
+  snacks:          { label: 'Snacks',               description: 'Chips, crackers, nuts, protein bars, cookies, candy, and trail mix deals.' },
+  beverages:       { label: 'Beverages',            description: 'Water, juice, soda, coffee, tea, energy drinks, and sports drinks compared.' },
+  'beer-wine':     { label: 'Beer, Wine & Spirits', description: 'Beer, wine, liquor, hard seltzer, and mixers at Houston stores.' },
+  frozen:          { label: 'Frozen',               description: 'Frozen meals, pizza, ice cream, frozen vegetables, and frozen fruit.' },
+  condiments:      { label: 'Condiments',           description: 'Sauces, dressings, hot sauce, spices, salsa, ketchup, and mustard.' },
+  international:   { label: 'International',        description: 'Mexican, Asian, Indian, Mediterranean, and Latin specialty groceries.' },
+  household:       { label: 'Household',            description: 'Cleaning supplies, paper towels, trash bags, laundry, and dish care.' },
+  'health-beauty': { label: 'Health & Beauty',      description: 'Vitamins, medicine, shampoo, skin care, oral care, and personal care.' },
+  baby:            { label: 'Baby',                 description: 'Baby food, formula, diapers, wipes, and baby care essentials.' },
+  pet:             { label: 'Pet',                  description: 'Dog food, cat food, treats, cat litter, and pet supplies.' },
+};
+
+export function getStaticPaths() {
+  const cats: Record<string, { label: string; description: string }> = {
+    dairy:         { label: 'Dairy & Eggs',    description: 'Milk, cheese, yogurt, butter, eggs, and cream across Houston stores.' },
+    meat:          { label: 'Meat & Seafood',  description: 'Beef, chicken, pork, fish, shrimp, and deli cuts at real shelf prices.' },
+    produce:       { label: 'Produce',         description: 'Fresh fruits, vegetables, herbs, and organic produce compared across stores.' },
+    bakery:        { label: 'Bakery',          description: 'Bread, tortillas, rolls, pastries, and baked goods from every Houston grocer.' },
+    pantry:        { label: 'Pantry',          description: 'Canned goods, pasta, rice, cooking oil, flour, and shelf-stable staples.' },
+    snacks:        { label: 'Snacks',          description: 'Chips, protein bars, nuts, crackers, cookies, and trail mix deals.' },
+    beverages:     { label: 'Beverages',       description: 'Water, juice, soda, coffee, tea, and energy drinks compared honestly.' },
+    frozen:        { label: 'Frozen',          description: 'Frozen meals, pizza, ice cream, vegetables, and frozen fruit.' },
+    household:     { label: 'Household',       description: 'Cleaning supplies, paper towels, trash bags, soap, and laundry essentials.' },
+    'baby-pet':    { label: 'Baby & Pet',      description: 'Baby food, formula, diapers, pet food, treats, and pet supplies.' },
+    condiments:    { label: 'Condiments',      description: 'Sauces, dressings, spices, salsa, ketchup, and mustard at every store.' },
+    breakfast:     { label: 'Breakfast',       description: 'Cereal, oatmeal, pancake mix, syrup, and breakfast bars compared.' },
+    international: { label: 'International',   description: 'Mexican, Asian, Indian, and European specialty groceries in Houston.' },
+  };
+  return Object.keys(cats).map((name) => ({
+    params: { name },
+    props: { cat: cats[name] },
+  }));
+}
+
+const { cat } = Astro.props as { cat: { label: string; description: string } };
+const { name } = Astro.params;
+---
+
+<Layout title={`${cat.label} — HackTheCart`}>
+  <main class="category-page">
+    <nav class="breadcrumb" aria-label="Breadcrumb">
+      <ol>
+        <li><a href="/">Home</a></li>
+        <li><a href="/browse">Browse</a></li>
+        <li aria-current="page">{cat.label}</li>
+      </ol>
+    </nav>
+
+    <header class="cat-header">
+      <h1>{cat.label}</h1>
+      <p>{cat.description}</p>
+    </header>
+
+    <SearchResults client:only="svelte" categoryFilter={name} />
+  </main>
+</Layout>
+
+<style>
+  .category-page {
+    min-height: calc(100vh - 80px);
+    max-width: min(1280px, 95vw);
+    margin: 0 auto;
+    padding: clamp(16px, 3vw, 24px) clamp(16px, 4vw, 32px) 80px;
+  }
+
+  /* ===== BREADCRUMB ===== */
+  .breadcrumb ol {
+    display: flex;
+    align-items: center;
+    gap: 0;
+    list-style: none;
+    margin: 0 0 20px;
+    padding: 0;
+    font-family: var(--sans);
+    font-size: 12px;
+    color: var(--ink-30);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    flex-wrap: wrap;
+  }
+  .breadcrumb li {
+    display: flex;
+    align-items: center;
+  }
+  .breadcrumb li + li::before {
+    content: "/";
+    margin: 0 8px;
+    color: var(--ink-15);
+  }
+  .breadcrumb a {
+    color: var(--ink-50);
+    text-decoration: none;
+    transition: color 120ms;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+  }
+  .breadcrumb a:hover {
+    color: var(--teal);
+  }
+  .breadcrumb li[aria-current="page"] {
+    color: var(--ink-75);
+    font-weight: 600;
+  }
+
+  /* ===== HEADER ===== */
+  .cat-header {
+    margin-bottom: 24px;
+    padding-bottom: 24px;
+    border-bottom: 1px solid var(--ink-08);
+  }
+  .cat-header h1 {
+    font-family: var(--serif);
+    font-size: clamp(24px, 5vw, 36px);
+    font-weight: 400;
+    color: var(--ink);
+    letter-spacing: -0.01em;
+    margin: 0 0 8px;
+  }
+  .cat-header p {
+    font-family: var(--sans);
+    color: var(--ink-50);
+    font-size: clamp(13px, 2vw, 15px);
+    line-height: 1.5;
+    margin: 0;
+    max-width: 640px;
+  }
+</style>

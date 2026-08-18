@@ -1,0 +1,88 @@
+---
+import Layout from "../../layouts/Layout.astro";
+---
+
+<Layout title="Affiliate Disclosure — HackTheCart">
+  <main class="legal-page">
+    <h1>Affiliate Disclosure</h1>
+    <p class="legal-updated">Last updated: April 2026</p>
+
+    <section>
+      <h2>How affiliate links work</h2>
+      <p>Some outbound links may be affiliate links. If you buy through those links, HackTheCart may earn a commission at no additional cost to you.</p>
+    </section>
+
+    <section>
+      <h2>Ranking independence</h2>
+      <p>Affiliate status never changes product ranking. Results are ordered by observed price and filter relevance, not by commercial relationship.</p>
+    </section>
+
+    <section>
+      <h2>Editorial policy</h2>
+      <p>HackTheCart does not accept payment for placement in search or comparison results. See our <a href="/editorial-independence">Editorial Independence Statement</a>.</p>
+    </section>
+
+    <section>
+      <h2>Affiliate program list</h2>
+      <p>Current programs: none active at this time. If affiliate partnerships are added, this page will list each partner and effective date.</p>
+    </section>
+
+    <section>
+      <h2>Questions</h2>
+      <p>Questions about affiliate relationships can be sent to <a href="mailto:legal@hackthecart.com">legal@hackthecart.com</a>.</p>
+    </section>
+  </main>
+</Layout>
+
+<style>
+  .legal-page {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 48px 32px 80px;
+  }
+  .legal-page h1 {
+    font-family: var(--serif);
+    font-size: 36px;
+    font-weight: 400;
+    color: var(--ink);
+    letter-spacing: -0.01em;
+    padding-bottom: 4px;
+  }
+  .legal-updated {
+    font-family: var(--sans);
+    font-size: 13px;
+    color: var(--ink-30);
+    margin-top: 4px;
+    margin-bottom: 36px;
+    padding-bottom: 16px;
+    border-bottom: 2px solid var(--ink);
+  }
+  .legal-page section {
+    margin-bottom: 28px;
+    padding-bottom: 24px;
+    border-bottom: 1px solid var(--ink-08);
+  }
+  .legal-page section:last-child {
+    border-bottom: none;
+  }
+  .legal-page section h2 {
+    font-family: var(--serif);
+    font-size: 20px;
+    font-weight: 400;
+    color: var(--ink);
+    margin-bottom: 8px;
+  }
+  .legal-page section p {
+    font-family: var(--sans);
+    font-size: 15px;
+    line-height: 1.8;
+    color: var(--ink-50);
+  }
+  .legal-page a {
+    color: var(--teal);
+    text-decoration: none;
+  }
+  .legal-page a:hover {
+    text-decoration: underline;
+  }
+</style>

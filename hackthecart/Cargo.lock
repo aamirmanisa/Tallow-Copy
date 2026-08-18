@@ -2168,6 +2168,7 @@ dependencies = [
  "opentelemetry_sdk",
  "p256",
  "rand 0.8.5",
+ "regex",
  "reqwest",
  "sentry",
  "serde",

@@ -1,0 +1,6 @@
+# USPTO Serial Number Template
+
+- TEAS submission timestamp:
+- USPTO serial number:
+- Filing owner:
+- Counsel confirmation date:

@@ -1,0 +1,14 @@
+{
+  "type": "module",
+  "scripts": {
+    "test:legal-crawler": "node lib/legal_crawler.selftest.mjs",
+    "target:5levels:execute": "node target_5levels_executor.mjs",
+    "target:5levels:process": "node target_5levels_process.mjs"
+  },
+  "dependencies": {
+    "csv-parse": "^6.2.1",
+    "csv-stringify": "^6.7.0",
+    "socks-proxy-agent": "^10.0.0",
+    "ws": "^8.20.0"
+  }
+}

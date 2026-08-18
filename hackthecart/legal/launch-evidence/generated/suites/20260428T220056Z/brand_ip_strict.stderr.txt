@@ -1,0 +1,5 @@
+E:\Nixe\hackthecart\legal\external-blockers\scripts\validate_brand_ip_evidence.ps1 : Strict Brand/IP evidence 
+validation failed.
+    + CategoryInfo          : NotSpecified: (:) [Write-Error], WriteErrorException
+    + FullyQualifiedErrorId : Microsoft.PowerShell.Commands.WriteErrorException,validate_brand_ip_evidence.ps1
+ 

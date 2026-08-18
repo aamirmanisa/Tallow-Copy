@@ -1,0 +1,5 @@
+LATEST_PACKET.txt
+instances/*
+!instances/.gitkeep
+checks/*.json
+checks/*.txt

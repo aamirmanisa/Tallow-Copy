@@ -1,0 +1,14 @@
+{
+    "schema_version":  "hackthecart.security_readiness_check.v1",
+    "generated_at_utc":  "2026-04-28T21:50:14Z",
+    "strict":  true,
+    "packet_path":  "E:\\Nixe\\hackthecart\\infra\\security-readiness\\instances\\20260428T220000Z\\security_readiness_packet.json",
+    "status":  "PASS",
+    "summary":  {
+                    "errors":  0,
+                    "warnings":  0
+                },
+    "findings":  [
+
+                 ]
+}

@@ -1,0 +1,9 @@
+# Generated packet manifests
+instances/*
+!instances/.gitkeep
+
+# Generated local check outputs
+checks/*.json
+checks/*.txt
+!checks/.gitkeep
+

@@ -1,0 +1,213 @@
+{
+    "schema_version":  "hackthecart.launch_readiness_suite.v1",
+    "generated_at_utc":  "2026-04-28T21:47:30.1530218Z",
+    "output_dir":  ".\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T214700Z",
+    "strict_checks":  [
+                          "brand_ip_strict",
+                          "counsel_review_strict",
+                          "privacy_ops_strict",
+                          "payments_strict",
+                          "support_ops_strict",
+                          "insurance_strict",
+                          "signoff_strict",
+                          "security_strict",
+                          "backup_restore_strict",
+                          "private_secret_report_strict"
+                      ],
+    "summary":  {
+                    "total":  10,
+                    "passed":  0,
+                    "failed":  10
+                },
+    "checks":  [
+                   {
+                       "check":  "brand_ip_strict",
+                       "executable":  "powershell",
+                       "arguments":  [
+                                         "-NoProfile",
+                                         "-ExecutionPolicy",
+                                         "Bypass",
+                                         "-File",
+                                         ".\\hackthecart\\legal\\external-blockers\\scripts\\validate_brand_ip_evidence.ps1"
+                                     ],
+                       "started_at_utc":  "2026-04-28T21:47:00.9971856Z",
+                       "finished_at_utc":  "2026-04-28T21:47:06.1739618Z",
+                       "exit_code":  1,
+                       "status":  "FAIL",
+                       "stdout_path":  ".\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T214700Z\\brand_ip_strict.stdout.txt",
+                       "stderr_path":  ".\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T214700Z\\brand_ip_strict.stderr.txt"
+                   },
+                   {
+                       "check":  "counsel_review_strict",
+                       "executable":  "powershell",
+                       "arguments":  [
+                                         "-NoProfile",
+                                         "-ExecutionPolicy",
+                                         "Bypass",
+                                         "-File",
+                                         ".\\hackthecart\\infra\\compliance\\verify_counsel_review_signoffs_strict.ps1",
+                                         "-Root",
+                                         "."
+                                     ],
+                       "started_at_utc":  "2026-04-28T21:47:06.2244558Z",
+                       "finished_at_utc":  "2026-04-28T21:47:08.2760205Z",
+                       "exit_code":  1,
+                       "status":  "FAIL",
+                       "stdout_path":  ".\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T214700Z\\counsel_review_strict.stdout.txt",
+                       "stderr_path":  ".\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T214700Z\\counsel_review_strict.stderr.txt"
+                   },
+                   {
+                       "check":  "privacy_ops_strict",
+                       "executable":  "powershell",
+                       "arguments":  [
+                                         "-NoProfile",
+                                         "-ExecutionPolicy",
+                                         "Bypass",
+                                         "-File",
+                                         ".\\hackthecart\\infra\\compliance\\verify_privacy_ops_readiness.ps1",
+                                         "-RootDir",
+                                         ".",
+                                         "-RequireComplete"
+                                     ],
+                       "started_at_utc":  "2026-04-28T21:47:08.8396148Z",
+                       "finished_at_utc":  "2026-04-28T21:47:13.1061541Z",
+                       "exit_code":  1,
+                       "status":  "FAIL",
+                       "stdout_path":  ".\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T214700Z\\privacy_ops_strict.stdout.txt",
+                       "stderr_path":  ".\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T214700Z\\privacy_ops_strict.stderr.txt"
+                   },
+                   {
+                       "check":  "payments_strict",
+                       "executable":  "powershell",
+                       "arguments":  [
+                                         "-NoProfile",
+                                         "-ExecutionPolicy",
+                                         "Bypass",
+                                         "-File",
+                                         ".\\hackthecart\\infra\\compliance\\verify_stripe_operational_readiness.ps1",
+                                         "-RequireComplete"
+                                     ],
+                       "started_at_utc":  "2026-04-28T21:47:13.1408439Z",
+                       "finished_at_utc":  "2026-04-28T21:47:15.1662748Z",
+                       "exit_code":  1,
+                       "status":  "FAIL",
+                       "stdout_path":  ".\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T214700Z\\payments_strict.stdout.txt",
+                       "stderr_path":  ".\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T214700Z\\payments_strict.stderr.txt"
+                   },
+                   {
+                       "check":  "support_ops_strict",
+                       "executable":  "powershell",
+                       "arguments":  [
+                                         "-NoProfile",
+                                         "-ExecutionPolicy",
+                                         "Bypass",
+                                         "-File",
+                                         ".\\hackthecart\\infra\\compliance\\verify_support_ops_live.ps1",
+                                         "-RootDir",
+                                         ".",
+                                         "-RequireLaunchReady"
+                                     ],
+                       "started_at_utc":  "2026-04-28T21:47:15.1692852Z",
+                       "finished_at_utc":  "2026-04-28T21:47:17.2172740Z",
+                       "exit_code":  1,
+                       "status":  "FAIL",
+                       "stdout_path":  ".\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T214700Z\\support_ops_strict.stdout.txt",
+                       "stderr_path":  ".\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T214700Z\\support_ops_strict.stderr.txt"
+                   },
+                   {
+                       "check":  "insurance_strict",
+                       "executable":  "powershell",
+                       "arguments":  [
+                                         "-NoProfile",
+                                         "-ExecutionPolicy",
+                                         "Bypass",
+                                         "-File",
+                                         ".\\hackthecart\\infra\\compliance\\verify_insurance_readiness.ps1",
+                                         "-RootDir",
+                                         ".",
+                                         "-RequireComplete"
+                                     ],
+                       "started_at_utc":  "2026-04-28T21:47:17.2207967Z",
+                       "finished_at_utc":  "2026-04-28T21:47:19.2602931Z",
+                       "exit_code":  1,
+                       "status":  "FAIL",
+                       "stdout_path":  ".\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T214700Z\\insurance_strict.stdout.txt",
+                       "stderr_path":  ".\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T214700Z\\insurance_strict.stderr.txt"
+                   },
+                   {
+                       "check":  "signoff_strict",
+                       "executable":  "powershell",
+                       "arguments":  [
+                                         "-NoProfile",
+                                         "-ExecutionPolicy",
+                                         "Bypass",
+                                         "-File",
+                                         ".\\hackthecart\\infra\\compliance\\verify_signoff_readiness.ps1",
+                                         "-RootDir",
+                                         ".",
+                                         "-RequireComplete"
+                                     ],
+                       "started_at_utc":  "2026-04-28T21:47:19.3910167Z",
+                       "finished_at_utc":  "2026-04-28T21:47:23.6604247Z",
+                       "exit_code":  1,
+                       "status":  "FAIL",
+                       "stdout_path":  ".\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T214700Z\\signoff_strict.stdout.txt",
+                       "stderr_path":  ".\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T214700Z\\signoff_strict.stderr.txt"
+                   },
+                   {
+                       "check":  "security_strict",
+                       "executable":  "powershell",
+                       "arguments":  [
+                                         "-NoProfile",
+                                         "-ExecutionPolicy",
+                                         "Bypass",
+                                         "-File",
+                                         ".\\hackthecart\\infra\\compliance\\verify_security_readiness.ps1",
+                                         "-RootDir",
+                                         ".",
+                                         "-Strict"
+                                     ],
+                       "started_at_utc":  "2026-04-28T21:47:23.8763387Z",
+                       "finished_at_utc":  "2026-04-28T21:47:26.9445743Z",
+                       "exit_code":  1,
+                       "status":  "FAIL",
+                       "stdout_path":  ".\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T214700Z\\security_strict.stdout.txt",
+                       "stderr_path":  ".\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T214700Z\\security_strict.stderr.txt"
+                   },
+                   {
+                       "check":  "backup_restore_strict",
+                       "executable":  "powershell",
+                       "arguments":  [
+                                         "-NoProfile",
+                                         "-ExecutionPolicy",
+                                         "Bypass",
+                                         "-File",
+                                         ".\\hackthecart\\infra\\compliance\\verify_backup_restore_evidence.ps1"
+                                     ],
+                       "started_at_utc":  "2026-04-28T21:47:26.9461018Z",
+                       "finished_at_utc":  "2026-04-28T21:47:27.9841864Z",
+                       "exit_code":  1,
+                       "status":  "FAIL",
+                       "stdout_path":  ".\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T214700Z\\backup_restore_strict.stdout.txt",
+                       "stderr_path":  ".\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T214700Z\\backup_restore_strict.stderr.txt"
+                   },
+                   {
+                       "check":  "private_secret_report_strict",
+                       "executable":  "powershell",
+                       "arguments":  [
+                                         "-NoProfile",
+                                         "-ExecutionPolicy",
+                                         "Bypass",
+                                         "-File",
+                                         ".\\hackthecart\\infra\\compliance\\verify_private_secret_audit_report.ps1",
+                                         "-RequireChecklistPass"
+                                     ],
+                       "started_at_utc":  "2026-04-28T21:47:28.0723607Z",
+                       "finished_at_utc":  "2026-04-28T21:47:30.1400496Z",
+                       "exit_code":  1,
+                       "status":  "FAIL",
+                       "stdout_path":  ".\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T214700Z\\private_secret_report_strict.stdout.txt",
+                       "stderr_path":  ".\\hackthecart\\legal\\launch-evidence\\generated\\suites\\20260428T214700Z\\private_secret_report_strict.stderr.txt"
+                   }
+               ]
+}

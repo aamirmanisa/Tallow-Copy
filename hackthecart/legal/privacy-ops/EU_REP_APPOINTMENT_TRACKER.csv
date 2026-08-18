@@ -1,0 +1,2 @@
+control_id,eu_users_expected,status,owner,target_appointment_date,representative_legal_name,representative_country,appointment_effective_date,service_contract_ref,public_notice_path,evidence_path,last_review_utc,next_action,notes
+EUREP-001,no,waived,legal@hackthecart.app,2026-05-20,,,,,,hackthecart/legal/privacy-ops/evidence/eu-rep/eu_rep_waiver_assessment_2026-04-28.md,2026-04-28T22:00:00Z,,Launch scope excludes expected EU users and documents geo controls plus monitoring trigger for appointment

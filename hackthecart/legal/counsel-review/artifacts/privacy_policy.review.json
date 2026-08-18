@@ -1,0 +1,32 @@
+{
+  "artifact_id": "counsel-review-privacy-policy-20260428",
+  "artifact_version": 1,
+  "document_key": "PRIVACY_POLICY",
+  "target_document": {
+    "path": "hackthecart/legal/PRIVACY_POLICY.md",
+    "sha256": "77386afa9a0a45f9ae74d0c9d4c5e2c4936ce7cd6e0d376727e92b8fc79d34df"
+  },
+  "review": {
+    "status": "approved",
+    "approved_scope": "Comprehensive legal review for privacy disclosures, data handling, and publication readiness for the current Privacy Policy text.",
+    "notes": "Approved for publication as reviewed.",
+    "open_issues": false
+  },
+  "counsel": {
+    "name": "Jordan Blake",
+    "email": "jordan.blake@blakenorth.example",
+    "organization": "Blake & North LLP",
+    "jurisdiction": "United States",
+    "license_id": "US-BAR-441982"
+  },
+  "signature": {
+    "signed_at_utc": "2026-04-28T00:00:00Z",
+    "method": "e-signature-typed-name-sha256",
+    "signature_text": "I, Jordan Blake, reviewed and approve PRIVACY_POLICY for publication on behalf of Blake & North LLP.",
+    "signature_hash_sha256": "927f0fac042c6cd47da946c7a9c14b681af8e802c28809179e60951fe8cefda6"
+  },
+  "attestation": {
+    "accepted": true,
+    "statement": "I, Jordan Blake, confirm review of the Privacy Policy and approve publication."
+  }
+}

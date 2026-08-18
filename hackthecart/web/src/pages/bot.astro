@@ -1,0 +1,45 @@
+---
+import Layout from "../layouts/Layout.astro";
+---
+
+<Layout title="HackTheCart Bot Policy">
+  <main class="bot-page">
+    <h1>HackTheCart Bot Policy</h1>
+    <p>
+      Bot identifier: <code>HackTheCartBot/1.0</code>
+    </p>
+    <p>
+      Contact: <a href="mailto:legal@hackthecart.app">legal@hackthecart.app</a>
+    </p>
+    <p>
+      We respect robots.txt, apply per-target rate limits, and do not crawl login/account pages.
+      Policy details: <a href="/about/data">/about/data</a> and legal runbooks.
+    </p>
+  </main>
+</Layout>
+
+<style>
+  .bot-page {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 48px 24px 80px;
+    font-family: var(--sans);
+    color: var(--ink-50);
+  }
+  .bot-page h1 {
+    font-family: var(--serif);
+    color: var(--ink);
+    font-weight: 400;
+    font-size: 34px;
+  }
+  .bot-page a {
+    color: var(--teal);
+    text-decoration: none;
+  }
+  .bot-page a:hover {
+    text-decoration: underline;
+  }
+  code {
+    font-family: var(--mono);
+  }
+</style>

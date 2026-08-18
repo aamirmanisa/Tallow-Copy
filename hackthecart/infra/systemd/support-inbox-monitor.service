@@ -1,0 +1,27 @@
+[Unit]
+Description=HackTheCart support/legal inbox monitoring verifier
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=hackthecart
+Group=hackthecart
+WorkingDirectory=/opt/hackthecart
+ExecStart=/usr/bin/env bash /opt/hackthecart/hackthecart/infra/compliance/verify_support_inbox_monitoring.sh --root-dir /opt/hackthecart
+StandardOutput=journal
+StandardError=journal
+TimeoutStopSec=300
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/log/hackthecart
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+
+[Install]
+WantedBy=multi-user.target

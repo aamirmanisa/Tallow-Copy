@@ -1,0 +1,43 @@
+{
+    "findings":  [
+                     {
+                         "category":  "tracker",
+                         "severity":  "error",
+                         "item":  "SIG-LEGAL",
+                         "message":  "required sign-off item not complete (status=open)"
+                     },
+                     {
+                         "category":  "tracker",
+                         "severity":  "error",
+                         "item":  "SIG-CTO",
+                         "message":  "required sign-off item not complete (status=open)"
+                     },
+                     {
+                         "category":  "tracker",
+                         "severity":  "error",
+                         "item":  "SIG-FOUNDER",
+                         "message":  "required sign-off item not complete (status=open)"
+                     },
+                     {
+                         "category":  "tracker",
+                         "severity":  "error",
+                         "item":  "SIG-FTC",
+                         "message":  "required sign-off item not complete (status=open)"
+                     },
+                     {
+                         "category":  "ftc_review",
+                         "severity":  "error",
+                         "item":  "FTC_LAUNCH_ANNOUNCEMENT_REVIEW.md",
+                         "message":  "unchecked items remain (10)"
+                     }
+                 ],
+    "generated_at_utc":  "2026-04-28T21:47:22Z",
+    "schema_version":  "hackthecart.signoff_readiness_check.v1",
+    "require_complete":  true,
+    "summary":  {
+                    "errors":  5,
+                    "warnings":  0
+                },
+    "status":  "FAIL",
+    "packet_path":  "E:\\Nixe\\hackthecart\\legal\\signoff\\instances\\20260428-signoff-smoke"
+}

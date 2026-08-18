@@ -1,0 +1,12 @@
+{
+    "schema_version":  "hackthecart.signoff_packet.v1",
+    "generated_at_utc":  "2026-04-28T20:43:39Z",
+    "packet_name":  "20260428-signoff-smoke",
+    "packet_path":  ".\\hackthecart\\legal\\signoff\\instances\\20260428-signoff-smoke",
+    "required_items":  [
+                           "SIG-LEGAL",
+                           "SIG-CTO",
+                           "SIG-FOUNDER",
+                           "SIG-FTC"
+                       ]
+}

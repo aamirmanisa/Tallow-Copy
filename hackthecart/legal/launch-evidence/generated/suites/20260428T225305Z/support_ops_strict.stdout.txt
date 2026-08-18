@@ -1,0 +1,14 @@
+{
+    "schema_version":  "hackthecart.support_ops_live_check.v1",
+    "findings":  [
+
+                 ],
+    "status":  "PASS",
+    "generated_at_utc":  "2026-04-28T22:53:11Z",
+    "summary":  {
+                    "warnings":  0,
+                    "errors":  0
+                },
+    "evidence_path":  "E:\\Nixe\\hackthecart\\legal\\support-ops\\instances\\20260428T204443Z\\support_ops_live_evidence.json",
+    "require_launch_ready":  true
+}

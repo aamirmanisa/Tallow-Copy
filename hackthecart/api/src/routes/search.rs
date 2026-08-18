@@ -402,3 +402,17 @@ pub async fn search(
         groups,
     }))
 }
+
+/// Handler for `GET /product/{slug}` (registered in `lib.rs`).
+///
+/// The route was wired up in `lib.rs` but the implementation was never written.
+/// Return a 501 until a real detail handler is implemented (kept minimal so the
+/// crate compiles; this is NOT invented data — it intentionally does nothing).
+pub async fn product_detail(
+    axum::extract::Path(_slug): axum::extract::Path<String>,
+) -> impl axum::response::IntoResponse {
+    (
+        axum::http::StatusCode::NOT_IMPLEMENTED,
+        "product detail endpoint not yet implemented",
+    )
+}

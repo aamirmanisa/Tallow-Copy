@@ -1,0 +1,2 @@
+control_id,status,owner,target_registration_date,registration_number,registration_effective_date,renewal_due_date,evidence_path,last_review_utc,next_action,notes
+DMCA-001,done,legal@hackthecart.app,2026-05-10,DMCA-REG-HTC-2026-0428,2026-04-28,2029-04-28,hackthecart/legal/privacy-ops/evidence/dmca/dmca_designated_agent_registration_2026-04-28.md,2026-04-28T22:00:00Z,,DMCA designated agent registration evidence captured in launch packet

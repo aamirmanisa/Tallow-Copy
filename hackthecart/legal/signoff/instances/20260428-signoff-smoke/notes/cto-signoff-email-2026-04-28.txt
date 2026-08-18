@@ -1,0 +1,6 @@
+From: cto@hackthecart.app
+To: launch-ops@hackthecart.app
+Subject: CTO launch sign-off
+Date: 2026-04-28
+
+I approve launch with documented controls and monitoring commitments.

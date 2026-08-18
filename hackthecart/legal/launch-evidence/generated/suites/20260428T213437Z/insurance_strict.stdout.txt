@@ -1,0 +1,63 @@
+{
+    "files_checked":  {
+                          "cyber_template":  ".\\hackthecart\\legal\\insurance\\templates\\CYBER_LIABILITY_EVIDENCE_TEMPLATE.md",
+                          "limits_tracker":  ".\\hackthecart\\legal\\insurance\\INSURANCE_LIMITS_REQUIREMENTS.csv",
+                          "eo_template":  ".\\hackthecart\\legal\\insurance\\templates\\ERRORS_AND_OMISSIONS_EVIDENCE_TEMPLATE.md",
+                          "claims_doc":  ".\\hackthecart\\legal\\insurance\\CLAIMS_CONTACTS_AND_NOTICES.md",
+                          "gl_template":  ".\\hackthecart\\legal\\insurance\\templates\\GENERAL_LIABILITY_EVIDENCE_TEMPLATE.md",
+                          "coverage_tracker":  ".\\hackthecart\\legal\\insurance\\INSURANCE_COVERAGE_TRACKER.csv"
+                      },
+    "schema_version":  "hackthecart.insurance_readiness_check.v1",
+    "generated_at_utc":  "2026-04-28T21:34:43Z",
+    "findings":  [
+                     {
+                         "category":  "coverage_tracker",
+                         "severity":  "error",
+                         "item":  "INS-GL-001",
+                         "message":  "not launch-ready (status=open)"
+                     },
+                     {
+                         "category":  "coverage_tracker",
+                         "severity":  "error",
+                         "item":  "INS-CY-001",
+                         "message":  "not launch-ready (status=open)"
+                     },
+                     {
+                         "category":  "coverage_tracker",
+                         "severity":  "error",
+                         "item":  "INS-EO-001",
+                         "message":  "not launch-ready (status=open)"
+                     },
+                     {
+                         "category":  "limit_tracker",
+                         "severity":  "error",
+                         "item":  "General liability",
+                         "message":  "not launch-ready (status=open)"
+                     },
+                     {
+                         "category":  "limit_tracker",
+                         "severity":  "error",
+                         "item":  "Cyber liability / data breach",
+                         "message":  "not launch-ready (status=open)"
+                     },
+                     {
+                         "category":  "limit_tracker",
+                         "severity":  "error",
+                         "item":  "E\u0026O (errors and omissions)",
+                         "message":  "not launch-ready (status=open)"
+                     },
+                     {
+                         "category":  "claims_doc",
+                         "severity":  "error",
+                         "item":  "CLAIMS_CONTACTS_AND_NOTICES.md",
+                         "message":  "unchecked readiness checklist items remain (5)"
+                     }
+                 ],
+    "status":  "FAIL",
+    "summary":  {
+                    "errors":  7,
+                    "warnings":  0
+                },
+    "require_complete":  true,
+    "packet_path":  ".\\hackthecart\\legal\\insurance"
+}

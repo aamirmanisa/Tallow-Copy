@@ -1,0 +1,205 @@
+{
+    "schema_version":  "hackthecart.security_readiness_check.v1",
+    "generated_at_utc":  "2026-04-28T21:34:46Z",
+    "strict":  true,
+    "packet_path":  "E:\\Nixe\\hackthecart\\infra\\security-readiness\\templates\\security_readiness_packet.template.json",
+    "status":  "FAIL",
+    "summary":  {
+                    "errors":  32,
+                    "warnings":  0
+                },
+    "findings":  [
+                     {
+                         "category":  "control",
+                         "severity":  "error",
+                         "item":  "SEC-TLS-PQC-001",
+                         "message":  "strict mode requires status=pass"
+                     },
+                     {
+                         "category":  "artifacts",
+                         "severity":  "error",
+                         "item":  "SEC-TLS-PQC-001",
+                         "message":  "placeholder text present in artifact metadata"
+                     },
+                     {
+                         "category":  "artifacts",
+                         "severity":  "error",
+                         "item":  "SEC-TLS-PQC-001",
+                         "message":  "template artifact path is not valid for strict mode: hackthecart/infra/security-readiness/templates/artifacts/tls_pqc_probe_output.txt"
+                     },
+                     {
+                         "category":  "artifacts",
+                         "severity":  "error",
+                         "item":  "SEC-TLS-PQC-001",
+                         "message":  "sha256 mismatch for hackthecart/infra/security-readiness/templates/artifacts/tls_pqc_probe_output.txt"
+                     },
+                     {
+                         "category":  "artifacts",
+                         "severity":  "error",
+                         "item":  "SEC-TLS-PQC-001",
+                         "message":  "size_bytes mismatch for hackthecart/infra/security-readiness/templates/artifacts/tls_pqc_probe_output.txt (expected=0 actual=209)"
+                     },
+                     {
+                         "category":  "artifacts",
+                         "severity":  "error",
+                         "item":  "SEC-TLS-PQC-001",
+                         "message":  "placeholder text found inside artifact file: hackthecart/infra/security-readiness/templates/artifacts/tls_pqc_probe_output.txt"
+                     },
+                     {
+                         "category":  "tls_pqc",
+                         "severity":  "error",
+                         "item":  "SEC-TLS-PQC-001",
+                         "message":  "placeholder text found in TLS/PQC evidence"
+                     },
+                     {
+                         "category":  "tls_pqc",
+                         "severity":  "error",
+                         "item":  "SEC-TLS-PQC-001",
+                         "message":  "pqc_hybrid_observed must be true"
+                     },
+                     {
+                         "category":  "tls_pqc",
+                         "severity":  "error",
+                         "item":  "SEC-TLS-PQC-001",
+                         "message":  "negotiated_kex_group must include a PQC hybrid marker"
+                     },
+                     {
+                         "category":  "control",
+                         "severity":  "error",
+                         "item":  "SEC-ARGON2ID-001",
+                         "message":  "strict mode requires status=pass"
+                     },
+                     {
+                         "category":  "artifacts",
+                         "severity":  "error",
+                         "item":  "SEC-ARGON2ID-001",
+                         "message":  "placeholder text present in artifact metadata"
+                     },
+                     {
+                         "category":  "artifacts",
+                         "severity":  "error",
+                         "item":  "SEC-ARGON2ID-001",
+                         "message":  "template artifact path is not valid for strict mode: hackthecart/infra/security-readiness/templates/artifacts/argon2id_runtime_probe.txt"
+                     },
+                     {
+                         "category":  "artifacts",
+                         "severity":  "error",
+                         "item":  "SEC-ARGON2ID-001",
+                         "message":  "sha256 mismatch for hackthecart/infra/security-readiness/templates/artifacts/argon2id_runtime_probe.txt"
+                     },
+                     {
+                         "category":  "artifacts",
+                         "severity":  "error",
+                         "item":  "SEC-ARGON2ID-001",
+                         "message":  "size_bytes mismatch for hackthecart/infra/security-readiness/templates/artifacts/argon2id_runtime_probe.txt (expected=0 actual=234)"
+                     },
+                     {
+                         "category":  "artifacts",
+                         "severity":  "error",
+                         "item":  "SEC-ARGON2ID-001",
+                         "message":  "placeholder text found inside artifact file: hackthecart/infra/security-readiness/templates/artifacts/argon2id_runtime_probe.txt"
+                     },
+                     {
+                         "category":  "argon2id",
+                         "severity":  "error",
+                         "item":  "SEC-ARGON2ID-001",
+                         "message":  "placeholder text found in Argon2 evidence"
+                     },
+                     {
+                         "category":  "argon2id",
+                         "severity":  "error",
+                         "item":  "SEC-ARGON2ID-001",
+                         "message":  "argon2id_verified must be true"
+                     },
+                     {
+                         "category":  "argon2id",
+                         "severity":  "error",
+                         "item":  "SEC-ARGON2ID-001",
+                         "message":  "sample_count must be \u003e= 1"
+                     },
+                     {
+                         "category":  "control",
+                         "severity":  "error",
+                         "item":  "SEC-PENTEST-001",
+                         "message":  "strict mode requires status=pass"
+                     },
+                     {
+                         "category":  "artifacts",
+                         "severity":  "error",
+                         "item":  "SEC-PENTEST-001",
+                         "message":  "placeholder text present in artifact metadata"
+                     },
+                     {
+                         "category":  "artifacts",
+                         "severity":  "error",
+                         "item":  "SEC-PENTEST-001",
+                         "message":  "template artifact path is not valid for strict mode: hackthecart/infra/security-readiness/templates/artifacts/pentest_sow_excerpt.txt"
+                     },
+                     {
+                         "category":  "artifacts",
+                         "severity":  "error",
+                         "item":  "SEC-PENTEST-001",
+                         "message":  "sha256 mismatch for hackthecart/infra/security-readiness/templates/artifacts/pentest_sow_excerpt.txt"
+                     },
+                     {
+                         "category":  "artifacts",
+                         "severity":  "error",
+                         "item":  "SEC-PENTEST-001",
+                         "message":  "size_bytes mismatch for hackthecart/infra/security-readiness/templates/artifacts/pentest_sow_excerpt.txt (expected=0 actual=118)"
+                     },
+                     {
+                         "category":  "artifacts",
+                         "severity":  "error",
+                         "item":  "SEC-PENTEST-001",
+                         "message":  "placeholder text found inside artifact file: hackthecart/infra/security-readiness/templates/artifacts/pentest_sow_excerpt.txt"
+                     },
+                     {
+                         "category":  "artifacts",
+                         "severity":  "error",
+                         "item":  "SEC-PENTEST-001",
+                         "message":  "placeholder text present in artifact metadata"
+                     },
+                     {
+                         "category":  "artifacts",
+                         "severity":  "error",
+                         "item":  "SEC-PENTEST-001",
+                         "message":  "template artifact path is not valid for strict mode: hackthecart/infra/security-readiness/templates/artifacts/pentest_calendar_confirmation.txt"
+                     },
+                     {
+                         "category":  "artifacts",
+                         "severity":  "error",
+                         "item":  "SEC-PENTEST-001",
+                         "message":  "sha256 mismatch for hackthecart/infra/security-readiness/templates/artifacts/pentest_calendar_confirmation.txt"
+                     },
+                     {
+                         "category":  "artifacts",
+                         "severity":  "error",
+                         "item":  "SEC-PENTEST-001",
+                         "message":  "size_bytes mismatch for hackthecart/infra/security-readiness/templates/artifacts/pentest_calendar_confirmation.txt (expected=0 actual=109)"
+                     },
+                     {
+                         "category":  "artifacts",
+                         "severity":  "error",
+                         "item":  "SEC-PENTEST-001",
+                         "message":  "placeholder text found inside artifact file: hackthecart/infra/security-readiness/templates/artifacts/pentest_calendar_confirmation.txt"
+                     },
+                     {
+                         "category":  "pentest",
+                         "severity":  "error",
+                         "item":  "SEC-PENTEST-001",
+                         "message":  "placeholder text found in pentest evidence"
+                     },
+                     {
+                         "category":  "pentest",
+                         "severity":  "error",
+                         "item":  "SEC-PENTEST-001",
+                         "message":  "sow_signed must be true"
+                     },
+                     {
+                         "category":  "pentest",
+                         "severity":  "error",
+                         "item":  "SEC-PENTEST-001",
+                         "message":  "calendar_invite_sent must be true"
+                     }
+                 ]
+}

@@ -1,0 +1,4 @@
+TEMPLATE ARTIFACT ONLY
+Replace with real TLS probe output that shows TLSv1.3 and a PQC hybrid key exchange group.
+Suggested source:
+- openssl s_client -connect <host>:443 -tls1_3 -groups X25519MLKEM768:X25519
