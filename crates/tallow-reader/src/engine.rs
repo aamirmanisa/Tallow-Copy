@@ -261,30 +261,43 @@ async fn run_extraction(page: &Page, url: &str) -> ExtractResult {
     //    the validated `datadome` cookie for the caller to replay server-side.
     let dd = crate::datadome::detect(&page).await;
     if dd.is_challenge {
-        tracing::info!("DataDome challenge detected (rt={:?}, has_cookie={})", dd.rt, dd.has_cookie);
-        // Path 1: wait for JS proof-of-work to auto-resolve (stealth passes).
-        let resolved = crate::datadome::wait_for_resolution(&page, 15).await;
-        if resolved {
-            tracing::info!("DataDome JS proof-of-work auto-resolved (stealth passed)");
-        } else {
-            // Path 2: challenge persists after the JS PoW window — try the
-            // configured CAPTCHA solver (handles interactive slider AND bot-mode
-            // interstitials; DataDomeSliderTask works for every DataDome mode).
-            tracing::warn!("DataDome challenge persisted after PoW wait; attempting solver (if configured)");
-            match crate::datadome::solve_interactive(&page, url).await {
-                Ok(Some(cookie)) => dd_cookie_harvested = Some(cookie),
-                Ok(None) => tracing::warn!("no CAPTCHA solver configured (set TALLOW_2CAPTCHA_API_KEY) — challenge unsolved"),
-                Err(e) => tracing::warn!("DataDome solve failed: {e}"),
+        let vendor = dd.vendor.clone().unwrap_or_else(|| "datadome".to_string());
+        tracing::info!("bot-check challenge detected (vendor={vendor}, rt={:?}, has_cookie={})", dd.rt, dd.has_cookie);
+        if vendor == "perimeterx" {
+            // PerimeterX / HUMAN interstitial is a JS proof-of-work that auto-resolves
+            // when the stealth fingerprint passes (verified on Bloomberg). Resolve it
+            // (passive wait → click checkbox → reload), then the extraction below reads
+            // the real article. No solver needed, no cookie replay.
+            tracing::info!("PerimeterX interstitial — resolving (passive → click → reload)");
+            if crate::datadome::resolve_perimeterx(&page).await {
+                tracing::info!("PerimeterX auto-resolved (stealth passed)");
+            } else {
+                tracing::warn!("PerimeterX challenge did not resolve");
             }
-        }
-        // Harvest whatever `datadome` cookie exists now (initial or validated) so the
-        // caller can replay it server-side even if the browser couldn't read the page.
-        if dd_cookie_harvested.is_none() {
-            if let Ok(cookies) = page.get_cookies().await {
-                for c in cookies {
-                    if c.name.eq_ignore_ascii_case("datadome") && !c.value.is_empty() {
-                        dd_cookie_harvested = Some(c.value);
-                        break;
+        } else {
+            // DataDome: Path 1 — wait for JS proof-of-work to auto-resolve.
+            let resolved = crate::datadome::wait_for_resolution(&page, 15).await;
+            if resolved {
+                tracing::info!("DataDome JS proof-of-work auto-resolved (stealth passed)");
+            } else {
+                // Path 2: challenge persists — try the configured CAPTCHA solver
+                // (DataDomeSliderTask handles every DataDome mode).
+                tracing::warn!("DataDome challenge persisted after PoW wait; attempting solver (if configured)");
+                match crate::datadome::solve_interactive(&page, url).await {
+                    Ok(Some(cookie)) => dd_cookie_harvested = Some(cookie),
+                    Ok(None) => tracing::warn!("no CAPTCHA solver configured (set TALLOW_2CAPTCHA_API_KEY) — challenge unsolved"),
+                    Err(e) => tracing::warn!("DataDome solve failed: {e}"),
+                }
+            }
+            // Harvest whatever `datadome` cookie exists now (initial or validated) so
+            // the caller can replay it server-side even if the browser couldn't read.
+            if dd_cookie_harvested.is_none() {
+                if let Ok(cookies) = page.get_cookies().await {
+                    for c in cookies {
+                        if c.name.eq_ignore_ascii_case("datadome") && !c.value.is_empty() {
+                            dd_cookie_harvested = Some(c.value);
+                            break;
+                        }
                     }
                 }
             }
