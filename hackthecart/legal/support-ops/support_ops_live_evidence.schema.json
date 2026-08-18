@@ -1,0 +1,327 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hackthecart.app/schemas/support_ops_live_evidence.schema.json",
+  "title": "HackTheCart Support Ops Live Evidence",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "generated_at_utc",
+    "evidence_owner",
+    "environment",
+    "coverage",
+    "support_inbox_monitoring",
+    "aliases",
+    "attestation"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "hackthecart.support_ops_live_evidence.v1"
+    },
+    "generated_at_utc": {
+      "$ref": "#/$defs/isoUtc"
+    },
+    "evidence_owner": {
+      "type": "string",
+      "minLength": 3
+    },
+    "environment": {
+      "enum": [
+        "production",
+        "staging"
+      ]
+    },
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "region_timezone",
+        "primary_response_window",
+        "ack_sla_hours",
+        "monitoring_system",
+        "last_daily_check_utc"
+      ],
+      "properties": {
+        "region_timezone": {
+          "type": "string",
+          "minLength": 1
+        },
+        "primary_response_window": {
+          "type": "string",
+          "pattern": "^[0-9]{2}:[0-9]{2}-[0-9]{2}:[0-9]{2}$"
+        },
+        "ack_sla_hours": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 72
+        },
+        "monitoring_system": {
+          "type": "string",
+          "minLength": 2
+        },
+        "last_daily_check_utc": {
+          "$ref": "#/$defs/isoUtc"
+        }
+      }
+    },
+    "support_inbox_monitoring": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "alias",
+        "status",
+        "queue_unacked_over_48h",
+        "last_probe_utc",
+        "monitoring_evidence"
+      ],
+      "properties": {
+        "alias": {
+          "const": "support@hackthecart.app"
+        },
+        "status": {
+          "enum": [
+            "monitored",
+            "degraded",
+            "down"
+          ]
+        },
+        "queue_unacked_over_48h": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "last_probe_utc": {
+          "$ref": "#/$defs/isoUtc"
+        },
+        "monitoring_evidence": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "dashboard_path",
+            "routing_rule_export_path",
+            "probe_log_path",
+            "runbook_path"
+          ],
+          "properties": {
+            "dashboard_path": {
+              "$ref": "#/$defs/nonEmptyPath"
+            },
+            "routing_rule_export_path": {
+              "$ref": "#/$defs/nonEmptyPath"
+            },
+            "probe_log_path": {
+              "$ref": "#/$defs/nonEmptyPath"
+            },
+            "runbook_path": {
+              "$ref": "#/$defs/nonEmptyPath"
+            }
+          }
+        }
+      }
+    },
+    "aliases": {
+      "type": "array",
+      "minItems": 5,
+      "maxItems": 5,
+      "items": {
+        "$ref": "#/$defs/aliasEvidence"
+      },
+      "allOf": [
+        {
+          "contains": {
+            "type": "object",
+            "required": [
+              "alias"
+            ],
+            "properties": {
+              "alias": {
+                "const": "privacy@hackthecart.app"
+              }
+            }
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "type": "object",
+            "required": [
+              "alias"
+            ],
+            "properties": {
+              "alias": {
+                "const": "dmca@hackthecart.app"
+              }
+            }
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "type": "object",
+            "required": [
+              "alias"
+            ],
+            "properties": {
+              "alias": {
+                "const": "legal@hackthecart.app"
+              }
+            }
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "type": "object",
+            "required": [
+              "alias"
+            ],
+            "properties": {
+              "alias": {
+                "const": "security@hackthecart.app"
+              }
+            }
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "type": "object",
+            "required": [
+              "alias"
+            ],
+            "properties": {
+              "alias": {
+                "const": "abuse@hackthecart.app"
+              }
+            }
+          },
+          "minContains": 1,
+          "maxContains": 1
+        }
+      ]
+    },
+    "attestation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "prepared_by",
+        "approved_by",
+        "approved_at_utc",
+        "notes"
+      ],
+      "properties": {
+        "prepared_by": {
+          "type": "string",
+          "minLength": 2
+        },
+        "approved_by": {
+          "type": "string",
+          "minLength": 2
+        },
+        "approved_at_utc": {
+          "$ref": "#/$defs/isoUtc"
+        },
+        "notes": {
+          "type": "string",
+          "minLength": 2
+        }
+      }
+    }
+  },
+  "$defs": {
+    "isoUtc": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "nonEmptyPath": {
+      "type": "string",
+      "minLength": 3
+    },
+    "aliasEvidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "alias",
+        "purpose",
+        "live",
+        "routed",
+        "primary_destination",
+        "secondary_destination",
+        "routing_method",
+        "last_probe_utc",
+        "last_ack_test_utc",
+        "evidence"
+      ],
+      "properties": {
+        "alias": {
+          "enum": [
+            "privacy@hackthecart.app",
+            "dmca@hackthecart.app",
+            "legal@hackthecart.app",
+            "security@hackthecart.app",
+            "abuse@hackthecart.app"
+          ]
+        },
+        "purpose": {
+          "type": "string",
+          "minLength": 3
+        },
+        "live": {
+          "type": "boolean"
+        },
+        "routed": {
+          "type": "boolean"
+        },
+        "primary_destination": {
+          "type": "string",
+          "minLength": 2
+        },
+        "secondary_destination": {
+          "type": "string",
+          "minLength": 2
+        },
+        "routing_method": {
+          "enum": [
+            "group-route",
+            "alias-forwarding",
+            "helpdesk-rule"
+          ]
+        },
+        "last_probe_utc": {
+          "$ref": "#/$defs/isoUtc"
+        },
+        "last_ack_test_utc": {
+          "$ref": "#/$defs/isoUtc"
+        },
+        "evidence": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "mail_admin_export_path",
+            "routing_rule_export_path",
+            "probe_log_path",
+            "ticket_ack_log_path"
+          ],
+          "properties": {
+            "mail_admin_export_path": {
+              "$ref": "#/$defs/nonEmptyPath"
+            },
+            "routing_rule_export_path": {
+              "$ref": "#/$defs/nonEmptyPath"
+            },
+            "probe_log_path": {
+              "$ref": "#/$defs/nonEmptyPath"
+            },
+            "ticket_ack_log_path": {
+              "$ref": "#/$defs/nonEmptyPath"
+            }
+          }
+        }
+      }
+    }
+  }
+}
+

@@ -245,44 +245,57 @@ async fn search_meili(
     limit: usize,
 ) -> Result<Vec<ProductHit>, anyhow::Error> {
     let index = state.meilisearch_client.index("products");
-    let filter = format!("store_id = \"{}\"", store_id);
 
+    // The `products` index stores one document per canonical product with a
+    // `store_breakdown[]` array (one entry per store, each with its own price).
+    // We therefore query across all stores and pull the requested store's price
+    // from `store_breakdown` for each hit, instead of filtering by a top-level
+    // `store_id` (which the documents don't carry).
     let mut q = index.search();
     q.with_query(query);
-    q.with_limit(limit);
-    q.with_filter(&filter);
+    q.with_limit(limit * 6); // oversample, then filter to the requested store
     q.with_sort(&["min_price_cents:asc"]);
 
     let results: meilisearch_sdk::search::SearchResults<serde_json::Value> =
         q.execute().await.map_err(|e| anyhow::anyhow!("meilisearch: {}", e))?;
 
-    let hits: Vec<ProductHit> = results
-        .hits
-        .into_iter()
-        .filter_map(|hit| {
-            let v = hit.result;
-            let name = v.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string();
-            if name.is_empty() {
-                return None;
+    let mut hits: Vec<ProductHit> = Vec::new();
+    for hit in results.hits {
+        let v = hit.result;
+        let name = v.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        if name.is_empty() {
+            continue;
+        }
+        // Find this store's entry in store_breakdown.
+        let mut store_price_cents: Option<i64> = None;
+        if let Some(sb) = v.get("store_breakdown").and_then(|x| x.as_array()) {
+            for s in sb {
+                if s.get("store_id").and_then(|x| x.as_str()) == Some(store_id) {
+                    store_price_cents = s.get("price_cents").and_then(|x| x.as_i64());
+                    break;
+                }
             }
-            let price_cents = v
-                .get("min_price_cents")
-                .and_then(|x| x.as_i64())
-                .unwrap_or(0);
-            let ppu = v.get("price_per_unit_cents").and_then(|x| x.as_i64());
+        }
+        let Some(pc) = store_price_cents.filter(|pc| *pc > 0) else {
+            continue; // this product has no price at the requested store
+        };
+        let ppu = v.get("price_per_unit_cents").and_then(|x| x.as_i64());
 
-            Some(ProductHit {
-                title: name,
-                price: format!("${:.2}", price_cents as f64 / 100.0),
-                price_cents,
-                unit_price: ppu.map(|p| format!("${:.2}/unit", p as f64 / 100.0)),
-                url: v.get("url").and_then(|x| x.as_str()).map(String::from),
-                image_url: v.get("image_url").and_then(|x| x.as_str()).map(String::from),
-                in_stock: true,
-            })
-        })
-        .collect();
-
+        hits.push(ProductHit {
+            title: name,
+            price: format!("${:.2}", pc as f64 / 100.0),
+            price_cents: pc,
+            unit_price: ppu.map(|p| format!("${:.2}/unit", p as f64 / 100.0)),
+            url: v.get("url").and_then(|x| x.as_str()).map(String::from),
+            image_url: v.get("image_url").and_then(|x| x.as_str()).map(String::from),
+            in_stock: true,
+        });
+        if hits.len() >= limit {
+            break;
+        }
+    }
+    // Cheapest first so `first()` is the store's best price.
+    hits.sort_by_key(|h| h.price_cents);
     Ok(hits)
 }
 

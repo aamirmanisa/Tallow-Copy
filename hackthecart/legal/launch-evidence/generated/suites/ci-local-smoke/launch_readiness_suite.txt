@@ -1,0 +1,14 @@
+[launch-suite] generated_at_utc: 2026-04-28T21:49:33.2781204Z
+[launch-suite] output_dir: e:\Nixe\hackthecart\legal\launch-evidence\generated\suites\ci-local-smoke
+[launch-suite] total: 10, pass: 4, fail: 6
+
+brand_ip_strict: FAIL (exit=1)
+counsel_review_strict: FAIL (exit=1)
+privacy_ops_strict: FAIL (exit=1)
+payments_strict: PASS (exit=0)
+support_ops_strict: FAIL (exit=1)
+insurance_strict: PASS (exit=0)
+signoff_strict: PASS (exit=0)
+security_strict: PASS (exit=0)
+backup_restore_strict: FAIL (exit=1)
+private_secret_report_strict: FAIL (exit=1)

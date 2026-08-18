@@ -1,0 +1,32 @@
+{
+  "artifact_id": "counsel-review-privacy-YYYYMMDD",
+  "artifact_version": 1,
+  "document_key": "PRIVACY_POLICY",
+  "target_document": {
+    "path": "hackthecart/legal/PRIVACY_POLICY.md",
+    "sha256": "REPLACE_WITH_SHA256_OF_TARGET_DOCUMENT"
+  },
+  "review": {
+    "status": "approved",
+    "approved_scope": "REPLACE_WITH_APPROVAL_SCOPE",
+    "notes": "REPLACE_WITH_NOTES_OR_EMPTY_STRING",
+    "open_issues": false
+  },
+  "counsel": {
+    "name": "REPLACE_WITH_FULL_NAME",
+    "email": "REPLACE_WITH_EMAIL",
+    "organization": "REPLACE_WITH_FIRM_OR_COMPANY",
+    "jurisdiction": "REPLACE_WITH_JURISDICTION",
+    "license_id": "REPLACE_WITH_LICENSE_OR_BAR_ID"
+  },
+  "signature": {
+    "signed_at_utc": "REPLACE_WITH_ISO8601_UTC_TIMESTAMP",
+    "method": "REPLACE_WITH_SIGNATURE_METHOD",
+    "signature_text": "REPLACE_WITH_SIGNED_VALUE",
+    "signature_hash_sha256": "REPLACE_WITH_SHA256_OF_SIGNATURE_TEXT"
+  },
+  "attestation": {
+    "accepted": true,
+    "statement": "I, REPLACE_WITH_FULL_NAME, reviewed the Privacy Policy and approve publication."
+  }
+}

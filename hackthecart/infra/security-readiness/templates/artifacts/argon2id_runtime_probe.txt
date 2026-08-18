@@ -1,0 +1,6 @@
+TEMPLATE ARTIFACT ONLY
+Replace with runtime evidence showing Argon2id in live authentication flow.
+Suggested source:
+- application log excerpt
+- integration test output against live auth path
+- incident-proof operational check output

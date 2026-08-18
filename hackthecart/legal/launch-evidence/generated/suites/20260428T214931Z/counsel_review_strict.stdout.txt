@@ -1,0 +1,4 @@
+[counsel-review] FAIL: 3 issue(s) found.
+ - Terms of Service: missing artifact hackthecart/legal/counsel-review/artifacts/terms_of_service.review.json
+ - Privacy Policy: missing artifact hackthecart/legal/counsel-review/artifacts/privacy_policy.review.json
+ - Scraping Legal Basis: missing artifact hackthecart/legal/counsel-review/artifacts/scraping_legal_basis.review.json

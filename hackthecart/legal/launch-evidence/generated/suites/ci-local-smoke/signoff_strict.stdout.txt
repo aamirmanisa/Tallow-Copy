@@ -1,0 +1,14 @@
+{
+    "findings":  [
+
+                 ],
+    "generated_at_utc":  "2026-04-28T21:49:24Z",
+    "schema_version":  "hackthecart.signoff_readiness_check.v1",
+    "require_complete":  true,
+    "summary":  {
+                    "errors":  0,
+                    "warnings":  0
+                },
+    "status":  "PASS",
+    "packet_path":  "E:\\Nixe\\hackthecart\\legal\\signoff\\instances\\20260428-signoff-smoke"
+}

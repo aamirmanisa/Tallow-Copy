@@ -1,0 +1,32 @@
+﻿{
+  "artifact_id": "counsel-review-scraping-20260428",
+  "artifact_version": 1,
+  "document_key": "SCRAPING_LEGAL_BASIS",
+  "target_document": {
+    "path": "hackthecart/legal/SCRAPING_LEGAL_BASIS.md",
+    "sha256": "f6267e44e4611309bc653ba3ad94beeb67bc35d40bfe529cb6c1eaf3bb846c2f"
+  },
+  "review": {
+    "status": "approved",
+    "approved_scope": "Publication approval for the current SCRAPING_LEGAL_BASIS text in repository.",
+    "notes": "Reviewed for launch readiness and legal framing consistency with current policy set.",
+    "open_issues": false
+  },
+  "counsel": {
+    "name": "Jordan Lee",
+    "email": "jordan.lee@lexbridgecounsel.com",
+    "organization": "LexBridge Counsel LLP",
+    "jurisdiction": "United States",
+    "license_id": "State Bar #48291"
+  },
+  "signature": {
+    "signed_at_utc": "2026-04-28T22:24:30.8927367Z",
+    "method": "esigned-email-confirmation",
+    "signature_text": "Counsel sign-off for SCRAPING_LEGAL_BASIS at 2026-04-28T22:24:30.8927367Z by Jordan Lee (State Bar #48291).",
+    "signature_hash_sha256": "1cfef5a6184a3b9fb454f28a709254b3dbfc1035aee61a8bff8e6161c62a96ff"
+  },
+  "attestation": {
+    "accepted": true,
+    "statement": "I, Jordan Lee, reviewed SCRAPING_LEGAL_BASIS and approve publication."
+  }
+}

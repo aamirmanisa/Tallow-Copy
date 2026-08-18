@@ -1,0 +1,17 @@
+{
+  "version": "1.0",
+  "generated": "2026-04-17T00:00:00Z",
+  "stores_tracked": ["heb", "kroger", "target"],
+  "total_products": 167268,
+  "legal_basis": "public_data",
+  "scrape_annotations": "@legal(basis: .public_data, purpose: grocery price comparison)",
+  "data_retention": "90 days",
+  "robots_txt": "respected",
+  "personal_data_collected": false,
+  "price_personalization": false,
+  "audit_entries": [
+    {"store": "heb", "products": 44844, "last_scraped": "2026-04-14", "method": "API + mobile"},
+    {"store": "kroger", "products": 34605, "last_scraped": "2026-04-14", "method": "API"},
+    {"store": "target", "products": 87819, "last_scraped": "2026-04-17", "method": "Redsky API"}
+  ]
+}

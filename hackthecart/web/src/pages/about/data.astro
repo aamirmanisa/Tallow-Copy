@@ -1,0 +1,93 @@
+---
+import Layout from "../../layouts/Layout.astro";
+---
+
+<Layout title="Data Sources & Attribution — HackTheCart">
+  <main class="legal-page">
+    <h1>Data Sources & Attribution</h1>
+    <p class="legal-updated">Last updated: April 2026</p>
+
+    <section>
+      <h2>Retail pricing data</h2>
+      <p>HackTheCart aggregates publicly available retailer pricing and catalog metadata for comparison purposes. Final checkout price is always controlled by the retailer.</p>
+    </section>
+
+    <section>
+      <h2>Open Food Facts</h2>
+      <p>Some product metadata may include Open Food Facts-sourced fields. Attribution: Open Food Facts contributors.</p>
+    </section>
+
+    <section>
+      <h2>OpenStreetMap</h2>
+      <p>Location and map-related references may include OpenStreetMap data. © OpenStreetMap contributors.</p>
+    </section>
+
+    <section>
+      <h2>Public datasets</h2>
+      <p>Economic and contextual references may draw from public sources including USDA, Wikidata, and BLS where applicable.</p>
+    </section>
+
+    <section>
+      <h2>Foursquare NOTICE</h2>
+      <p>Venue metadata may include fields derived from Foursquare Places where licensing allows. Attribution is provided per partner terms.</p>
+    </section>
+
+    <section>
+      <h2>Corrections</h2>
+      <p>Attribution corrections can be reported to <a href="mailto:legal@hackthecart.com">legal@hackthecart.com</a>.</p>
+    </section>
+  </main>
+</Layout>
+
+<style>
+  .legal-page {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 48px 32px 80px;
+  }
+  .legal-page h1 {
+    font-family: var(--serif);
+    font-size: 36px;
+    font-weight: 400;
+    color: var(--ink);
+    letter-spacing: -0.01em;
+    padding-bottom: 4px;
+  }
+  .legal-updated {
+    font-family: var(--sans);
+    font-size: 13px;
+    color: var(--ink-30);
+    margin-top: 4px;
+    margin-bottom: 36px;
+    padding-bottom: 16px;
+    border-bottom: 2px solid var(--ink);
+  }
+  .legal-page section {
+    margin-bottom: 28px;
+    padding-bottom: 24px;
+    border-bottom: 1px solid var(--ink-08);
+  }
+  .legal-page section:last-child {
+    border-bottom: none;
+  }
+  .legal-page section h2 {
+    font-family: var(--serif);
+    font-size: 20px;
+    font-weight: 400;
+    color: var(--ink);
+    margin-bottom: 8px;
+  }
+  .legal-page section p {
+    font-family: var(--sans);
+    font-size: 15px;
+    line-height: 1.8;
+    color: var(--ink-50);
+  }
+  .legal-page a {
+    color: var(--teal);
+    text-decoration: none;
+  }
+  .legal-page a:hover {
+    text-decoration: underline;
+  }
+</style>

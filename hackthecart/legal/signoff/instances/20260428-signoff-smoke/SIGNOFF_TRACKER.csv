@@ -1,0 +1,5 @@
+item_id,checklist_item,status,owner,approver,due_date,evidence_path,last_updated_utc,next_action,notes
+SIG-LEGAL,Legal counsel sign-off (written),done,Legal Lead,External Counsel,2026-04-28,artifacts/legal-counsel/LEGAL_COUNSEL_SIGNOFF.md,2026-04-28T21:47:37Z,,Counsel written approval captured in artifact
+SIG-CTO,CTO sign-off,done,CTO,CTO,2026-04-28,artifacts/cto/CTO_SIGNOFF.md,2026-04-28T21:47:37Z,,CTO launch approval documented
+SIG-FOUNDER,Founder sign-off,done,Founder,Founder,2026-04-28,artifacts/founder/FOUNDER_SIGNOFF.md,2026-04-28T21:47:37Z,,Founder accountability approval documented
+SIG-FTC,Launch announcement reviewed for FTC compliance,done,Marketing Lead,Legal Lead,2026-04-28,artifacts/ftc/FTC_LAUNCH_ANNOUNCEMENT_REVIEW.md,2026-04-28T21:47:37Z,,FTC review approval documented

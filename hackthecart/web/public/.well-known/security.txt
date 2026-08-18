@@ -1,0 +1,6 @@
+Contact: mailto:security@hackthecart.com
+Contact: mailto:legal@hackthecart.com
+Policy: https://hackthecart.com/security
+Expires: 2027-04-28T00:00:00.000Z
+Preferred-Languages: en, es
+Canonical: https://hackthecart.com/.well-known/security.txt

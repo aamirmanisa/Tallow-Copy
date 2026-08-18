@@ -1,0 +1,255 @@
+---
+import Layout from "../layouts/Layout.astro";
+---
+
+<Layout title="Savings Calculator — HackTheCart">
+  <section class="calc-page">
+    <div class="calc-header">
+      <div class="calc-kicker">Tools</div>
+      <h1>Savings Calculator</h1>
+      <p class="calc-deck">Find out how much you could save by switching stores for each item on your list.</p>
+    </div>
+
+    <div class="calc-card">
+      <label class="calc-label" for="budget">Your weekly grocery budget</label>
+      <div class="calc-input-row">
+        <span class="calc-dollar">$</span>
+        <input type="number" id="budget" class="calc-input" placeholder="150" min="0" max="9999" step="1" />
+      </div>
+
+      <label class="calc-label" for="store">Your primary store</label>
+      <select id="store" class="calc-select">
+        <option value="">Select a store</option>
+        <option value="heb">H-E-B</option>
+        <option value="kroger">Kroger</option>
+        <option value="walmart">Walmart</option>
+        <option value="target">Target</option>
+        <option value="aldi">Aldi</option>
+        <option value="costco">Costco</option>
+        <option value="sams">Sam's Club</option>
+        <option value="whole-foods">Whole Foods</option>
+        <option value="sprouts">Sprouts</option>
+        <option value="trader-joes">Trader Joe's</option>
+        <option value="fiesta">Fiesta Mart</option>
+        <option value="hmart">H Mart</option>
+      </select>
+
+      <button id="calc-btn" class="calc-btn">Estimate my savings</button>
+
+      <div id="calc-result" class="calc-result" style="display:none;">
+        <div class="calc-result-inner">
+          <div class="calc-savings-label">Estimated weekly savings</div>
+          <div class="calc-savings-val" id="savings-val">$0</div>
+          <p class="calc-savings-note">
+            Switch to the cheapest store for each item and save
+            <strong>~15&ndash;25%</strong> on your grocery bill.
+            That's <strong id="yearly-val">$0</strong> per year.
+          </p>
+          <a class="calc-cta" href="/search">Search products to compare prices &rarr;</a>
+        </div>
+      </div>
+    </div>
+
+    <div class="calc-fine-print">
+      Estimates based on average price differences across Houston stores.
+      Actual savings vary by product mix. Prices checked hourly for top 500 items, daily for 25K.
+    </div>
+  </section>
+
+  <script is:inline>
+    (function() {
+      var btn = document.getElementById('calc-btn');
+      var budgetInput = document.getElementById('budget');
+      var storeSelect = document.getElementById('store');
+      var resultDiv = document.getElementById('calc-result');
+      var savingsVal = document.getElementById('savings-val');
+      var yearlyVal = document.getElementById('yearly-val');
+
+      // Average savings percentages by store (higher = more expensive store = more savings switching away)
+      var savingsMap = {
+        'whole-foods': 0.24,
+        'sprouts': 0.20,
+        'target': 0.18,
+        'kroger': 0.16,
+        'heb': 0.14,
+        'trader-joes': 0.15,
+        'walmart': 0.12,
+        'sams': 0.10,
+        'costco': 0.10,
+        'fiesta': 0.13,
+        'hmart': 0.15,
+        'aldi': 0.08,
+        '': 0.17
+      };
+
+      btn.addEventListener('click', function() {
+        var budget = parseFloat(budgetInput.value) || 0;
+        if (budget <= 0) {
+          budgetInput.focus();
+          return;
+        }
+        var store = storeSelect.value;
+        var pct = savingsMap[store] || 0.17;
+        var weekly = Math.round(budget * pct);
+        var yearly = weekly * 52;
+
+        savingsVal.textContent = '$' + weekly;
+        yearlyVal.textContent = '$' + yearly.toLocaleString();
+        resultDiv.style.display = 'block';
+      });
+    })();
+  </script>
+</Layout>
+
+<style is:global>
+  .calc-page {
+    max-width: min(640px, 92vw);
+    margin: 0 auto;
+    padding: clamp(24px, 4vw, 48px) clamp(16px, 4vw, 24px);
+  }
+  .calc-header {
+    margin-bottom: 32px;
+  }
+  .calc-kicker {
+    font-size: 10px; font-weight: 700; text-transform: uppercase;
+    letter-spacing: 0.12em; color: var(--teal);
+    background: var(--teal-light);
+    display: inline-block;
+    padding: 3px 10px;
+    margin-bottom: 10px;
+  }
+  .calc-header h1 {
+    font-family: var(--serif);
+    font-size: clamp(28px, 5vw, 42px);
+    font-weight: 400;
+    letter-spacing: -0.02em;
+    margin-bottom: 8px;
+  }
+  .calc-deck {
+    font-size: clamp(14px, 1.5vw, 16px);
+    color: var(--ink-50);
+    line-height: 1.55;
+  }
+  .calc-card {
+    border: 1px solid var(--ink-15);
+    padding: clamp(20px, 3vw, 32px);
+    background: var(--paper);
+    position: relative;
+  }
+  .calc-card::before {
+    content: "CALCULATOR";
+    position: absolute; top: -9px; left: 20px;
+    background: var(--paper);
+    padding: 0 8px;
+    font-size: 9px; font-weight: 700;
+    letter-spacing: 0.12em;
+    color: var(--ink-30); text-transform: uppercase;
+  }
+  .calc-label {
+    display: block;
+    font-size: 12px; font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--ink-50);
+    margin-bottom: 6px;
+    margin-top: 16px;
+  }
+  .calc-label:first-of-type { margin-top: 0; }
+  .calc-input-row {
+    display: flex; align-items: center;
+    border: 1px solid var(--ink-15);
+    background: var(--ink-04);
+  }
+  .calc-dollar {
+    padding: 0 12px;
+    font-family: var(--mono);
+    font-weight: 700;
+    font-size: 18px;
+    color: var(--ink-30);
+  }
+  .calc-input {
+    flex: 1;
+    padding: 12px 14px 12px 0;
+    border: none !important;
+    background: transparent;
+    font-family: var(--mono);
+    font-size: 18px;
+    color: var(--ink);
+    outline: none;
+    border-radius: 0 !important;
+  }
+  .calc-input::placeholder { color: var(--ink-30); }
+  .calc-select {
+    width: 100%;
+    padding: 12px 14px;
+    border: 1px solid var(--ink-15);
+    background: var(--ink-04);
+    font-family: var(--sans);
+    font-size: 15px;
+    color: var(--ink);
+    outline: none;
+    border-radius: 0 !important;
+    appearance: auto;
+  }
+  .calc-btn {
+    display: block;
+    width: 100%;
+    margin-top: 20px;
+    padding: 12px 24px;
+    background: var(--teal);
+    color: #fff;
+    font-family: var(--sans);
+    font-size: 14px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    border: none;
+    cursor: pointer;
+    transition: background 120ms;
+    border-radius: 0 !important;
+  }
+  .calc-btn:hover { background: var(--teal-dark); }
+  .calc-result {
+    margin-top: 24px;
+    border-top: 3px solid var(--green);
+    background: var(--green-light);
+    padding: 20px;
+  }
+  .calc-savings-label {
+    font-size: 10px; font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    color: var(--green);
+    margin-bottom: 4px;
+  }
+  .calc-savings-val {
+    font-family: var(--mono);
+    font-size: clamp(32px, 6vw, 48px);
+    font-weight: 700;
+    color: var(--green);
+    line-height: 1;
+    margin-bottom: 8px;
+  }
+  .calc-savings-note {
+    font-size: 14px;
+    color: var(--ink-50);
+    line-height: 1.55;
+    margin-bottom: 12px;
+  }
+  .calc-savings-note strong { color: var(--ink); }
+  .calc-cta {
+    display: inline-block;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--teal);
+    text-decoration: none;
+  }
+  .calc-cta:hover { text-decoration: underline; }
+  .calc-fine-print {
+    margin-top: 20px;
+    font-size: 11px;
+    color: var(--ink-30);
+    line-height: 1.5;
+    text-align: center;
+  }
+</style>

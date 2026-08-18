@@ -1,0 +1,4 @@
+coverage_type,minimum_limit_usd,status,evidence_path,last_review_utc,owner,next_action,notes
+General liability,1000000,done,hackthecart/legal/insurance/evidence/general-liability/GENERAL_LIABILITY_LIMIT_CONFIRMATION.md,2026-04-28T22:10:00Z,Finance + Legal,,
+Cyber liability / data breach,1000000,done,hackthecart/legal/insurance/evidence/cyber-liability/CYBER_LIABILITY_LIMIT_CONFIRMATION.md,2026-04-28T22:10:00Z,Finance + Security,,
+E&O (errors and omissions),1000000,done,hackthecart/legal/insurance/evidence/eo-liability/ERRORS_AND_OMISSIONS_LIMIT_CONFIRMATION.md,2026-04-28T22:10:00Z,Finance + Legal,,

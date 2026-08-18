@@ -1,0 +1,33 @@
+---
+interface Props {
+  subject?: string;
+  className?: string;
+}
+
+const {
+  subject = "This page",
+  className = "",
+} = Astro.props;
+---
+
+<p class={`no-map-fallback-note ${className}`.trim()} data-testid="no-map-fallback-note">
+  {subject} does not currently render an interactive map. If a map view is added, include OpenStreetMap attribution to OpenStreetMap contributors. Full source details are listed on <a href="/about/data">Data Sources & Attribution</a>.
+</p>
+
+<style>
+  .no-map-fallback-note {
+    margin-top: 12px;
+    padding: 10px 12px;
+    border: 1px dashed var(--ink-15);
+    border-radius: 8px;
+    background: var(--ink-02);
+    font-family: var(--sans);
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--ink-50);
+  }
+  .no-map-fallback-note a {
+    color: var(--teal);
+    text-underline-offset: 2px;
+  }
+</style>

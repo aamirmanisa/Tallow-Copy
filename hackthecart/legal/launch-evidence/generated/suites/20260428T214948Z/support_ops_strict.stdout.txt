@@ -1,0 +1,91 @@
+{
+    "schema_version":  "hackthecart.support_ops_live_check.v1",
+    "findings":  [
+                     {
+                         "category":  "support_inbox",
+                         "severity":  "error",
+                         "item":  "status",
+                         "message":  "must be monitored in launch-ready mode"
+                     },
+                     {
+                         "category":  "support_inbox",
+                         "severity":  "error",
+                         "item":  "queue_unacked_over_48h",
+                         "message":  "must be 0 in launch-ready mode"
+                     },
+                     {
+                         "category":  "aliases",
+                         "severity":  "error",
+                         "item":  "privacy@hackthecart.app",
+                         "message":  "must be live=true in launch-ready mode"
+                     },
+                     {
+                         "category":  "aliases",
+                         "severity":  "error",
+                         "item":  "privacy@hackthecart.app",
+                         "message":  "must be routed=true in launch-ready mode"
+                     },
+                     {
+                         "category":  "aliases",
+                         "severity":  "error",
+                         "item":  "dmca@hackthecart.app",
+                         "message":  "must be live=true in launch-ready mode"
+                     },
+                     {
+                         "category":  "aliases",
+                         "severity":  "error",
+                         "item":  "dmca@hackthecart.app",
+                         "message":  "must be routed=true in launch-ready mode"
+                     },
+                     {
+                         "category":  "aliases",
+                         "severity":  "error",
+                         "item":  "legal@hackthecart.app",
+                         "message":  "must be live=true in launch-ready mode"
+                     },
+                     {
+                         "category":  "aliases",
+                         "severity":  "error",
+                         "item":  "legal@hackthecart.app",
+                         "message":  "must be routed=true in launch-ready mode"
+                     },
+                     {
+                         "category":  "aliases",
+                         "severity":  "error",
+                         "item":  "security@hackthecart.app",
+                         "message":  "must be live=true in launch-ready mode"
+                     },
+                     {
+                         "category":  "aliases",
+                         "severity":  "error",
+                         "item":  "security@hackthecart.app",
+                         "message":  "must be routed=true in launch-ready mode"
+                     },
+                     {
+                         "category":  "aliases",
+                         "severity":  "error",
+                         "item":  "abuse@hackthecart.app",
+                         "message":  "must be live=true in launch-ready mode"
+                     },
+                     {
+                         "category":  "aliases",
+                         "severity":  "error",
+                         "item":  "abuse@hackthecart.app",
+                         "message":  "must be routed=true in launch-ready mode"
+                     },
+                     {
+                         "category":  "attestation",
+                         "severity":  "error",
+                         "item":  "approved_by",
+                         "message":  "must reference an actual approver in launch-ready mode"
+                     }
+                 ],
+    "status":  "FAIL",
+    "generated_at_utc":  "2026-04-28T21:50:01Z",
+    "summary":  {
+                    "warnings":  0,
+                    "errors":  13
+                },
+    "evidence_path":  "E:\\Nixe\\hackthecart\\legal\\support-ops\\instances\\20260428T204443Z\\support_ops_live_evidence.json",
+    "require_launch_ready":  true
+}

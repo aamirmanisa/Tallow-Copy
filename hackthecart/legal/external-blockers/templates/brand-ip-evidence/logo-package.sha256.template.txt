@@ -1,0 +1,3 @@
+# Logo Package Hash Template
+
+<sha256>  <filename>

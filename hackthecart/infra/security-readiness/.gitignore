@@ -1,0 +1,4 @@
+instances/*
+checks/*
+!instances/.gitkeep
+!checks/.gitkeep

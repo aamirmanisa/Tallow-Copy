@@ -1,0 +1,88 @@
+---
+import Layout from "../layouts/Layout.astro";
+---
+
+<Layout title="Security — HackTheCart">
+  <main class="legal-page">
+    <h1>Security</h1>
+    <p class="legal-updated">Last updated: April 2026</p>
+
+    <section>
+      <h2>Security posture</h2>
+      <p>HackTheCart applies layered controls including transport security, application rate limiting, dependency updates, and operational monitoring.</p>
+    </section>
+
+    <section>
+      <h2>Report a vulnerability</h2>
+      <p>Report potential vulnerabilities to <a href="mailto:security@hackthecart.com">security@hackthecart.com</a>. Include reproduction steps, impact, and proof-of-concept details.</p>
+    </section>
+
+    <section>
+      <h2>Safe harbor</h2>
+      <p>We do not pursue legal action for good-faith security research that avoids privacy violations, service disruption, or data exfiltration, and is promptly disclosed.</p>
+    </section>
+
+    <section>
+      <h2>Disclosure timeline</h2>
+      <p>We target acknowledgment within 72 hours and remediation updates until closure.</p>
+    </section>
+
+    <section>
+      <h2>Machine-readable policy</h2>
+      <p>See <a href="/.well-known/security.txt">/.well-known/security.txt</a> for structured disclosure contacts.</p>
+    </section>
+  </main>
+</Layout>
+
+<style>
+  .legal-page {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 48px 32px 80px;
+  }
+  .legal-page h1 {
+    font-family: var(--serif);
+    font-size: 36px;
+    font-weight: 400;
+    color: var(--ink);
+    letter-spacing: -0.01em;
+    padding-bottom: 4px;
+  }
+  .legal-updated {
+    font-family: var(--sans);
+    font-size: 13px;
+    color: var(--ink-30);
+    margin-top: 4px;
+    margin-bottom: 36px;
+    padding-bottom: 16px;
+    border-bottom: 2px solid var(--ink);
+  }
+  .legal-page section {
+    margin-bottom: 28px;
+    padding-bottom: 24px;
+    border-bottom: 1px solid var(--ink-08);
+  }
+  .legal-page section:last-child {
+    border-bottom: none;
+  }
+  .legal-page section h2 {
+    font-family: var(--serif);
+    font-size: 20px;
+    font-weight: 400;
+    color: var(--ink);
+    margin-bottom: 8px;
+  }
+  .legal-page section p {
+    font-family: var(--sans);
+    font-size: 15px;
+    line-height: 1.8;
+    color: var(--ink-50);
+  }
+  .legal-page a {
+    color: var(--teal);
+    text-decoration: none;
+  }
+  .legal-page a:hover {
+    text-decoration: underline;
+  }
+</style>

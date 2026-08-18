@@ -1,0 +1,6 @@
+instances/*
+!instances/.gitkeep
+checks/*
+!checks/.gitkeep
+LATEST_PACKET.txt
+

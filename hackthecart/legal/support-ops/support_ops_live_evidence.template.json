@@ -1,0 +1,119 @@
+{
+  "schema_version": "hackthecart.support_ops_live_evidence.v1",
+  "generated_at_utc": "2026-04-28T00:00:00Z",
+  "evidence_owner": "Support Operations",
+  "environment": "production",
+  "coverage": {
+    "region_timezone": "America/Chicago",
+    "primary_response_window": "08:00-20:00",
+    "ack_sla_hours": 48,
+    "monitoring_system": "helpdesk queue + mailbox probes",
+    "last_daily_check_utc": "2026-04-28T00:00:00Z"
+  },
+  "support_inbox_monitoring": {
+    "alias": "support@hackthecart.app",
+    "status": "degraded",
+    "queue_unacked_over_48h": 1,
+    "last_probe_utc": "2026-04-28T00:00:00Z",
+    "monitoring_evidence": {
+      "dashboard_path": "hackthecart/legal/support-ops/instances/__PACKET__/support/support_dashboard_snapshot.txt",
+      "routing_rule_export_path": "hackthecart/legal/support-ops/instances/__PACKET__/support/support_routing_rules.txt",
+      "probe_log_path": "hackthecart/legal/support-ops/instances/__PACKET__/support/support_probe_log.txt",
+      "runbook_path": "hackthecart/legal/SUPPORT_INBOX_MONITORING_RUNBOOK.md"
+    }
+  },
+  "aliases": [
+    {
+      "alias": "privacy@hackthecart.app",
+      "purpose": "DSAR and privacy rights requests",
+      "live": false,
+      "routed": false,
+      "primary_destination": "Privacy duty queue",
+      "secondary_destination": "Legal on-call",
+      "routing_method": "group-route",
+      "last_probe_utc": "2026-04-28T00:00:00Z",
+      "last_ack_test_utc": "2026-04-28T00:00:00Z",
+      "evidence": {
+        "mail_admin_export_path": "hackthecart/legal/support-ops/instances/__PACKET__/aliases/privacy_mail_admin_export.txt",
+        "routing_rule_export_path": "hackthecart/legal/support-ops/instances/__PACKET__/aliases/privacy_routing_rules.txt",
+        "probe_log_path": "hackthecart/legal/support-ops/instances/__PACKET__/aliases/privacy_probe_log.txt",
+        "ticket_ack_log_path": "hackthecart/legal/support-ops/instances/__PACKET__/aliases/privacy_ticket_ack_log.txt"
+      }
+    },
+    {
+      "alias": "dmca@hackthecart.app",
+      "purpose": "Copyright and takedown notices",
+      "live": false,
+      "routed": false,
+      "primary_destination": "DMCA response queue",
+      "secondary_destination": "Legal on-call",
+      "routing_method": "alias-forwarding",
+      "last_probe_utc": "2026-04-28T00:00:00Z",
+      "last_ack_test_utc": "2026-04-28T00:00:00Z",
+      "evidence": {
+        "mail_admin_export_path": "hackthecart/legal/support-ops/instances/__PACKET__/aliases/dmca_mail_admin_export.txt",
+        "routing_rule_export_path": "hackthecart/legal/support-ops/instances/__PACKET__/aliases/dmca_routing_rules.txt",
+        "probe_log_path": "hackthecart/legal/support-ops/instances/__PACKET__/aliases/dmca_probe_log.txt",
+        "ticket_ack_log_path": "hackthecart/legal/support-ops/instances/__PACKET__/aliases/dmca_ticket_ack_log.txt"
+      }
+    },
+    {
+      "alias": "legal@hackthecart.app",
+      "purpose": "Legal intake and policy escalations",
+      "live": false,
+      "routed": false,
+      "primary_destination": "Legal requests queue",
+      "secondary_destination": "General counsel delegate",
+      "routing_method": "helpdesk-rule",
+      "last_probe_utc": "2026-04-28T00:00:00Z",
+      "last_ack_test_utc": "2026-04-28T00:00:00Z",
+      "evidence": {
+        "mail_admin_export_path": "hackthecart/legal/support-ops/instances/__PACKET__/aliases/legal_mail_admin_export.txt",
+        "routing_rule_export_path": "hackthecart/legal/support-ops/instances/__PACKET__/aliases/legal_routing_rules.txt",
+        "probe_log_path": "hackthecart/legal/support-ops/instances/__PACKET__/aliases/legal_probe_log.txt",
+        "ticket_ack_log_path": "hackthecart/legal/support-ops/instances/__PACKET__/aliases/legal_ticket_ack_log.txt"
+      }
+    },
+    {
+      "alias": "security@hackthecart.app",
+      "purpose": "Vulnerability and incident reports",
+      "live": false,
+      "routed": false,
+      "primary_destination": "Security on-call queue",
+      "secondary_destination": "Secondary security on-call",
+      "routing_method": "group-route",
+      "last_probe_utc": "2026-04-28T00:00:00Z",
+      "last_ack_test_utc": "2026-04-28T00:00:00Z",
+      "evidence": {
+        "mail_admin_export_path": "hackthecart/legal/support-ops/instances/__PACKET__/aliases/security_mail_admin_export.txt",
+        "routing_rule_export_path": "hackthecart/legal/support-ops/instances/__PACKET__/aliases/security_routing_rules.txt",
+        "probe_log_path": "hackthecart/legal/support-ops/instances/__PACKET__/aliases/security_probe_log.txt",
+        "ticket_ack_log_path": "hackthecart/legal/support-ops/instances/__PACKET__/aliases/security_ticket_ack_log.txt"
+      }
+    },
+    {
+      "alias": "abuse@hackthecart.app",
+      "purpose": "Abuse reports and scraping complaints",
+      "live": false,
+      "routed": false,
+      "primary_destination": "Abuse triage queue",
+      "secondary_destination": "Legal + security escalation",
+      "routing_method": "alias-forwarding",
+      "last_probe_utc": "2026-04-28T00:00:00Z",
+      "last_ack_test_utc": "2026-04-28T00:00:00Z",
+      "evidence": {
+        "mail_admin_export_path": "hackthecart/legal/support-ops/instances/__PACKET__/aliases/abuse_mail_admin_export.txt",
+        "routing_rule_export_path": "hackthecart/legal/support-ops/instances/__PACKET__/aliases/abuse_routing_rules.txt",
+        "probe_log_path": "hackthecart/legal/support-ops/instances/__PACKET__/aliases/abuse_probe_log.txt",
+        "ticket_ack_log_path": "hackthecart/legal/support-ops/instances/__PACKET__/aliases/abuse_ticket_ack_log.txt"
+      }
+    }
+  ],
+  "attestation": {
+    "prepared_by": "support-ops-owner",
+    "approved_by": "pending-approver",
+    "approved_at_utc": "2026-04-28T00:00:00Z",
+    "notes": "Replace placeholder artifacts and set live/routed booleans before launch gate."
+  }
+}
+

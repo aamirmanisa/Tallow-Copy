@@ -1,0 +1,103 @@
+---
+import Layout from "../layouts/Layout.astro";
+---
+
+<Layout title="Cookie Policy — HackTheCart">
+  <main class="legal-page">
+    <h1>Cookie Policy</h1>
+    <p class="legal-updated">Last updated: April 2026</p>
+
+    <section>
+      <h2>Summary</h2>
+      <p>HackTheCart uses only essential cookies and local storage needed to run core functionality. We do not use advertising cookies and we do not sell personal data.</p>
+    </section>
+
+    <section>
+      <h2>Essential storage</h2>
+      <ul>
+        <li>ZIP code preference for localized price results.</li>
+        <li>Language preference for English/Spanish display.</li>
+        <li>Session/security state where authentication is enabled.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>No advertising cookies</h2>
+      <p>We do not use third-party ad cookies, cross-site trackers, or behavioral profiling scripts.</p>
+    </section>
+
+    <section>
+      <h2>Choices</h2>
+      <p>You can clear cookies and local storage in your browser at any time. Doing so may reset preferences such as ZIP and language.</p>
+    </section>
+
+    <section>
+      <h2>Contact</h2>
+      <p>Questions about cookies can be sent to <a href="mailto:privacy@hackthecart.com">privacy@hackthecart.com</a>.</p>
+    </section>
+  </main>
+</Layout>
+
+<style>
+  .legal-page {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 48px 32px 80px;
+  }
+  .legal-page h1 {
+    font-family: var(--serif);
+    font-size: 36px;
+    font-weight: 400;
+    color: var(--ink);
+    letter-spacing: -0.01em;
+    padding-bottom: 4px;
+  }
+  .legal-updated {
+    font-family: var(--sans);
+    font-size: 13px;
+    color: var(--ink-30);
+    margin-top: 4px;
+    margin-bottom: 36px;
+    padding-bottom: 16px;
+    border-bottom: 2px solid var(--ink);
+  }
+  .legal-page section {
+    margin-bottom: 28px;
+    padding-bottom: 24px;
+    border-bottom: 1px solid var(--ink-08);
+  }
+  .legal-page section:last-child {
+    border-bottom: none;
+  }
+  .legal-page section h2 {
+    font-family: var(--serif);
+    font-size: 20px;
+    font-weight: 400;
+    color: var(--ink);
+    margin-bottom: 8px;
+  }
+  .legal-page section p {
+    font-family: var(--sans);
+    font-size: 15px;
+    line-height: 1.8;
+    color: var(--ink-50);
+  }
+  .legal-page section ul {
+    padding-left: 20px;
+    margin: 0;
+  }
+  .legal-page section li {
+    font-family: var(--sans);
+    font-size: 15px;
+    line-height: 1.8;
+    color: var(--ink-50);
+    margin-bottom: 4px;
+  }
+  .legal-page a {
+    color: var(--teal);
+    text-decoration: none;
+  }
+  .legal-page a:hover {
+    text-decoration: underline;
+  }
+</style>

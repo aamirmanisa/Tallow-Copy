@@ -1,0 +1,12 @@
+{
+    "generated_at_utc":  "20260428T202826Z",
+    "report_dir":  "/mnt/Personal/Nixe\\hackthecart\\\\legal\\\\audit-reports\\20260428T202826Z",
+    "targets_file":  "/mnt/Personal/Nixe\\hackthecart\\\\infra\\\\compliance\\\\audit_targets.txt",
+    "compliance_bucket_url":  "e:/Nixe/hackthecart/legal/compliance-bucket",
+    "compliance_destination":  "e:/Nixe/hackthecart/legal/compliance-bucket/local-manual/20260428T202826Z",
+    "archive_status":  "uploaded",
+    "upload_attempted":  true,
+    "upload_success":  true,
+    "upload_required":  true,
+    "upload_retries":  2
+}

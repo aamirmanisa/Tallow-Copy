@@ -1,0 +1,39 @@
+{
+    "files_checked":  {
+                          "cyber_template":  ".\\hackthecart\\legal\\insurance\\templates\\CYBER_LIABILITY_EVIDENCE_TEMPLATE.md",
+                          "limits_tracker":  ".\\hackthecart\\legal\\insurance\\INSURANCE_LIMITS_REQUIREMENTS.csv",
+                          "eo_template":  ".\\hackthecart\\legal\\insurance\\templates\\ERRORS_AND_OMISSIONS_EVIDENCE_TEMPLATE.md",
+                          "claims_doc":  ".\\hackthecart\\legal\\insurance\\CLAIMS_CONTACTS_AND_NOTICES.md",
+                          "gl_template":  ".\\hackthecart\\legal\\insurance\\templates\\GENERAL_LIABILITY_EVIDENCE_TEMPLATE.md",
+                          "coverage_tracker":  ".\\hackthecart\\legal\\insurance\\INSURANCE_COVERAGE_TRACKER.csv"
+                      },
+    "schema_version":  "hackthecart.insurance_readiness_check.v1",
+    "generated_at_utc":  "2026-04-28T21:49:22Z",
+    "findings":  [
+                     {
+                         "category":  "coverage_tracker",
+                         "severity":  "warning",
+                         "item":  "INS-EO-001",
+                         "message":  "evidence path does not exist: hackthecart/legal/insurance/evidence/eo-liability/ERRORS_AND_OMISSIONS_POLICY_BINDER.md"
+                     },
+                     {
+                         "category":  "limit_tracker",
+                         "severity":  "warning",
+                         "item":  "Cyber liability / data breach",
+                         "message":  "evidence path does not exist: hackthecart/legal/insurance/evidence/cyber-liability/CYBER_LIABILITY_LIMIT_CONFIRMATION.md"
+                     },
+                     {
+                         "category":  "limit_tracker",
+                         "severity":  "warning",
+                         "item":  "E\u0026O (errors and omissions)",
+                         "message":  "evidence path does not exist: hackthecart/legal/insurance/evidence/eo-liability/ERRORS_AND_OMISSIONS_LIMIT_CONFIRMATION.md"
+                     }
+                 ],
+    "status":  "PASS",
+    "summary":  {
+                    "errors":  0,
+                    "warnings":  3
+                },
+    "require_complete":  true,
+    "packet_path":  ".\\hackthecart\\legal\\insurance"
+}

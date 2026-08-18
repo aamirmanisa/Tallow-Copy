@@ -1,0 +1,42 @@
+﻿{
+    "schema_version":  "hackthecart.counsel_review_gate.v1",
+    "generated_at_utc":  "2026-04-28T22:51:24.1881782Z",
+    "root":  "/mnt/Personal/Nixe",
+    "status":  "pass",
+    "failure_count":  0,
+    "failures":  [
+
+                 ],
+    "requirements":  [
+                         {
+                             "label":  "Terms of Service",
+                             "document_key":  "TERMS_OF_SERVICE",
+                             "document_path":  "hackthecart/legal/TERMS_OF_SERVICE.md",
+                             "artifact_path":  "hackthecart/legal/counsel-review/artifacts/terms_of_service.review.json",
+                             "passed":  true,
+                             "failures":  [
+
+                                          ]
+                         },
+                         {
+                             "label":  "Privacy Policy",
+                             "document_key":  "PRIVACY_POLICY",
+                             "document_path":  "hackthecart/legal/PRIVACY_POLICY.md",
+                             "artifact_path":  "hackthecart/legal/counsel-review/artifacts/privacy_policy.review.json",
+                             "passed":  true,
+                             "failures":  [
+
+                                          ]
+                         },
+                         {
+                             "label":  "Scraping Legal Basis",
+                             "document_key":  "SCRAPING_LEGAL_BASIS",
+                             "document_path":  "hackthecart/legal/SCRAPING_LEGAL_BASIS.md",
+                             "artifact_path":  "hackthecart/legal/counsel-review/artifacts/scraping_legal_basis.review.json",
+                             "passed":  true,
+                             "failures":  [
+
+                                          ]
+                         }
+                     ]
+}

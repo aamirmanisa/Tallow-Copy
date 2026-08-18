@@ -1,0 +1,29 @@
+# Build artifacts
+target/
+**/target/
+node_modules/
+**/node_modules/
+web/dist/
+.astro/
+.vite/
+
+# Generated / bulk data (regenerable via the Tallow pipeline)
+data/
+import/data/
+pipeline_data/
+*.jsonl
+*.jsonl.gz
+*.gz
+
+# Large generated scrape artifacts
+infra/scripts/kroger_full_catalog.json
+infra/scripts/heb.csv
+infra/scripts/target_data/
+infra/scripts/heb_data/
+infra/scripts/*_data/
+# (data/sql/seed_all.sql covered by the data/ rule above)
+
+# Local env / secrets
+.env
+.env.local
+*.local.env

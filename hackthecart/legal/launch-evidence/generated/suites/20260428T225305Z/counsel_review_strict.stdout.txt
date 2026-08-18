@@ -1,0 +1,4 @@
+[counsel-review] OK: all counsel-review artifacts are signed and valid.
+ - validated: Terms of Service
+ - validated: Privacy Policy
+ - validated: Scraping Legal Basis

@@ -1,0 +1,2 @@
+- Pricing claim source index: internal analytics snapshot and public source links.
+- Affiliate disclosure location checks: completed in prepublish QA.

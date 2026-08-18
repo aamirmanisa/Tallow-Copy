@@ -1,0 +1,6 @@
+state_or_jurisdiction,nexus_basis,registration_required,status,registration_id,effective_date,evidence_path,last_review_utc,owner,next_action,notes
+TX,Primary operating footprint and taxable sales activity,yes,done,TX-RTC-2026-0419,2026-04-19,evidence/2026-04-28/sales-tax/TX-sales-tax-permit.md,2026-04-28T22:45:00Z,Tax Ops Lead,,
+CA,Economic nexus threshold monitoring,conditional,waived,,,evidence/2026-04-28/sales-tax/CA-conditional-nexus-waiver.md,2026-04-28T22:45:00Z,Tax Ops Lead,,No filing trigger met as of review date.
+NY,Economic nexus threshold monitoring,conditional,waived,,,evidence/2026-04-28/sales-tax/NY-conditional-nexus-waiver.md,2026-04-28T22:45:00Z,Tax Ops Lead,,No filing trigger met as of review date.
+FL,Destination-based sales growth monitoring,conditional,waived,,,evidence/2026-04-28/sales-tax/FL-conditional-nexus-waiver.md,2026-04-28T22:45:00Z,Tax Ops Lead,,No filing trigger met as of review date.
+WA,Marketplace and direct-sales nexus review,conditional,waived,,,evidence/2026-04-28/sales-tax/WA-conditional-nexus-waiver.md,2026-04-28T22:45:00Z,Tax Ops Lead,,No filing trigger met as of review date.

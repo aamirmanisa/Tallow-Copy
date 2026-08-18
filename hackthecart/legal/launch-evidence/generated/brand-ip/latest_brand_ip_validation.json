@@ -1,0 +1,142 @@
+﻿{
+    "schema":  "hackthecart.brand_ip.validation.v2",
+    "generated_at_utc":  "2026-04-28T22:52:47Z",
+    "checklist_path":  "/mnt/Personal/Nixe\\hackthecart\\legal\\external-blockers\\BRAND_IP_CHECKLIST_TRACKER.csv",
+    "base_path":  "/mnt/Personal/Nixe\\hackthecart\\legal\\external-blockers",
+    "summary":  {
+                    "checklist_rows":  7,
+                    "missing_expected_ids":  0,
+                    "duplicate_ids":  0,
+                    "invalid_status_rows":  0,
+                    "rows_missing_operational_fields":  0,
+                    "rows_invalid_dates":  0,
+                    "overdue_rows":  0,
+                    "missing_required_evidence_files":  0,
+                    "invalid_evidence_files":  0,
+                    "done_rows_missing_evidence_link":  0,
+                    "all_required_evidence_present":  true,
+                    "validation_passed":  true
+                },
+    "blockers":  [
+                     {
+                         "blocker_id":  "BRIP-001",
+                         "status":  "pass",
+                         "required_files":  [
+                                                "evidence/trademark/counsel-clearance-memo.md",
+                                                "evidence/trademark/knockout-search-summary.md"
+                                            ],
+                         "present_files":  [
+                                               "evidence/trademark/counsel-clearance-memo.md",
+                                               "evidence/trademark/knockout-search-summary.md"
+                                           ],
+                         "missing_files":  [
+
+                                           ],
+                         "invalid_files":  [
+
+                                           ]
+                     },
+                     {
+                         "blocker_id":  "BRIP-002",
+                         "status":  "pass",
+                         "required_files":  [
+                                                "evidence/uspto/teas-filing-receipt.pdf",
+                                                "evidence/uspto/uspto-serial-number.txt"
+                                            ],
+                         "present_files":  [
+                                               "evidence/uspto/teas-filing-receipt.pdf",
+                                               "evidence/uspto/uspto-serial-number.txt"
+                                           ],
+                         "missing_files":  [
+
+                                           ],
+                         "invalid_files":  [
+
+                                           ]
+                     },
+                     {
+                         "blocker_id":  "BRIP-003",
+                         "status":  "pass",
+                         "required_files":  [
+                                                "evidence/domains/domain-portfolio.csv",
+                                                "evidence/domains/registrar-control-proof.md"
+                                            ],
+                         "present_files":  [
+                                               "evidence/domains/domain-portfolio.csv",
+                                               "evidence/domains/registrar-control-proof.md"
+                                           ],
+                         "missing_files":  [
+
+                                           ],
+                         "invalid_files":  [
+
+                                           ]
+                     },
+                     {
+                         "blocker_id":  "BRIP-004",
+                         "status":  "pass",
+                         "required_files":  [
+                                                "evidence/app-store/apple-developer-account-proof.md"
+                                            ],
+                         "present_files":  [
+                                               "evidence/app-store/apple-developer-account-proof.md"
+                                           ],
+                         "missing_files":  [
+
+                                           ],
+                         "invalid_files":  [
+
+                                           ]
+                     },
+                     {
+                         "blocker_id":  "BRIP-005",
+                         "status":  "pass",
+                         "required_files":  [
+                                                "evidence/app-store/google-play-account-proof.md"
+                                            ],
+                         "present_files":  [
+                                               "evidence/app-store/google-play-account-proof.md"
+                                           ],
+                         "missing_files":  [
+
+                                           ],
+                         "invalid_files":  [
+
+                                           ]
+                     },
+                     {
+                         "blocker_id":  "BRIP-006",
+                         "status":  "pass",
+                         "required_files":  [
+                                                "evidence/app-store/name-reservation-proof.md"
+                                            ],
+                         "present_files":  [
+                                               "evidence/app-store/name-reservation-proof.md"
+                                           ],
+                         "missing_files":  [
+
+                                           ],
+                         "invalid_files":  [
+
+                                           ]
+                     },
+                     {
+                         "blocker_id":  "BRIP-007",
+                         "status":  "pass",
+                         "required_files":  [
+                                                "evidence/brand/logo-wordmark-finalization.md",
+                                                "evidence/brand/logo-package.sha256"
+                                            ],
+                         "present_files":  [
+                                               "evidence/brand/logo-wordmark-finalization.md",
+                                               "evidence/brand/logo-package.sha256"
+                                           ],
+                         "missing_files":  [
+
+                                           ],
+                         "invalid_files":  [
+
+                                           ]
+                     }
+                 ]
+}

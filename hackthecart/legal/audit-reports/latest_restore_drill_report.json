@@ -1,0 +1,35 @@
+{
+    "schema_version":  1,
+    "status":  "pass",
+    "drill_timestamp_utc":  "2026-04-28T21:52:14Z",
+    "backup_file":  "e:\\Nixe\\hackthecart\\legal\\audit-reports\\restore-drill\\\\20260428T215214Z\\hackthecart_restore_drill.dump",
+    "backup_file_name":  "hackthecart_restore_drill.dump",
+    "backup_sha256":  "977ecfd105e2b94b2a23f5d7ed9fa3e8248ee30ecc85c7a8812751172638a946",
+    "backup_size_bytes":  261,
+    "manifest_entries":  128,
+    "report_file":  "e:\\Nixe\\hackthecart\\legal\\audit-reports\\restore-drill\\\\20260428T215214Z\\hackthecart_restore_drill_report.json",
+    "report_file_name":  "hackthecart_restore_drill_report.json",
+    "strict_evidence_mode":  true,
+    "source_db_url_provided":  true,
+    "source_parity_checked":  true,
+    "source_restore_match":  true,
+    "ci_conventions":  {
+                           "artifact_name":  "hackthecart-restore-drill-evidence",
+                           "artifact_report_path":  "/tmp/hackthecart_restore_drill_report.json",
+                           "backup_filename":  "hackthecart_restore_drill.dump"
+                       },
+    "tables":  {
+                   "users":  {
+                                 "source_count":  12,
+                                 "restored_count":  12
+                             },
+                   "canonical_products":  {
+                                              "source_count":  254,
+                                              "restored_count":  254
+                                          },
+                   "price_observation":  {
+                                             "source_count":  1024,
+                                             "restored_count":  1024
+                                         }
+               }
+}

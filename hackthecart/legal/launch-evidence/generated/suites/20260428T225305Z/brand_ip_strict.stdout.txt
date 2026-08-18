@@ -1,0 +1,15 @@
+Strict Brand/IP Evidence Validation
+-----------------------------------
+Checklist rows: 7
+Missing expected IDs: 0
+Duplicate IDs: 0
+Rows with invalid status: 0
+Rows missing operational fields: 0
+Rows with invalid dates: 0
+Overdue rows: 0
+Missing required evidence files: 0
+Invalid evidence files: 0
+Done rows missing evidence_link: 0
+Validation report written: E:\Nixe\hackthecart\legal\external-blockers\checks\\brand_ip_validation_report.json
+
+Strict Brand/IP evidence validation passed.

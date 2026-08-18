@@ -1,0 +1,212 @@
+---
+import Layout from '../layouts/Layout.astro';
+import SearchResults from '../components/SearchResults.svelte';
+
+const categories = [
+  { slug: 'produce',       label: 'Produce',              icon: '\u{1F966}', desc: 'Fresh fruits, vegetables, herbs' },
+  { slug: 'dairy',         label: 'Dairy & Eggs',         icon: '\u{1F95B}', desc: 'Milk, cheese, yogurt, butter, eggs' },
+  { slug: 'meat',          label: 'Meat & Seafood',       icon: '\u{1F969}', desc: 'Chicken, beef, pork, fish, shellfish' },
+  { slug: 'deli',          label: 'Deli',                 icon: '\u{1F956}', desc: 'Deli meats, prepared foods, rotisserie' },
+  { slug: 'bakery',        label: 'Bakery',               icon: '\u{1F35E}', desc: 'Bread, tortillas, rolls, pastries' },
+  { slug: 'pantry',        label: 'Pantry',               icon: '\u{1F36F}', desc: 'Pasta, rice, beans, oils, baking, canned' },
+  { slug: 'breakfast',     label: 'Breakfast',            icon: '\u{1F95E}', desc: 'Cereal, oatmeal, granola, pancakes' },
+  { slug: 'snacks',        label: 'Snacks',               icon: '\u{1F36A}', desc: 'Chips, crackers, nuts, bars, candy' },
+  { slug: 'beverages',     label: 'Beverages',            icon: '\u{1F9C3}', desc: 'Water, juice, soda, coffee, tea' },
+  { slug: 'beer-wine',     label: 'Beer, Wine & Spirits', icon: '\u{1F377}', desc: 'Beer, wine, liquor, hard seltzer' },
+  { slug: 'frozen',        label: 'Frozen',               icon: '\u{2744}\u{FE0F}', desc: 'Frozen meals, pizza, ice cream, veggies' },
+  { slug: 'condiments',    label: 'Condiments',           icon: '\u{1F9C2}', desc: 'Sauces, dressings, hot sauce, spices' },
+  { slug: 'international', label: 'International',        icon: '\u{1F30E}', desc: 'Mexican, Asian, Indian, Mediterranean' },
+  { slug: 'household',     label: 'Household',            icon: '\u{1F9F9}', desc: 'Cleaning, paper goods, laundry, dish' },
+  { slug: 'health-beauty', label: 'Health & Beauty',      icon: '\u{1F48A}', desc: 'Vitamins, medicine, skin care, oral care' },
+  { slug: 'baby',           label: 'Baby',                 icon: '\u{1F476}', desc: 'Baby food, formula, diapers, wipes' },
+  { slug: 'pet',            label: 'Pet',                  icon: '\u{1F43E}', desc: 'Dog food, cat food, treats, litter' },
+];
+---
+
+<Layout title="Browse All Products — HackTheCart">
+  <main class="browse-page">
+    <header class="browse-header">
+      <h1>Browse All Products</h1>
+      <p>Compare real shelf prices across 13 Houston grocery stores. Pick a category or scroll to browse everything.</p>
+    </header>
+
+    <section class="cat-section">
+      <div class="cat-section-head">
+        <h2>Shop by Category</h2>
+        <span class="cat-count">{categories.length} departments</span>
+      </div>
+      <div class="cat-grid">
+        {categories.map((c) => (
+          <a href={`/categories/${c.slug}`} class="cat-card">
+            <span class="cat-icon">{c.icon}</span>
+            <div class="cat-text">
+              <span class="cat-label">{c.label}</span>
+              <span class="cat-desc">{c.desc}</span>
+            </div>
+            <span class="cat-arrow">&rarr;</span>
+          </a>
+        ))}
+      </div>
+    </section>
+
+    <hr class="browse-rule" />
+
+    <section class="browse-all">
+      <div class="browse-all-head">
+        <h2>All Products</h2>
+      </div>
+      <SearchResults client:only="svelte" />
+    </section>
+  </main>
+</Layout>
+
+<style>
+  .browse-page {
+    min-height: calc(100vh - 80px);
+    padding-bottom: 80px;
+  }
+
+  /* ===== HEADER ===== */
+  .browse-header {
+    max-width: min(1280px, 95vw);
+    margin: 0 auto;
+    padding: clamp(24px, 4vw, 40px) clamp(16px, 4vw, 32px) 0;
+    border-bottom: 1px solid var(--ink-08);
+    margin-bottom: clamp(24px, 4vw, 32px);
+    padding-bottom: 24px;
+  }
+  .browse-header h1 {
+    font-family: var(--serif);
+    font-size: clamp(24px, 5vw, 36px);
+    font-weight: 400;
+    color: var(--ink);
+    letter-spacing: -0.01em;
+    margin: 0 0 6px;
+  }
+  .browse-header p {
+    font-family: var(--sans);
+    color: var(--ink-50);
+    font-size: clamp(13px, 2vw, 15px);
+    line-height: 1.5;
+    margin: 0;
+    max-width: 600px;
+  }
+
+  /* ===== CATEGORY SECTION ===== */
+  .cat-section {
+    max-width: min(1280px, 95vw);
+    margin: 0 auto;
+    padding: 0 clamp(16px, 4vw, 32px);
+  }
+  .cat-section-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    margin-bottom: 16px;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .cat-section-head h2 {
+    font-family: var(--serif);
+    font-size: clamp(20px, 3vw, 24px);
+    font-weight: 400;
+    color: var(--ink);
+    margin: 0;
+  }
+  .cat-count {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--ink-30);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+
+  .cat-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
+    gap: 12px;
+  }
+
+  .cat-card {
+    display: flex;
+    align-items: center;
+    gap: clamp(10px, 2vw, 14px);
+    padding: clamp(12px, 2vw, 16px) clamp(14px, 2vw, 18px);
+    background: #fff;
+    border: 1px solid var(--ink-08);
+    border-radius: 16px;
+    text-decoration: none;
+    color: inherit;
+    transition: border-color 150ms, background 150ms;
+    min-height: 44px;
+  }
+  .cat-card:hover {
+    border-color: var(--teal);
+    background: var(--teal-light);
+  }
+  .cat-card:hover .cat-arrow {
+    color: var(--teal);
+    transform: translateX(2px);
+  }
+
+  .cat-icon {
+    font-size: clamp(22px, 4vw, 28px);
+    line-height: 1;
+    flex-shrink: 0;
+    width: 40px;
+    text-align: center;
+  }
+
+  .cat-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1;
+    min-width: 0;
+  }
+  .cat-label {
+    font-family: var(--serif);
+    font-size: clamp(14px, 2vw, 16px);
+    font-weight: 400;
+    color: var(--ink);
+    line-height: 1.2;
+  }
+  .cat-desc {
+    font-family: var(--sans);
+    font-size: 12px;
+    color: var(--ink-50);
+    line-height: 1.3;
+  }
+
+  .cat-arrow {
+    font-size: 16px;
+    color: var(--ink-15);
+    flex-shrink: 0;
+    transition: color 150ms, transform 150ms;
+  }
+
+  /* ===== DIVIDER ===== */
+  .browse-rule {
+    border: 0;
+    border-top: 1px solid var(--ink-08);
+    max-width: min(1280px, 95vw);
+    margin: clamp(24px, 4vw, 32px) auto;
+  }
+
+  /* ===== ALL PRODUCTS ===== */
+  .browse-all {
+    max-width: min(1280px, 95vw);
+    margin: 0 auto;
+    padding: 0 clamp(16px, 4vw, 32px);
+  }
+  .browse-all-head {
+    margin-bottom: 8px;
+  }
+  .browse-all-head h2 {
+    font-family: var(--serif);
+    font-size: clamp(20px, 3vw, 24px);
+    font-weight: 400;
+    color: var(--ink);
+    margin: 0;
+  }
+</style>

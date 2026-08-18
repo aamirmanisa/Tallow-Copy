@@ -1,0 +1,4 @@
+domain,type,registrar,purchase_date,auto_renew,transfer_lock,whois_privacy,evidence_reference
+example.com,primary,,,yes,yes,yes,
+example.io,defensive,,,yes,yes,yes,
+example.net,defensive,,,yes,yes,yes,

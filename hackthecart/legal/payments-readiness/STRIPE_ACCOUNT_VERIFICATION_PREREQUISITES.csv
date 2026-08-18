@@ -1,0 +1,9 @@
+id,prerequisite,status,owner,due_date,evidence_path,last_review_utc,next_action,notes
+STR-001,Legal entity profile matches formation and tax records,done,Finance Ops Lead,2026-05-10,evidence/2026-04-28/stripe/STR-001-legal-entity-profile.md,2026-04-28T22:45:00Z,,
+STR-002,Primary representative identity verification approved,done,Compliance Lead,2026-05-10,evidence/2026-04-28/stripe/STR-002-representative-kyc-approved.md,2026-04-28T22:45:00Z,,
+STR-003,Business bank account ownership verified for payouts,done,Finance Ops Lead,2026-05-10,evidence/2026-04-28/stripe/STR-003-bank-account-verified.md,2026-04-28T22:45:00Z,,
+STR-004,Support contact and statement descriptor configured,done,Billing Engineering,2026-05-08,evidence/2026-04-28/stripe/STR-004-descriptor-and-support-contact.md,2026-04-28T22:45:00Z,,
+STR-005,Two-factor authentication enforced for all dashboard users,done,Security Lead,2026-05-06,evidence/2026-04-28/stripe/STR-005-dashboard-mfa-enforcement.md,2026-04-28T22:45:00Z,,
+STR-006,Restricted live API keys issued and secrets rotation documented,done,Billing Engineering,2026-05-08,evidence/2026-04-28/stripe/STR-006-restricted-keys-and-rotation.md,2026-04-28T22:45:00Z,,
+STR-007,Live mode capabilities active with no outstanding requirements,done,Compliance Lead,2026-05-10,evidence/2026-04-28/stripe/STR-007-live-capabilities-active.md,2026-04-28T22:45:00Z,,
+STR-008,Risk and compliance inbox shows no unresolved Stripe requests,done,Compliance Lead,2026-05-10,evidence/2026-04-28/stripe/STR-008-no-open-risk-requests.md,2026-04-28T22:45:00Z,,

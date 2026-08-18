@@ -1,0 +1,8 @@
+[backup-restore-evidence] no evidence report path provided/found; pass -EvidenceReportPath explicitly
+At E:\Nixe\hackthecart\infra\compliance\verify_backup_restore_evidence.ps1:37 char:5
++     throw "[backup-restore-evidence] no evidence report path provided ...
++     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : OperationStopped: ([backup-restore...Path explicitly:String) [], RuntimeException
+    + FullyQualifiedErrorId : [backup-restore-evidence] no evidence report path provided/found; pass -EvidenceReportPa 
+   th explicitly
+ 

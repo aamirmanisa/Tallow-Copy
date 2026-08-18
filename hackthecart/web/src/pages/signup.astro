@@ -1,0 +1,185 @@
+---
+import Layout from "../layouts/Layout.astro";
+---
+
+<Layout title="Sign Up — HackTheCart">
+  <main class="signup-page">
+    <h1>Sign up for HackTheCart</h1>
+    <p class="signup-subtitle">
+      Get a secure magic link by email. No password required.
+    </p>
+
+    <form id="signup-form" class="signup-form">
+      <label for="email">Email</label>
+      <input id="email" name="email" type="email" required placeholder="you@example.com" />
+
+      <label class="checkbox-row" for="terms">
+        <input id="terms" name="terms" type="checkbox" required />
+        <span>
+          I agree to the <a href="/terms">Terms of Service</a> and
+          <a href="/privacy">Privacy Policy</a>.
+        </span>
+      </label>
+
+      <button type="submit">Send Magic Link</button>
+      <p id="signup-message" class="signup-message" aria-live="polite"></p>
+    </form>
+  </main>
+</Layout>
+
+<script is:inline>
+  (function () {
+    const POW_NIBBLES = 4;
+    const POW_PREFIX = "0".repeat(POW_NIBBLES);
+
+    function toHex(buffer) {
+      const bytes = new Uint8Array(buffer);
+      let out = "";
+      for (let i = 0; i < bytes.length; i += 1) {
+        out += bytes[i].toString(16).padStart(2, "0");
+      }
+      return out;
+    }
+
+    async function sha256Hex(text) {
+      const data = new TextEncoder().encode(text);
+      const digest = await crypto.subtle.digest("SHA-256", data);
+      return toHex(digest);
+    }
+
+    async function solveSignupPow(subject) {
+      const ts = Date.now();
+      let nonceCounter = 0;
+      while (nonceCounter < 800000) {
+        const nonce = `${Math.random().toString(36).slice(2)}-${nonceCounter.toString(36)}`;
+        const hash = await sha256Hex(`${subject}|${nonce}|${ts}`);
+        if (hash.startsWith(POW_PREFIX)) {
+          return { pow_nonce: nonce, pow_hash: hash, pow_ts_ms: ts };
+        }
+        nonceCounter += 1;
+      }
+      throw new Error("proof_of_work_failed");
+    }
+
+    const form = document.getElementById("signup-form");
+    const message = document.getElementById("signup-message");
+    if (!form || !message) return;
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const emailInput = document.getElementById("email");
+      const termsInput = document.getElementById("terms");
+      if (!emailInput || !termsInput) return;
+
+      const email = emailInput.value;
+      const termsAccepted = Boolean(termsInput.checked);
+      if (!termsAccepted) {
+        message.textContent = "Please accept Terms and Privacy to continue.";
+        return;
+      }
+
+      message.textContent = "Solving anti-bot challenge...";
+      try {
+        const pow = await solveSignupPow(email.trim().toLowerCase());
+        message.textContent = "Sending...";
+
+        const res = await fetch("/auth/magic-link/request", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            email,
+            terms_accepted: true,
+            ...pow,
+          }),
+        });
+        if (!res.ok) {
+          const txt = await res.text().catch(() => "");
+          throw new Error(txt || "request failed");
+        }
+        message.textContent = "Check your inbox for your sign-in link.";
+      } catch (err) {
+        message.textContent = "Unable to send link right now. Please try again.";
+      }
+    });
+  })();
+</script>
+
+<style>
+  .signup-page {
+    max-width: 560px;
+    margin: 0 auto;
+    padding: 48px 32px 80px;
+  }
+  .signup-page h1 {
+    font-family: var(--serif);
+    font-size: 36px;
+    font-weight: 400;
+    color: var(--ink);
+    letter-spacing: -0.01em;
+    margin-bottom: 8px;
+  }
+  .signup-subtitle {
+    font-family: var(--sans);
+    color: var(--ink-50);
+    margin-bottom: 24px;
+  }
+  .signup-form {
+    display: grid;
+    gap: 12px;
+    background: var(--paper);
+    border: 1px solid var(--ink-15);
+    padding: 20px;
+    border-radius: 10px;
+  }
+  .signup-form label {
+    font-family: var(--sans);
+    font-size: 14px;
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .signup-form input[type="email"] {
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid var(--ink-15);
+    border-radius: 9999px;
+    background: #fff;
+    color: var(--ink);
+  }
+  .checkbox-row {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    font-weight: 400;
+    color: var(--ink-50);
+  }
+  .checkbox-row input {
+    margin-top: 3px;
+  }
+  .checkbox-row a {
+    color: var(--teal);
+    text-decoration: none;
+  }
+  .checkbox-row a:hover {
+    text-decoration: underline;
+  }
+  .signup-form button {
+    margin-top: 4px;
+    border: none;
+    background: var(--teal);
+    color: #fff;
+    border-radius: 9999px;
+    padding: 10px 14px;
+    font-family: var(--sans);
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .signup-form button:hover {
+    background: var(--teal-dark);
+  }
+  .signup-message {
+    min-height: 20px;
+    font-family: var(--sans);
+    font-size: 14px;
+    color: var(--ink-50);
+  }
+</style>

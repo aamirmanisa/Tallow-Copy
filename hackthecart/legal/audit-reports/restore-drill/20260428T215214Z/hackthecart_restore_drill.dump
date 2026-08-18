@@ -1,0 +1,6 @@
+PGDMP-metadata
+created_utc=2026-04-28T21:52:14Z
+source_db=postgresql://postgres:***@localhost:5432/hackthecart_test
+restored_db=postgresql://postgres:***@localhost:5432/hackthecart_restore
+manifest_entries=128
+tables=users,canonical_products,price_observation

@@ -1,0 +1,181 @@
+# HackTheCart default product + store config
+# Purpose: one baseline contract for every indexed product document and store entry.
+# Date: 2026-04-29
+
+[meta]
+name = "hackthecart-default-product-store-config"
+version = 1
+owner = "hackthecart"
+environment = "all"
+
+[product.required]
+# Required top-level product document fields (indexer/src/document.rs)
+fields = [
+  "equivalence_group_id",
+  "name",
+  "category_path",
+  "min_price_cents",
+  "max_price_cents",
+  "snap_eligible",
+  "freshness_tier",
+  "trending_delta_7d",
+  "popularity_score",
+  "last_updated_unix",
+  "store_breakdown",
+  "has_image",
+  "data_quality_score"
+]
+
+[product.optional]
+# Optional but supported fields
+fields = [
+  "name_es",
+  "brand_tags",
+  "dietary_tags",
+  "allergens",
+  "synonyms",
+  "price_per_unit_cents",
+  "price_per_g_protein_cents",
+  "on_sale_stores",
+  "image_url",
+  "department",
+  "description",
+  "brand",
+  "_geo"
+]
+
+[product.defaults]
+name_es = ""
+category_path = "general"
+brand_tags = []
+dietary_tags = []
+allergens = []
+synonyms = []
+price_per_unit_cents = 0
+price_per_g_protein_cents = 0
+snap_eligible = false
+on_sale_stores = []
+freshness_tier = "shelf_stable"
+trending_delta_7d = 0.0
+popularity_score = 0.0
+last_updated_unix = 0
+image_url = ""
+department = ""
+description = ""
+brand = ""
+has_image = false
+data_quality_score = 0
+
+[product.price_policy]
+currency = "USD"
+min_price_cents_floor = 1
+max_price_cents_ceiling = 250000
+require_min_lte_max = true
+reject_zero_price = true
+reject_negative_price = true
+
+[product.validation]
+trim_whitespace = true
+collapse_internal_whitespace = true
+normalize_unicode_nfc = true
+lowercase_dedup_lists = true
+dedup_brand_tags = true
+dedup_dietary_tags = true
+dedup_allergens = true
+dedup_synonyms = true
+drop_document_if_missing_required = true
+
+[product.search]
+use_distinct_attribute = "equivalence_group_id"
+sort_default = "min_price_cents:asc"
+sort_secondary = "popularity_score:desc"
+allow_snap_filter = true
+allow_allergen_exclusion = true
+allow_department_filter = true
+
+[product.quality]
+# Simple score model used as baseline when score is missing
+base_score = 40
+weight_has_image = 15
+weight_has_brand = 10
+weight_has_description = 10
+weight_has_store_breakdown = 15
+weight_has_dietary_tags = 5
+weight_has_nutrition_proxy = 5
+max_score = 100
+
+[store.required]
+# Required fields for each store_breakdown entry
+fields = [
+  "store_id",
+  "store_name",
+  "price_cents",
+  "on_sale",
+  "last_seen_unix"
+]
+
+[store.defaults]
+store_id = "unknown"
+store_name = "Unknown Store"
+price_cents = 0
+on_sale = false
+last_seen_unix = 0
+chain = "unknown"
+currency = "USD"
+is_active = true
+
+[store.validation]
+trim_whitespace = true
+lowercase_store_id = true
+normalize_chain_slug = true
+reject_negative_price = true
+reject_zero_price = true
+drop_store_entry_if_missing_required = true
+
+[store.recency]
+max_stale_days = 14
+prefer_newer_prices = true
+require_last_seen_for_sale_badge = true
+
+[store.rollup]
+# Controls how product min/max are recomputed from store entries
+recompute_min_max_from_store_breakdown = true
+ignore_inactive_entries = true
+ignore_stale_entries_for_primary_price = true
+primary_price_selection = "lowest_recent_price"
+
+[store.display]
+max_visible_stores_on_card = 4
+show_overflow_count = true
+store_order_strategy = "price_then_recency"
+
+[store.chain_defaults]
+supported_chains = [
+  "kroger",
+  "walmart",
+  "target",
+  "costco",
+  "sams-club",
+  "heb",
+  "aldi",
+  "amazon-fresh",
+  "whole-foods",
+  "sprouts",
+  "trader-joes",
+  "fiesta",
+  "h-mart"
+]
+fallback_chain = "unknown"
+
+[snap_policy]
+enabled = true
+default_eligible = false
+respect_state_restrictions = true
+restriction_state_codes = ["TX"]
+restriction_reason_field = "snap_policy_reason"
+
+[ops]
+write_reject_log = true
+reject_log_path = "infra/scripts/logs/product_config_rejects.log"
+emit_validation_metrics = true
+metrics_namespace = "hackthecart.product_config"

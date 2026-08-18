@@ -1,0 +1,282 @@
+{
+  "$schema": "./processor_inventory.schema.json",
+  "metadata": {
+    "owner": "hackthecart/legal",
+    "version": "1.0.0",
+    "last_updated": "2026-04-28",
+    "source_documents": [
+      "PRIVACY_POLICY.md",
+      "LAUNCH_CHECKLIST.md",
+      "../web/src/pages/privacy.astro"
+    ]
+  },
+  "required_processor_ids": [
+    "stripe",
+    "cloudflare",
+    "resend",
+    "postgres-host",
+    "backblaze-b2",
+    "plausible"
+  ],
+  "processors": [
+    {
+      "id": "cloudflare",
+      "display_name": "Cloudflare",
+      "aliases": [
+        "Cloudflare, Inc."
+      ],
+      "purpose": "CDN, DDoS protection, edge caching",
+      "processing_regions": [
+        "global"
+      ],
+      "data_categories": [
+        "ip_address",
+        "request_metadata",
+        "security_events"
+      ],
+      "service_owner": "platform",
+      "dpa": {
+        "required": true,
+        "status": "pending_signature",
+        "last_reviewed": "2026-04-28",
+        "evidence_ref": "TODO: legal ticket link",
+        "notes": "Checklist blocker: DPA execution pending."
+      },
+      "sources": {
+        "privacy_policy_ref": "PRIVACY_POLICY.md:55",
+        "web_privacy_ref": "../web/src/pages/privacy.astro:39",
+        "checklist_ref": "LAUNCH_CHECKLIST.md:44"
+      }
+    },
+    {
+      "id": "stripe",
+      "display_name": "Stripe",
+      "aliases": [
+        "Stripe, Inc."
+      ],
+      "purpose": "Payment processing and billing",
+      "processing_regions": [
+        "US",
+        "EU"
+      ],
+      "data_categories": [
+        "billing_profile",
+        "payment_metadata",
+        "invoice_records"
+      ],
+      "service_owner": "billing",
+      "dpa": {
+        "required": true,
+        "status": "pending_signature",
+        "last_reviewed": "2026-04-28",
+        "evidence_ref": "TODO: legal ticket link",
+        "notes": "Checklist blocker: DPA execution pending."
+      },
+      "sources": {
+        "privacy_policy_ref": "PRIVACY_POLICY.md:56",
+        "web_privacy_ref": "../web/src/pages/privacy.astro:40",
+        "checklist_ref": "LAUNCH_CHECKLIST.md:44"
+      }
+    },
+    {
+      "id": "resend",
+      "display_name": "Resend",
+      "aliases": [
+        "Resend.com"
+      ],
+      "purpose": "Transactional email delivery",
+      "processing_regions": [
+        "US",
+        "EU"
+      ],
+      "data_categories": [
+        "email_address",
+        "message_metadata"
+      ],
+      "service_owner": "notifications",
+      "dpa": {
+        "required": true,
+        "status": "pending_signature",
+        "last_reviewed": "2026-04-28",
+        "evidence_ref": "TODO: legal ticket link",
+        "notes": "Checklist blocker: DPA execution pending."
+      },
+      "sources": {
+        "privacy_policy_ref": "PRIVACY_POLICY.md:57",
+        "web_privacy_ref": "../web/src/pages/privacy.astro:41",
+        "checklist_ref": "LAUNCH_CHECKLIST.md:44"
+      }
+    },
+    {
+      "id": "postgres-host",
+      "display_name": "Postgres host",
+      "aliases": [
+        "Postgres host (TBD)"
+      ],
+      "purpose": "Primary relational database hosting",
+      "processing_regions": [
+        "US"
+      ],
+      "data_categories": [
+        "account_data",
+        "product_activity",
+        "watchlists"
+      ],
+      "service_owner": "platform",
+      "dpa": {
+        "required": true,
+        "status": "pending_signature",
+        "last_reviewed": "2026-04-28",
+        "evidence_ref": "TODO: legal ticket link",
+        "notes": "Checklist blocker: DPA execution pending."
+      },
+      "sources": {
+        "privacy_policy_ref": "PRIVACY_POLICY.md:58",
+        "web_privacy_ref": "../web/src/pages/privacy.astro:42",
+        "checklist_ref": "LAUNCH_CHECKLIST.md:44"
+      }
+    },
+    {
+      "id": "backblaze-b2",
+      "display_name": "Backblaze B2",
+      "aliases": [
+        "B2"
+      ],
+      "purpose": "Backup and receipt blob storage",
+      "processing_regions": [
+        "US"
+      ],
+      "data_categories": [
+        "backup_archives",
+        "receipt_images",
+        "object_metadata"
+      ],
+      "service_owner": "platform",
+      "dpa": {
+        "required": true,
+        "status": "pending_signature",
+        "last_reviewed": "2026-04-28",
+        "evidence_ref": "TODO: legal ticket link",
+        "notes": "Checklist blocker: DPA execution pending."
+      },
+      "sources": {
+        "privacy_policy_ref": "PRIVACY_POLICY.md:59",
+        "web_privacy_ref": "../web/src/pages/privacy.astro:43",
+        "checklist_ref": "LAUNCH_CHECKLIST.md:44"
+      }
+    },
+    {
+      "id": "plausible",
+      "display_name": "Plausible",
+      "aliases": [
+        "Plausible Analytics"
+      ],
+      "purpose": "Cookieless analytics",
+      "processing_regions": [
+        "EU"
+      ],
+      "data_categories": [
+        "aggregated_usage_metrics",
+        "page_view_events"
+      ],
+      "service_owner": "growth",
+      "dpa": {
+        "required": true,
+        "status": "pending_signature",
+        "last_reviewed": "2026-04-28",
+        "evidence_ref": "TODO: legal ticket link",
+        "notes": "Checklist blocker: DPA execution pending."
+      },
+      "sources": {
+        "privacy_policy_ref": "PRIVACY_POLICY.md:60",
+        "web_privacy_ref": "../web/src/pages/privacy.astro:44",
+        "checklist_ref": "LAUNCH_CHECKLIST.md:44"
+      }
+    },
+    {
+      "id": "sentry-self-hosted",
+      "display_name": "Sentry (self-hosted)",
+      "aliases": [
+        "Sentry"
+      ],
+      "purpose": "Error tracking on HackTheCart-owned infrastructure",
+      "processing_regions": [
+        "US"
+      ],
+      "data_categories": [
+        "application_errors",
+        "stack_traces",
+        "diagnostic_metadata"
+      ],
+      "service_owner": "platform",
+      "dpa": {
+        "required": false,
+        "status": "not_applicable",
+        "last_reviewed": "2026-04-28",
+        "evidence_ref": "Self-hosted deployment; no third-party processor contract",
+        "notes": "Re-evaluate if moved to Sentry SaaS."
+      },
+      "sources": {
+        "privacy_policy_ref": "PRIVACY_POLICY.md:61"
+      }
+    }
+  ],
+  "dpa_status_matrix": [
+    {
+      "processor_id": "cloudflare",
+      "processor_display_name": "Cloudflare",
+      "dpa_required": true,
+      "dpa_status": "pending_signature",
+      "last_reviewed": "2026-04-28",
+      "evidence_ref": "TODO: legal ticket link"
+    },
+    {
+      "processor_id": "stripe",
+      "processor_display_name": "Stripe",
+      "dpa_required": true,
+      "dpa_status": "pending_signature",
+      "last_reviewed": "2026-04-28",
+      "evidence_ref": "TODO: legal ticket link"
+    },
+    {
+      "processor_id": "resend",
+      "processor_display_name": "Resend",
+      "dpa_required": true,
+      "dpa_status": "pending_signature",
+      "last_reviewed": "2026-04-28",
+      "evidence_ref": "TODO: legal ticket link"
+    },
+    {
+      "processor_id": "postgres-host",
+      "processor_display_name": "Postgres host",
+      "dpa_required": true,
+      "dpa_status": "pending_signature",
+      "last_reviewed": "2026-04-28",
+      "evidence_ref": "TODO: legal ticket link"
+    },
+    {
+      "processor_id": "backblaze-b2",
+      "processor_display_name": "Backblaze B2",
+      "dpa_required": true,
+      "dpa_status": "pending_signature",
+      "last_reviewed": "2026-04-28",
+      "evidence_ref": "TODO: legal ticket link"
+    },
+    {
+      "processor_id": "plausible",
+      "processor_display_name": "Plausible",
+      "dpa_required": true,
+      "dpa_status": "pending_signature",
+      "last_reviewed": "2026-04-28",
+      "evidence_ref": "TODO: legal ticket link"
+    },
+    {
+      "processor_id": "sentry-self-hosted",
+      "processor_display_name": "Sentry (self-hosted)",
+      "dpa_required": false,
+      "dpa_status": "not_applicable",
+      "last_reviewed": "2026-04-28",
+      "evidence_ref": "Self-hosted deployment; no third-party processor contract"
+    }
+  ]
+}

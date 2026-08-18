@@ -1,0 +1,13 @@
+{
+    "status":  "pass",
+    "checked_at_utc":  "2026-04-28T21:53:45.9764635Z",
+    "workflow_path":  "e:\\Nixe\\.github\\workflows\\hackthecart-ci.yml",
+    "evidence_report_path":  "/mnt/Personal/Nixe\\hackthecart\\legal\\audit-reports\\latest_restore_drill_report.json",
+    "expected_artifact_name":  "hackthecart-restore-drill-evidence",
+    "expected_artifact_report_path":  "/tmp/hackthecart_restore_drill_report.json",
+    "expected_backup_file_name":  "hackthecart_restore_drill.dump",
+    "failure_count":  0,
+    "failures":  [
+
+                 ]
+}

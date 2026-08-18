@@ -1,0 +1,14 @@
+[launch-suite] generated_at_utc: 2026-04-28T22:01:11.0782232Z
+[launch-suite] output_dir: e:\Nixe\hackthecart\legal\launch-evidence\generated\suites\20260428T220056Z
+[launch-suite] total: 10, pass: 7, fail: 3
+
+brand_ip_strict: FAIL (exit=1)
+counsel_review_strict: FAIL (exit=1)
+privacy_ops_strict: PASS (exit=0)
+payments_strict: PASS (exit=0)
+support_ops_strict: PASS (exit=0)
+insurance_strict: PASS (exit=0)
+signoff_strict: PASS (exit=0)
+security_strict: PASS (exit=0)
+backup_restore_strict: PASS (exit=0)
+private_secret_report_strict: FAIL (exit=1)
