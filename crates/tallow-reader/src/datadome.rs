@@ -24,8 +24,9 @@ use tallow::browser::captcha::{
     solve_captcha, CaptchaBackend, CaptchaInfo, CaptchaSolverConfig, CaptchaType,
 };
 
-/// Marker JS: returns whether the current page is a DataDome interstitial
-/// (challenge page, not the real article).
+/// Marker JS: returns whether the current page is a bot-check interstitial
+/// (DataDome challenge OR PerimeterX/HUMAN "unusual activity" page), not the real
+/// article.
 const DETECT_JS: &str = r#"
 (()=>{
   var html = (document.documentElement.outerHTML || '').toLowerCase();
@@ -36,25 +37,33 @@ const DETECT_JS: &str = r#"
     || html.indexOf('var dd=') !== -1
     || (body.indexOf('enable js') !== -1 && body.indexOf('ad blocker') !== -1)
     || (ddCookie && body.length < 300);
+  // PerimeterX / HUMAN interstitial ("Are you a robot?" / "unusual activity ... not a robot")
+  var isPxPage = html.indexOf('_pxhd') !== -1
+    || html.indexOf('px-captcha') !== -1
+    || html.indexOf('perimeterx') !== -1
+    || (body.indexOf('not a robot') !== -1 && body.length < 400)
+    || (body.indexOf('unusual activity') !== -1 && body.indexOf('robot') !== -1);
   var dd = null;
   var m = html.match(/var\s+dd\s*=\s*(\{.*?\})<\/script>/s) || html.match(/var\s+dd\s*=\s*(\{.*?\})/s);
   if (m) { try { dd = JSON.parse(m[1].replace(/'/g,'"')); } catch(e){} }
-  return JSON.stringify({isChallenge: isDdPage, dd: dd, bodyLen: body.length,
+  return JSON.stringify({isChallenge: isDdPage || isPxPage, dd: dd, bodyLen: body.length,
     hasDdCookie: !!ddCookie, ddCookieVal: ddCookie ? ddCookie[1] : null,
-    rt: dd ? (dd.rt||'') : null});
+    rt: dd ? (dd.rt||'') : null, vendor: isDdPage ? 'datadome' : (isPxPage ? 'perimeterx' : null)});
 })()
 "#;
 
-/// A parsed view of the current page's DataDome state.
+/// A parsed view of the current page's bot-check state.
 #[derive(Debug, Clone)]
 pub struct DatadomeState {
     pub is_challenge: bool,
-    pub rt: String,          // "" = JS PoW, "i" = interactive/slider
+    pub rt: String,          // DataDome: "" = JS PoW, "i" = interactive/slider
     pub has_cookie: bool,
     pub cookie: Option<String>,
+    /// "datadome" | "perimeterx" | None
+    pub vendor: Option<String>,
 }
 
-/// Detect whether the page is a DataDome challenge.
+/// Detect whether the page is a DataDome challenge or PerimeterX interstitial.
 pub async fn detect(page: &Page) -> DatadomeState {
     let s = page
         .evaluate_expression(DETECT_JS)
@@ -75,7 +84,12 @@ pub async fn detect(page: &Page) -> DatadomeState {
         .get("ddCookieVal")
         .and_then(|v| v.as_str())
         .map(|s| s.to_string());
-    DatadomeState { is_challenge, rt, has_cookie, cookie }
+    let vendor = parsed
+        .get("vendor")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string());
+    DatadomeState { is_challenge, rt, has_cookie, cookie, vendor }
 }
 
 /// Parse a JS-returned string that is a JSON object (possibly double-encoded).
@@ -105,6 +119,34 @@ pub async fn wait_for_resolution(page: &Page, max_secs: u64) -> bool {
         }
     }
     false
+}
+
+/// Resolve a PerimeterX / HUMAN interstitial. PerimeterX is a JS proof-of-work +
+/// a "not a robot" checkbox that the stealth browser can usually pass passively;
+/// if it lingers, click the checkbox (if present). NOTE: do NOT reload — reloading
+/// resets the proof-of-work and the `_pxhd` cookie, restarting the challenge.
+/// Returns `true` if the challenge cleared and the real page loaded.
+pub async fn resolve_perimeterx(page: &Page) -> bool {
+    // Pass 1: passive wait (challenge auto-resolves when fingerprint passes).
+    if wait_for_resolution(page, 15).await {
+        return true;
+    }
+    // Pass 2: click the "not a robot" checkbox if a PerimeterX checkbox is visible.
+    let _ = page
+        .evaluate_expression(
+            r#"(function(){
+                // PerimeterX renders its checkbox in an iframe or a challenge frame;
+                // also try common in-page selectors.
+                var el = document.querySelector('[id*="px-captcha"], [class*="px-captcha"], [id*="captcha"], [class*="captcha"], iframe[src*="perimeterx"], iframe[src*="px-captcha"]');
+                if (el) { try { el.click(); return 'clicked'; } catch(e){} }
+                // Some PX builds expose window._pxCallback / a verify function.
+                if (typeof window._pxCallback === 'function') { try { window._pxCallback(); return 'cb'; } catch(e){} }
+                return 'none';
+            })()"#,
+        )
+        .await;
+    tokio::time::sleep(Duration::from_millis(2000)).await;
+    wait_for_resolution(page, 10).await
 }
 
 /// Solver config loaded from env:

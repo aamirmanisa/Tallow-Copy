@@ -235,20 +235,42 @@ def _cxense_referrer(style: str) -> str:
         return "https://t.co/reader"
     return "https://news.google.com/"
 
-# Domains behind DataDome at the edge — direct/proxy fetches always 401, only the
-# stealth browser (JS proof-of-work or a configured DataDomeSliderTask solver) can
-# pass. Extraction jumps straight to the browser for these.
-DATADOME_DOMAINS = (
+# Domains behind a bot-check edge (DataDome OR PerimeterX/HUMAN) — direct/proxy
+# fetches 403, only the stealth browser can pass. Extraction jumps straight to the
+# browser for these instead of burning the budget on proxies that always 403.
+# DataDome (wsj/marketwatch/barrons): interactive slider on flagged ASNs — needs a
+# solver key. PerimeterX (bloomberg): JS proof-of-work that the stealth browser
+# auto-resolves.
+BOT_WALL_DOMAINS = (
+    # DataDome
     "wsj.com", "www.wsj.com",
     "barrons.com", "www.barrons.com",
     "marketwatch.com", "www.marketwatch.com",
     "lemonde.fr", "www.lemonde.fr",
     "lefigaro.fr", "www.lefigaro.fr",
     "realmadrid.com",
+    # PerimeterX / HUMAN
+    "bloomberg.com", "www.bloomberg.com",
 )
 def _is_datadome_domain(url: str) -> bool:
     host = urllib.parse.urlparse(url).netloc.lower()
-    return host in DATADOME_DOMAINS
+    return host in BOT_WALL_DOMAINS
+
+# Fragments that identify a bot-check interstitial's body text (DataDome or
+# PerimeterX/HUMAN), so a failed browser resolution never reads as article content.
+BOT_CHALLENGE_TEXT = (
+    "not a robot", "unusual activity", "are you a robot", "enable js",
+    "enable javascript", "please enable javascript", "ad blocker",
+    "verify you are human", "just a moment", "checking your browser",
+    "captcha", "solving", "click the box",
+)
+def _is_bot_challenge_text(text: str) -> bool:
+    t = (text or "").strip().lower()
+    if len(t) > 2000:
+        # Long text is a real article (challenge pages are short).
+        return False
+    hits = sum(1 for frag in BOT_CHALLENGE_TEXT if frag in t)
+    return hits >= 2 or ("robot" in t and len(t) < 1200)
 
 PAYWALL_DOMAIN_RULES = {
     # WSJ: Cxense meter; BPC uses a plain desktop Chrome UA (NOT Googlebot for www),
@@ -944,6 +966,15 @@ def _tallow_reader(url, anon=False, budget=None):
             if out is not None and dd_cookie:
                 out["_datadome_cookie"] = dd_cookie
             return out
+        # A browser that fails a bot-check (DataDome/PX) may return the CHALLENGE
+        # text as "content" (it can be >80 chars). Filter it out so a failed
+        # resolution never masquerades as a successful extraction.
+        if _is_bot_challenge_text(d.get("content", "")):
+            log.warning("tallow-reader returned bot-challenge text, not article, for %s", url)
+            out = {"_cookies": cookies} if cookies else None
+            if out is not None and dd_cookie:
+                out["_datadome_cookie"] = dd_cookie
+            return out
         out = {
             "title": d.get("title", ""),
             "content": d["content"],
@@ -1438,7 +1469,9 @@ def _extract_from_archive(url, anon=False, already_tried=(), deadline=None):
 def extract_generic(url, anon=False):
     """Generic news/site: trafilatura readability over direct fetch + archive fallback."""
     import time as _t
-    _deadline = _t.time() + 30  # hard budget so hard-paywall failures fail fast
+    # Bot-wall domains (DataDome/PX) need the browser to resolve the JS challenge,
+    # which takes ~40s — give them a longer budget. Everything else stays fast.
+    _deadline = _t.time() + (60 if _is_datadome_domain(url) else 30)
     # Determine per-domain rules (UA override, referer, extra paywall scripts).
     netloc = urllib.parse.urlparse(url).netloc.lower()
     rule = PAYWALL_DOMAIN_RULES.get(netloc) or PAYWALL_DOMAIN_RULES.get(netloc.removeprefix("www.")) or {}
@@ -1496,14 +1529,20 @@ def extract_generic(url, anon=False):
         # 401/403 on every referrer → likely DataDome edge (WSJ). Fall through to
         # the archive ladder + stealth browser below, which handle the edge.
         log.warning("all Cxense referrers blocked for %s — falling through", url)
-    # DataDome-edge domains: the direct + proxy/archive ladder always 401s, and the
-    # ONLY path that can solve the challenge is the stealth browser (JS PoW or the
-    # DataDomeSliderTask solver). Jump to the browser immediately for these instead
-    # of burning the 30s budget on proxies that can never pass the edge.
+    # Bot-wall domains (DataDome OR PerimeterX): the direct + proxy/archive ladder
+    # always 401/403s, and the ONLY path that can solve the challenge is the stealth
+    # browser (JS PoW auto-resolve, or the DataDomeSliderTask solver). Jump straight
+    # to the browser for these instead of burning the 30s budget on proxies that can
+    # never pass the edge.
     if _is_datadome_domain(url):
-        log.info("DataDome-edge domain — going straight to stealth browser for %s", url)
+        log.info("bot-wall domain — going straight to stealth browser for %s", url)
         remain = _deadline - _t.time()
-        if remain > 5:
+        # PerimeterX (Bloomberg) is racy — the JS PoW sometimes needs a couple of
+        # browser attempts. Retry up to 3 times (each attempt ~10-40s).
+        attempts = 0
+        sb = None
+        while remain > 5 and attempts < 3:
+            attempts += 1
             sb = extract_via_stealth(url, anon=anon, budget=remain)
             if sb and sb.get("content"):
                 return sb
@@ -1511,11 +1550,12 @@ def extract_generic(url, anon=False):
                 replay = _extract_with_cookies(url, sb["_cookies"], rule)
                 if replay:
                     return replay
-            if sb and sb.get("_datadome_cookie"):
-                # The browser got a DataDome cookie but couldn't read the page —
-                # report it so the caller knows a solver key is the unlock.
-                return {"error": sb.get("error") or "DataDome challenge unsolved",
-                        "datadome_cookie": sb["_datadome_cookie"], "datadome_blocked": True}
+            remain = _deadline - _t.time()
+        if sb and sb.get("_datadome_cookie"):
+            # The browser got a DataDome cookie but couldn't read the page —
+            # report it so the caller knows a solver key is the unlock.
+            return {"error": sb.get("error") or "DataDome challenge unsolved",
+                    "datadome_cookie": sb["_datadome_cookie"], "datadome_blocked": True}
         return {"error": "DataDome challenge unsolved — needs TALLOW_2CAPTCHA_API_KEY or residential proxy",
                 "datadome_blocked": True}
     # Reader-proxy ladder (smry.ai technique): jina → wayback /web/2/ → archive.is.
