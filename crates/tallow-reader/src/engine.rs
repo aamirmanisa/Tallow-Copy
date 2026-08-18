@@ -193,6 +193,11 @@ fn is_cxense_site(url: &str) -> bool {
         "chicagotribune.com",
         "nypost.com",
         "theglobeandmail.com",
+        "fortune.com",
+        "statnews.com",
+        "politico.com",
+        "theinformation.com",
+        "ft.com",
     ]
     .iter()
     .any(|d| url.contains(d))
@@ -209,6 +214,18 @@ async fn run_extraction(page: &Page, url: &str) -> ExtractResult {
 
     // Let JS render (paywall gate, lazy images, Cloudflare checks).
     tokio::time::sleep(std::time::Duration::from_millis(5000)).await;
+
+    // Cxense mirrors its meter cookies (`cX_*`) in localStorage as `_cX_*`,
+    // which can re-anchor the paywall profile even after the cookie is cleared.
+    // Purge them for Cxense-metered / Dow Jones domains so the meter starts a
+    // fresh quota. (Best-effort; the localStorage keys differ per publisher.)
+    if is_cxense_site(url) || is_dowjones(url) {
+        let _ = page
+            .evaluate_expression(
+                "(()=>{var n=0;try{for(var i=localStorage.length-1;i>=0;i--){var k=localStorage.key(i);if(k&&(k.startsWith('_cX_')||k.startsWith('cX_'))){localStorage.removeItem(k);n++;}}}catch(e){}return n})()",
+            )
+            .await;
+    }
 
     // Scroll to force lazy-loading of the rest of the article body.
     for _ in 0..6 {
