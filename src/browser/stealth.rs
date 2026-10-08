@@ -45,10 +45,10 @@ pub struct StealthProfile {
 }
 
 impl StealthProfile {
-    /// Chrome 132 on Windows 10/11.
+    /// Chrome 151 on Windows 10/11.
     pub fn chrome_windows() -> Self {
         Self {
-            user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36".to_string(),
+            user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36".to_string(),
             platform: "Win32".to_string(),
             vendor: "Google Inc.".to_string(),
             languages: vec!["en-US".to_string(), "en".to_string()],
@@ -66,10 +66,10 @@ impl StealthProfile {
         }
     }
 
-    /// Chrome 132 on macOS Sonoma (Apple Silicon).
+    /// Chrome 151 on macOS Sonoma (Apple Silicon).
     pub fn chrome_macos() -> Self {
         Self {
-            user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36".to_string(),
+            user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36".to_string(),
             platform: "MacIntel".to_string(),
             vendor: "Google Inc.".to_string(),
             languages: vec!["en-US".to_string(), "en".to_string()],
@@ -87,10 +87,10 @@ impl StealthProfile {
         }
     }
 
-    /// Chrome 132 on Linux (X11).
+    /// Chrome 151 on Linux (X11).
     pub fn chrome_linux() -> Self {
         Self {
-            user_agent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36".to_string(),
+            user_agent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36".to_string(),
             platform: "Linux x86_64".to_string(),
             vendor: "Google Inc.".to_string(),
             languages: vec!["en-US".to_string(), "en".to_string()],
@@ -108,10 +108,10 @@ impl StealthProfile {
         }
     }
 
-    /// Chrome 132 on Android (Pixel 8).
+    /// Chrome 151 on Android (Pixel 8).
     pub fn mobile_android() -> Self {
         Self {
-            user_agent: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Mobile Safari/537.36".to_string(),
+            user_agent: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Mobile Safari/537.36".to_string(),
             platform: "Linux armv81".to_string(),
             vendor: "Google Inc.".to_string(),
             languages: vec!["en-US".to_string(), "en".to_string()],
@@ -129,10 +129,10 @@ impl StealthProfile {
         }
     }
 
-    /// Chrome 132 on iOS (iPhone 15 Pro).
+    /// Chrome 151 on iOS (iPhone 15 Pro).
     pub fn mobile_ios() -> Self {
         Self {
-            user_agent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/132.0.6834.62 Mobile/15E148 Safari/604.1".to_string(),
+            user_agent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/151.0.6945.0 Mobile/15E148 Safari/604.1".to_string(),
             platform: "iPhone".to_string(),
             vendor: "Apple Computer, Inc.".to_string(),
             languages: vec!["en-US".to_string(), "en".to_string()],
@@ -148,6 +148,59 @@ impl StealthProfile {
             canvas_noise_seed: 0x4e69_7865_694f_5331, // "TalloiOS1" in hex
             is_firefox_profile: false,
         }
+    }
+
+    /// Randomize the per-session "identity" fields so each fresh browser launch
+    /// presents a different, non-correlatable fingerprint — while keeping the
+    /// engine-consistent fields (UA, platform, vendor, WebGL, viewport,
+    /// `is_firefox_profile`) untouched so we don't reintroduce a JS/engine
+    /// fingerprint contradiction.
+    ///
+    /// Rotated: `timezone`, `canvas_noise_seed`, `hardware_concurrency`,
+    /// `device_memory`, `languages`, `locale`, `device_scale_factor`.
+    pub fn randomize(&mut self) {
+        use rand::Rng;
+        let mut rng = rand::rng();
+
+        let timezones: &[&str] = &[
+            "America/New_York",
+            "America/Chicago",
+            "America/Denver",
+            "America/Los_Angeles",
+            "America/Phoenix",
+            "America/Detroit",
+            "America/Boise",
+            "America/Anchorage",
+            "America/Indianapolis",
+            "Pacific/Honolulu",
+        ];
+        self.timezone = timezones[rng.random_range(0..timezones.len())].to_string();
+
+        let conc: &[u32] = &[2, 4, 6, 8, 10, 12, 16];
+        self.hardware_concurrency = conc[rng.random_range(0..conc.len())];
+
+        let mem: &[f64] = &[2.0, 4.0, 8.0, 16.0];
+        self.device_memory = mem[rng.random_range(0..mem.len())];
+
+        let scale: &[f64] = &[1.0, 1.25, 1.5, 2.0];
+        self.device_scale_factor = scale[rng.random_range(0..scale.len())];
+
+        let lang_sets: &[&[&str]] = &[
+            &["en-US", "en"],
+            &["en-GB", "en"],
+            &["en-CA", "en"],
+            &["en-US", "en", "es"],
+            &["en-AU", "en"],
+            &["en-US", "en", "fr"],
+            &["en", "en-US"],
+        ];
+        let chosen = lang_sets[rng.random_range(0..lang_sets.len())];
+        self.languages = chosen.iter().map(|s| s.to_string()).collect();
+        if !self.languages.is_empty() {
+            self.locale = self.languages[0].clone();
+        }
+
+        self.canvas_noise_seed = rng.random();
     }
 }
 
@@ -510,51 +563,102 @@ pub fn navigator_overrides_script(profile: &StealthProfile) -> String {
 ///
 /// This function MUST be called BEFORE any navigation to ensure overrides
 /// are in place before any JS on the page executes.
+///
+/// Honors the process-wide stealth config (see `StealthToml::global_or_load`)
+/// loaded from `stealth.toml`: `v1_enabled` / `v2_enabled` / `v3_enabled`
+/// gate the three script layers and the `[evasions]` toggles filter the
+/// per-vector scripts. When no config file exists the defaults are
+/// all-enabled, so behavior is unchanged from the historical full-set
+/// injection.
 pub async fn inject_stealth_scripts(
     client: &CdpClient,
     session_id: &str,
     profile: &StealthProfile,
 ) -> Result<(), BrowserError> {
+    inject_stealth_scripts_with_config(
+        client,
+        session_id,
+        profile,
+        Some(super::config::stealth_conf::StealthToml::global_or_load()),
+    )
+    .await
+}
+
+/// Like [`inject_stealth_scripts`], but with an explicit stealth config.
+///
+/// Pass `None` (or an all-default config) to inject the full script set —
+/// the historical behavior. Pass a [`StealthToml`] to disable whole layers
+/// (`v1_enabled` / `v2_enabled` / `v3_enabled`) or individual vectors via
+/// `[evasions]` toggles.
+pub async fn inject_stealth_scripts_with_config(
+    client: &CdpClient,
+    session_id: &str,
+    profile: &StealthProfile,
+    config: Option<&super::config::stealth_conf::StealthToml>,
+) -> Result<(), BrowserError> {
     let is_ff = profile.is_firefox_profile;
+
+    // Layer gates. With no config these default to enabled → full set.
+    let v1_enabled = config.map_or(true, |c| c.v1_enabled);
+    let v2_enabled = config.map_or(true, |c| c.v2_enabled);
+    let v3_enabled = config.map_or(true, |c| c.v3_enabled);
+    // Per-vector gates. Default = every vector enabled.
+    let ev = config
+        .map(|c| c.evasions.clone())
+        .unwrap_or_default();
 
     // Build script list — choose browser-appropriate evasions.
     // Firefox profiles skip window.chrome, chrome.runtime, and Chrome PDF plugins.
     let mut scripts: Vec<(&str, String)> = Vec::new();
 
-    // Webdriver evasion: Firefox variant omits chrome.csi / chrome.loadTimes
-    if is_ff {
-        scripts.push(("webdriver_evasion", FIREFOX_WEBDRIVER_EVASION.to_string()));
-    } else {
-        scripts.push(("webdriver_evasion", WEBDRIVER_EVASION.to_string()));
+    if v1_enabled {
+        // Webdriver evasion: Firefox variant omits chrome.csi / chrome.loadTimes
+        if ev.webdriver {
+            if is_ff {
+                scripts.push(("webdriver_evasion", FIREFOX_WEBDRIVER_EVASION.to_string()));
+            } else {
+                scripts.push(("webdriver_evasion", WEBDRIVER_EVASION.to_string()));
+            }
+        }
+
+        // Navigator overrides (shared — works for both browsers)
+        if ev.navigator {
+            scripts.push(("navigator_overrides", navigator_overrides_script(profile)));
+        }
+
+        // Canvas/WebGL evasion (shared — works for both browsers).
+        // The script patches canvas noise AND WebGL getParameter, so it is
+        // gated by either toggle; only both-off disables it.
+        if ev.canvas || ev.webgl {
+            scripts.push(("canvas_evasion", canvas_evasion_script(profile)));
+        }
+
+        // Plugins: Chrome gets Chrome PDF plugins; Firefox gets empty arrays
+        if ev.plugins_spoof {
+            if is_ff {
+                scripts.push(("plugins_evasion", FIREFOX_PLUGINS_EVASION.to_string()));
+            } else {
+                scripts.push(("plugins_evasion", PLUGINS_EVASION.to_string()));
+            }
+        }
+
+        // chrome.runtime — Chrome only (Firefox has no window.chrome)
+        if ev.chrome_runtime && !is_ff {
+            scripts.push(("chrome_runtime_evasion", CHROME_RUNTIME_EVASION.to_string()));
+        }
+
+        // Languages (shared)
+        if ev.languages {
+            scripts.push((
+                "languages_evasion",
+                LANGUAGES_EVASION_TEMPLATE.replace(
+                    "__LANGUAGES__",
+                    &serde_json::to_string(&profile.languages)
+                        .unwrap_or_else(|_| "[\"en-US\"]".to_string()),
+                ),
+            ));
+        }
     }
-
-    // Navigator overrides (shared — works for both browsers)
-    scripts.push(("navigator_overrides", navigator_overrides_script(profile)));
-
-    // Canvas/WebGL evasion (shared — works for both browsers)
-    scripts.push(("canvas_evasion", canvas_evasion_script(profile)));
-
-    // Plugins: Chrome gets Chrome PDF plugins; Firefox gets empty arrays
-    if is_ff {
-        scripts.push(("plugins_evasion", FIREFOX_PLUGINS_EVASION.to_string()));
-    } else {
-        scripts.push(("plugins_evasion", PLUGINS_EVASION.to_string()));
-    }
-
-    // chrome.runtime — Chrome only (Firefox has no window.chrome)
-    if !is_ff {
-        scripts.push(("chrome_runtime_evasion", CHROME_RUNTIME_EVASION.to_string()));
-    }
-
-    // Languages (shared)
-    scripts.push((
-        "languages_evasion",
-        LANGUAGES_EVASION_TEMPLATE.replace(
-            "__LANGUAGES__",
-            &serde_json::to_string(&profile.languages)
-                .unwrap_or_else(|_| "[\"en-US\"]".to_string()),
-        ),
-    ));
 
     for (name, source) in &scripts {
         client
@@ -576,39 +680,45 @@ pub async fn inject_stealth_scripts(
             })?;
     }
 
-    // ── Stealth V2: patch remaining 13 detection vectors ──
-    let v2_script = super::stealth_v2::stealth_v2_script(profile);
-    client
-        .send_command_with_session(
-            "Page.addScriptToEvaluateOnNewDocument",
-            Some(json!({
-                "source": v2_script,
-            })),
-            session_id,
-        )
-        .await
-        .map_err(|e| BrowserError::CdpError {
-            code: -1,
-            message: format!("failed to inject stealth v2 script: {}", e),
-        })?;
+    // ── Stealth V2: patch remaining detection vectors ──
+    // The V2 script is internally gated per-vector by the same [evasions]
+    // toggles (see stealth_v2::stealth_v2_script).
+    if v2_enabled {
+        let v2_script = super::stealth_v2::stealth_v2_script(profile, Some(&ev));
+        client
+            .send_command_with_session(
+                "Page.addScriptToEvaluateOnNewDocument",
+                Some(json!({
+                    "source": v2_script,
+                })),
+                session_id,
+            )
+            .await
+            .map_err(|e| BrowserError::CdpError {
+                code: -1,
+                message: format!("failed to inject stealth v2 script: {}", e),
+            })?;
+    }
 
     // ── Stealth V3: advanced anti-detection (toString cloaking, Error.stack
     //    sanitization, $cdc_/CDP leak cleanup, perf-entry filtering, hasFocus,
     //    Notification permission) — targets DataDome/CreepJS/FingerprintJS ──
-    let v3_script = super::stealth_v3::stealth_v3_script(profile);
-    client
-        .send_command_with_session(
-            "Page.addScriptToEvaluateOnNewDocument",
-            Some(json!({
-                "source": v3_script,
-            })),
-            session_id,
-        )
-        .await
-        .map_err(|e| BrowserError::CdpError {
-            code: -1,
-            message: format!("failed to inject stealth v3 script: {}", e),
-        })?;
+    if v3_enabled {
+        let v3_script = super::stealth_v3::stealth_v3_script(profile);
+        client
+            .send_command_with_session(
+                "Page.addScriptToEvaluateOnNewDocument",
+                Some(json!({
+                    "source": v3_script,
+                })),
+                session_id,
+            )
+            .await
+            .map_err(|e| BrowserError::CdpError {
+                code: -1,
+                message: format!("failed to inject stealth v3 script: {}", e),
+            })?;
+    }
 
     Ok(())
 }
@@ -635,15 +745,15 @@ pub async fn apply_stealth_ua(
         .split("Chrome/")
         .nth(1)
         .and_then(|s| s.split('.').next())
-        .unwrap_or("132");
+        .unwrap_or("151");
 
-    // Full version string (e.g. "132.0.0.0")
+    // Full version string (e.g. "151.0.0.0")
     let full_version = profile
         .user_agent
         .split("Chrome/")
         .nth(1)
         .and_then(|s| s.split_whitespace().next())
-        .unwrap_or("132.0.0.0");
+        .unwrap_or("151.0.0.0");
 
     // Map StealthProfile.platform to the Sec-CH-UA-Platform value.
     let ch_platform = if profile.platform.contains("Win") {
@@ -717,7 +827,7 @@ pub async fn detect_chrome_version(
         .send_command("Browser.getVersion", None)
         .await?;
 
-    // The response has: { "product": "Chrome/133.0.6943.98", "userAgent": "...", ... }
+    // The response has: { "product": "Chrome/152.0.6943.98", "userAgent": "...", ... }
     let product = result
         .get("product")
         .and_then(|v| v.as_str())
@@ -746,10 +856,10 @@ pub async fn detect_chrome_version(
 impl StealthProfile {
     /// Update the user agent string to match the actual installed Chrome version.
     ///
-    /// Replaces the Chrome version in the UA string (e.g. `Chrome/132.0.0.0` ->
-    /// `Chrome/133.0.6943.98`) and similarly for CriOS on iOS profiles.
+    /// Replaces the Chrome version in the UA string (e.g. `Chrome/151.0.0.0` ->
+    /// `Chrome/152.0.6943.98`) and similarly for CriOS on iOS profiles.
     /// This prevents JA4 fingerprint mismatches where the TLS handshake
-    /// identifies Chrome 133 but the UA string claims Chrome 132.
+    /// identifies Chrome 152 but the UA string claims Chrome 151.
     pub fn update_chrome_version(&mut self, actual_version: &str) {
         // Extract just the major version for CriOS replacement
         let actual_major = actual_version.split('.').next().unwrap_or(actual_version);
@@ -763,7 +873,7 @@ impl StealthProfile {
             self.user_agent = format!("{}{}{}", prefix, actual_version, &rest[end..]);
         }
 
-        // Also handle CriOS (Chrome on iOS) — e.g. "CriOS/132.0.6834.62"
+        // Also handle CriOS (Chrome on iOS) — e.g. "CriOS/151.0.6945.0"
         if let Some(start) = self.user_agent.find("CriOS/") {
             let prefix = &self.user_agent[..start + 6]; // "...CriOS/"
             let rest = &self.user_agent[start + 6..];
@@ -796,7 +906,7 @@ mod tests {
     #[test]
     fn chrome_windows_profile_is_valid() {
         let p = StealthProfile::chrome_windows();
-        assert!(p.user_agent.contains("Chrome/132"));
+        assert!(p.user_agent.contains("Chrome/151"));
         assert!(p.user_agent.contains("Windows NT 10.0"));
         assert_eq!(p.platform, "Win32");
         assert_eq!(p.vendor, "Google Inc.");
@@ -812,7 +922,7 @@ mod tests {
     #[test]
     fn chrome_macos_profile_is_valid() {
         let p = StealthProfile::chrome_macos();
-        assert!(p.user_agent.contains("Chrome/132"));
+        assert!(p.user_agent.contains("Chrome/151"));
         assert!(p.user_agent.contains("Macintosh"));
         assert_eq!(p.platform, "MacIntel");
         assert_eq!(p.device_scale_factor, 2.0); // Retina
@@ -822,7 +932,7 @@ mod tests {
     #[test]
     fn chrome_linux_profile_is_valid() {
         let p = StealthProfile::chrome_linux();
-        assert!(p.user_agent.contains("Chrome/132"));
+        assert!(p.user_agent.contains("Chrome/151"));
         assert!(p.user_agent.contains("X11; Linux x86_64"));
         assert_eq!(p.platform, "Linux x86_64");
     }
@@ -830,7 +940,7 @@ mod tests {
     #[test]
     fn mobile_android_profile_is_valid() {
         let p = StealthProfile::mobile_android();
-        assert!(p.user_agent.contains("Chrome/132"));
+        assert!(p.user_agent.contains("Chrome/151"));
         assert!(p.user_agent.contains("Android 14"));
         assert!(p.user_agent.contains("Mobile"));
         assert_eq!(p.platform, "Linux armv81");
@@ -842,7 +952,7 @@ mod tests {
     fn mobile_ios_profile_is_valid() {
         let p = StealthProfile::mobile_ios();
         assert!(p.user_agent.contains("iPhone"));
-        assert!(p.user_agent.contains("CriOS/132"));
+        assert!(p.user_agent.contains("CriOS/151"));
         assert_eq!(p.platform, "iPhone");
         assert_eq!(p.vendor, "Apple Computer, Inc.");
         assert!(p.max_touch_points > 0);
@@ -932,6 +1042,32 @@ mod tests {
     }
 
     #[test]
+    fn randomize_rotates_identity_keeps_engine() {
+        let mut p = StealthProfile::chrome_windows();
+        let engine_ua = p.user_agent.clone();
+        let engine_platform = p.platform.clone();
+        let engine_ff = p.is_firefox_profile;
+        let mut seen_timezones = std::collections::HashSet::new();
+        for _ in 0..8 {
+            p.randomize();
+            seen_timezones.insert(p.timezone.clone());
+            // Engine-consistent fields must NOT change.
+            assert_eq!(p.user_agent, engine_ua, "UA must stay engine-consistent");
+            assert_eq!(p.platform, engine_platform, "platform must stay fixed");
+            assert_eq!(p.is_firefox_profile, engine_ff);
+            // Identity fields should be realistic after rotation.
+            assert!(p.hardware_concurrency >= 2 && p.hardware_concurrency <= 16);
+            assert!(p.device_memory >= 2.0 && p.device_memory <= 16.0);
+            assert!(!p.languages.is_empty());
+            assert!(!p.timezone.is_empty());
+        }
+        // Over 8 draws we should have seen more than one timezone (the rotation
+        // actually varies the identity), unless the RNG was pathologically
+        // unlucky — accept >=2 distinct zones as proof of rotation.
+        assert!(seen_timezones.len() >= 2, "expected timezone rotation");
+    }
+
+    #[test]
     fn webdriver_evasion_hides_navigator_webdriver() {
         assert!(WEBDRIVER_EVASION.contains("navigator, 'webdriver'"));
         assert!(WEBDRIVER_EVASION.contains("undefined"));
@@ -993,10 +1129,10 @@ mod tests {
     #[test]
     fn update_chrome_version_windows() {
         let mut p = StealthProfile::chrome_windows();
-        assert!(p.user_agent.contains("Chrome/132.0.0.0"));
-        p.update_chrome_version("133.0.6943.98");
-        assert!(p.user_agent.contains("Chrome/133.0.6943.98"));
-        assert!(!p.user_agent.contains("Chrome/132"));
+        assert!(p.user_agent.contains("Chrome/151.0.0.0"));
+        p.update_chrome_version("152.0.6943.98");
+        assert!(p.user_agent.contains("Chrome/152.0.6943.98"));
+        assert!(!p.user_agent.contains("Chrome/151"));
         // Rest of UA should be intact
         assert!(p.user_agent.contains("Windows NT 10.0"));
         assert!(p.user_agent.contains("Safari/537.36"));
@@ -1005,18 +1141,18 @@ mod tests {
     #[test]
     fn update_chrome_version_macos() {
         let mut p = StealthProfile::chrome_macos();
-        p.update_chrome_version("134.0.7000.1");
-        assert!(p.user_agent.contains("Chrome/134.0.7000.1"));
+        p.update_chrome_version("152.0.7000.1");
+        assert!(p.user_agent.contains("Chrome/152.0.7000.1"));
         assert!(p.user_agent.contains("Macintosh"));
     }
 
     #[test]
     fn update_chrome_version_ios_crios() {
         let mut p = StealthProfile::mobile_ios();
-        assert!(p.user_agent.contains("CriOS/132"));
-        p.update_chrome_version("133.0.6943.98");
-        assert!(p.user_agent.contains("CriOS/133.0.6943.98"));
-        assert!(!p.user_agent.contains("CriOS/132"));
+        assert!(p.user_agent.contains("CriOS/151"));
+        p.update_chrome_version("152.0.6943.98");
+        assert!(p.user_agent.contains("CriOS/152.0.6943.98"));
+        assert!(!p.user_agent.contains("CriOS/151"));
     }
 
     #[test]

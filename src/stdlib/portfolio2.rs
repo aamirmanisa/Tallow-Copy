@@ -12,7 +12,7 @@
 //! - `Portfolio.efficient_frontier(cov, returns, points)` — frontier points
 
 use super::StdlibResult;
-use crate::interp::{type_name, Value};
+use crate::interp::Value;
 
 /// Compute asset returns from price series (P_t / P_{t-1} - 1)
 pub fn compute_returns(prices: &[Vec<f64>]) -> Vec<Vec<f64>> {

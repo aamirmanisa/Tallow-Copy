@@ -1,0 +1,980 @@
+diff --git a/examples/browser_fallback_manual_gate/README.md b/examples/browser_fallback_manual_gate/README.md
+new file mode 100644
+index 0000000..65f6fbb
+--- /dev/null
++++ b/examples/browser_fallback_manual_gate/README.md
+@@ -0,0 +1,61 @@
++# browser_fallback_manual_gate
++
++Release-quality example for the current safe browser-fallback boundary. It is a
++manual/preflight gate example: `browser_fallback.mode=reasoned` is recognized and
++then fails closed before any request is executed.
++
++## Command
++
++The fixture server is optional for this example because the runner blocks before
++fetching, but start it to keep the command shape consistent with the other examples.
++
++Terminal 1:
++
++```bash
++python3 examples/fixtures/mock_server.py --port 18080
++```
++
++Terminal 2:
++
++```bash
++rm -rf /tmp/tallow-examples/browser-gate
++set +e
++python3 -B scripts/run_tallow_request_plan.py \
++  --plan examples/browser_fallback_manual_gate/request-plan.v1.json \
++  --report-path /tmp/tallow-examples/browser-gate/execution_report.json \
++  --output-dir /tmp/tallow-examples/browser-gate \
++  --mock-base-url http://127.0.0.1:18080 \
++  --timeout-seconds 5
++echo "exit_code=$?"
++set -e
++python3 - <<'PY'
++import json
++r = json.load(open('/tmp/tallow-examples/browser-gate/execution_report.json'))
++print({k: r['summary'][k] for k in ('planned', 'executed', 'succeeded', 'failed', 'blocked', 'unsupported')})
++print(r['unsupported'][0]['code'])
++PY
++```
++
++## Expected output
++
++```text
++request plan refused: unsupported runtime fields
++- fixture_manual_browser_gate: browser_fallback.mode: reasoned browser fallback is recognized but fail-closed until WebSocket CDP execution, artifact capture, budget, and challenge-classification proofs are implemented
++exit_code=2
++{'planned': 1, 'executed': 0, 'succeeded': 0, 'failed': 0, 'blocked': 1, 'unsupported': 1}
++live_browser_fallback_not_enabled
++```
++
++## Fixtures
++
++- `examples/fixtures/mock_server.py` has a `/challenge` endpoint, but this example should not reach it.
++- The report records `non_claims.browser_execution=false` and the fail-closed unsupported reason.
++
++## Non-claims
++
++- No browser execution.
++- No stealth, CAPTCHA solving, or challenge bypass.
++- No screenshot, HAR, or DOM capture.
++- No public internet access.
++- No secrets or vault resolution.
++- No live/external scraping or production compliance gate claim.
+diff --git a/examples/browser_fallback_manual_gate/request-plan.v1.json b/examples/browser_fallback_manual_gate/request-plan.v1.json
+new file mode 100644
+index 0000000..f598c73
+--- /dev/null
++++ b/examples/browser_fallback_manual_gate/request-plan.v1.json
+@@ -0,0 +1,60 @@
++{
++  "schema_version": "tallow.request_plan.v1",
++  "manifest_id": "example-browser-fallback-manual-gate-local-fixture",
++  "request_count": 1,
++  "requests": [
++    {
++      "index": 0,
++      "target_id": "fixture_manual_browser_gate",
++      "url": "https://example.invalid/challenge",
++      "method": "GET",
++      "headers": {
++        "Accept": "text/html",
++        "User-Agent": "TallowExamples/1.0 local-fixture"
++      },
++      "browser_fallback": {
++        "mode": "reasoned",
++        "reasons": [
++          "requires_javascript_or_challenge_classification"
++        ],
++        "transport": "websocket_cdp",
++        "budget": {
++          "max_pages": 1,
++          "max_seconds": 15
++        },
++        "challenge_policy": "classify_and_stop"
++      },
++      "artifact_policy": {
++        "capture_body": "none",
++        "response_snippet_bytes": 0,
++        "screenshots": "never",
++        "har": "never",
++        "dom": "never"
++      },
++      "compliance": {
++        "source_authority": "local_fixture_public_web",
++        "purpose": "release_example_browser_fallback_manual_gate",
++        "legal_basis": "legitimate_interest",
++        "pii_policy": "no_pii_expected",
++        "retention_days": 1,
++        "robots_mode": "strict",
++        "requires_approval": false
++      }
++    }
++  ],
++  "legacy_http_batch": {
++    "compatible": false,
++    "blocked_reasons": [
++      "fixture_manual_browser_gate: browser_fallback.reasoned cannot be represented in legacy http.batch TL",
++      "fixture_manual_browser_gate: artifact_policy cannot be represented in legacy http.batch TL"
++    ],
++    "headers": {
++      "Accept": "text/html",
++      "User-Agent": "TallowExamples/1.0 local-fixture"
++    },
++    "target_urls": [
++      "https://example.invalid/challenge"
++    ]
++  },
++  "status_boundary": "Release example: manual browser fallback gate only. Browser execution, stealth, CAPTCHA solving, challenge bypass, screenshots, HAR, DOM capture, external network, secrets, and production compliance are not claimed."
++}
+diff --git a/examples/extraction_schema_html/README.md b/examples/extraction_schema_html/README.md
+new file mode 100644
+index 0000000..f6cb714
+--- /dev/null
++++ b/examples/extraction_schema_html/README.md
+@@ -0,0 +1,53 @@
++# extraction_schema_html
++
++Release-quality local/mock example for schema-defined HTML extraction rows.
++
++## Command
++
++Terminal 1:
++
++```bash
++python3 examples/fixtures/mock_server.py --port 18080
++```
++
++Terminal 2:
++
++```bash
++rm -rf /tmp/tallow-examples/extraction
++python3 -B scripts/run_tallow_request_plan.py \
++  --plan examples/extraction_schema_html/request-plan.v1.json \
++  --report-path /tmp/tallow-examples/extraction/execution_report.json \
++  --output-dir /tmp/tallow-examples/extraction \
++  --mock-base-url http://127.0.0.1:18080 \
++  --timeout-seconds 5
++python3 - <<'PY'
++import json
++r = json.load(open('/tmp/tallow-examples/extraction/execution_report.json'))
++print({k: r['summary'][k] for k in ('planned', 'executed', 'succeeded', 'failed', 'blocked', 'unsupported', 'extraction_rows', 'extraction_quarantined')})
++PY
++```
++
++## Expected output
++
++```text
++request plan execution report written: /tmp/tallow-examples/extraction/execution_report.json
++{'planned': 1, 'executed': 1, 'succeeded': 1, 'failed': 0, 'blocked': 0, 'unsupported': 0, 'extraction_rows': 2, 'extraction_quarantined': 0}
++```
++
++Rows are written to:
++
++```text
++/tmp/tallow-examples/extraction/extraction/rows.jsonl
++```
++
++## Fixtures
++
++- `examples/fixtures/mock_server.py` serves deterministic product HTML at `/products`.
++- The request plan references `schemas/tallow/examples/product-listing.extraction.schema.json`.
++
++## Non-claims
++
++- No public internet access; all I/O is loopback.
++- No browser rendering, screenshot, HAR, or DOM capture.
++- No secrets or vault resolution.
++- No live/external scraping or production compliance gate claim.
+diff --git a/examples/extraction_schema_html/request-plan.v1.json b/examples/extraction_schema_html/request-plan.v1.json
+new file mode 100644
+index 0000000..0b8c7fd
+--- /dev/null
++++ b/examples/extraction_schema_html/request-plan.v1.json
+@@ -0,0 +1,52 @@
++{
++  "schema_version": "tallow.request_plan.v1",
++  "manifest_id": "example-extraction-schema-html-local-fixture",
++  "request_count": 1,
++  "requests": [
++    {
++      "index": 0,
++      "target_id": "fixture_products_html",
++      "url": "https://example.invalid/products",
++      "method": "GET",
++      "headers": {
++        "Accept": "text/html",
++        "User-Agent": "TallowExamples/1.0 local-fixture"
++      },
++      "extraction_schema_ref": "schemas/tallow/examples/product-listing.extraction.schema.json",
++      "browser_fallback": {
++        "mode": "never"
++      },
++      "artifact_policy": {
++        "capture_body": "redacted",
++        "response_snippet_bytes": 1024,
++        "screenshots": "never",
++        "har": "never",
++        "dom": "never"
++      },
++      "compliance": {
++        "source_authority": "local_fixture_public_web",
++        "purpose": "release_example_extraction_schema_html",
++        "legal_basis": "legitimate_interest",
++        "pii_policy": "no_pii_expected",
++        "retention_days": 1,
++        "robots_mode": "strict",
++        "requires_approval": false
++      }
++    }
++  ],
++  "legacy_http_batch": {
++    "compatible": false,
++    "blocked_reasons": [
++      "fixture_products_html: extraction_schema_ref cannot be represented in legacy http.batch TL",
++      "fixture_products_html: artifact_policy cannot be represented in legacy http.batch TL"
++    ],
++    "headers": {
++      "Accept": "text/html",
++      "User-Agent": "TallowExamples/1.0 local-fixture"
++    },
++    "target_urls": [
++      "https://example.invalid/products"
++    ]
++  },
++  "status_boundary": "Release example: local/mock HTML extraction-row proof only. External scraping, browser fallback, and production compliance are not claimed."
++}
+diff --git a/examples/fixtures/mock_server.py b/examples/fixtures/mock_server.py
+new file mode 100644
+index 0000000..4a87fa9
+--- /dev/null
++++ b/examples/fixtures/mock_server.py
+@@ -0,0 +1,106 @@
++#!/usr/bin/env python3
++"""Loopback-only fixture server for release-quality Tallow examples.
++
++This server binds 127.0.0.1 only. It serves deterministic JSON/HTML and never
++contacts public internet or reads secrets.
++"""
++from __future__ import annotations
++
++import argparse
++import json
++import sys
++from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
++from typing import Any
++
++PRODUCTS = [
++    {"name": "Local Mock Granola", "price": {"amount": 4.99, "currency": "USD", "cents": 499}, "url": "/products/granola"},
++    {"name": "Fixture Coffee", "price": {"amount": 12.5, "currency": "USD", "cents": 1250}, "url": "/products/coffee"},
++]
++
++
++def product_html(host: str) -> str:
++    cards = []
++    for product in PRODUCTS:
++        cards.append(
++            '<article class="product">'
++            f'<a href="http://{host}{product["url"]}"><span class="name">{product["name"]}</span></a>'
++            f'<span class="price">${product["price"]["amount"]:.2f}</span>'
++            '</article>'
++        )
++    return "<!doctype html><html><head><title>Local products</title></head><body>" + "".join(cards) + "</body></html>"
++
++
++class FixtureHandler(BaseHTTPRequestHandler):
++    server_version = "TallowExampleFixture/1.0"
++
++    def log_message(self, format: str, *args: object) -> None:  # noqa: A002 - stdlib callback name
++        return
++
++    def _send(self, status: int, body: bytes, content_type: str) -> None:
++        self.send_response(status)
++        self.send_header("Content-Type", content_type)
++        self.send_header("Content-Length", str(len(body)))
++        self.end_headers()
++        self.wfile.write(body)
++
++    def _json(self, status: int, payload: dict[str, Any]) -> None:
++        self._send(status, json.dumps(payload, sort_keys=True).encode("utf-8"), "application/json")
++
++    def do_GET(self) -> None:  # noqa: N802 - stdlib callback name
++        fallback_port = getattr(self.server, "server_port", 18080)
++        host = self.headers.get("Host") or f"127.0.0.1:{fallback_port}"
++        if self.path.startswith("/status"):
++            self._json(200, {"ok": True, "method": "GET", "path": self.path, "fixture": "tallow-examples"})
++            return
++        if self.path.startswith("/api/products"):
++            self._json(200, {"products": [{**p, "url": f"http://{host}{p['url']}"} for p in PRODUCTS]})
++            return
++        if self.path.startswith("/products"):
++            self._send(200, product_html(host).encode("utf-8"), "text/html; charset=utf-8")
++            return
++        if self.path == "/robots.txt":
++            self._send(200, b"User-agent: *\nAllow: /\n", "text/plain")
++            return
++        if self.path.startswith("/challenge"):
++            self._send(200, b"<html><title>Manual gate fixture</title><body>challenge fixture</body></html>", "text/html; charset=utf-8")
++            return
++        self._json(404, {"ok": False, "error": "not_found", "path": self.path})
++
++    def do_POST(self) -> None:  # noqa: N802 - stdlib callback name
++        length = int(self.headers.get("Content-Length") or "0")
++        raw = self.rfile.read(length) if length else b""
++        try:
++            request_json: Any = json.loads(raw.decode("utf-8")) if raw else None
++        except json.JSONDecodeError:
++            request_json = None
++        if self.path.startswith("/graphql"):
++            self._json(
++                200,
++                {
++                    "data": {"products": [{"name": p["name"]} for p in PRODUCTS]},
++                    "fixture": "tallow-examples",
++                    "received_query": bool(isinstance(request_json, dict) and request_json.get("query")),
++                },
++            )
++            return
++        self._json(404, {"ok": False, "error": "not_found", "path": self.path})
++
++
++def main() -> int:
++    parser = argparse.ArgumentParser(description="Run the loopback fixture server for Tallow examples")
++    parser.add_argument("--port", type=int, default=18080, help="Loopback port; use 0 to allocate a free port")
++    args = parser.parse_args()
++    httpd = ThreadingHTTPServer(("127.0.0.1", args.port), FixtureHandler)
++    url = f"http://127.0.0.1:{httpd.server_port}"
++    print(f"tallow examples mock server listening on {url}", flush=True)
++    try:
++        httpd.serve_forever()
++    except KeyboardInterrupt:
++        pass
++    finally:
++        httpd.server_close()
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/examples/public_source_get_batch.README.md b/examples/public_source_get_batch.README.md
+new file mode 100644
+index 0000000..175462a
+--- /dev/null
++++ b/examples/public_source_get_batch.README.md
+@@ -0,0 +1,49 @@
++# public_source_get_batch.tl
++
++Release-quality local fixture example for `http.batch` over public-source-style GET targets.
++
++## Command
++
++Terminal 1:
++
++```bash
++python3 examples/fixtures/mock_server.py --port 18080
++```
++
++Terminal 2:
++
++```bash
++./target/debug/tallow run examples/public_source_get_batch.tl
++```
++
++For the card verification check only:
++
++```bash
++./target/debug/tallow check examples/public_source_get_batch.tl
++```
++
++## Expected output
++
++```text
++public_source_get_batch planned=2
++public_source_get_batch responses=2
++```
++
++The check command should print:
++
++```text
++check passed: 2 items, 0 warning(s)
++```
++
++## Fixtures
++
++- `examples/fixtures/mock_server.py` binds `127.0.0.1` and serves `/status` and `/api/products`.
++- The TL file intentionally targets `http://127.0.0.1:18080/...` only.
++
++## Non-claims
++
++- No public internet access.
++- No secrets or vault resolution.
++- No browser fallback or browser artifacts.
++- No production/live compliance gate claim.
++- No benchmark/performance claim.
+diff --git a/examples/public_source_get_batch.tl b/examples/public_source_get_batch.tl
+new file mode 100644
+index 0000000..c640104
+--- /dev/null
++++ b/examples/public_source_get_batch.tl
+@@ -0,0 +1,24 @@
++// Release-quality local example: public-source GET batch.
++// Runs only against the loopback fixture server documented in examples/README.md.
++// Non-claims: no public internet, no secrets, no browser fallback, no production compliance.
++
++import tallow.http
++
++@cra_class(.class_i)
++@legal(basis: .public_data, purpose: "local fixture public-source GET batch example", personal_data: false, robots_txt: .respect)
++fn main() {
++    let target_urls = [
++        "http://127.0.0.1:18080/status?case=batch-a",
++        "http://127.0.0.1:18080/api/products"
++    ]
++
++    let headers = {
++        "Accept": "application/json",
++        "User-Agent": "TallowExamples/1.0 local-fixture"
++    }
++
++    let l1_concurrency = 2
++    let responses = http.batch(target_urls, l1_concurrency, headers)
++    print("public_source_get_batch planned=" + target_urls.len.to_string())
++    print("public_source_get_batch responses=" + responses.len.to_string())
++}
+diff --git a/examples/request_plan_get_only/README.md b/examples/request_plan_get_only/README.md
+new file mode 100644
+index 0000000..1a9800a
+--- /dev/null
++++ b/examples/request_plan_get_only/README.md
+@@ -0,0 +1,48 @@
++# request_plan_get_only
++
++Release-quality request-plan example for local/mock GET-only execution.
++
++## Command
++
++Terminal 1:
++
++```bash
++python3 examples/fixtures/mock_server.py --port 18080
++```
++
++Terminal 2:
++
++```bash
++rm -rf /tmp/tallow-examples/get-only
++python3 -B scripts/run_tallow_request_plan.py \
++  --plan examples/request_plan_get_only/request-plan.v1.json \
++  --report-path /tmp/tallow-examples/get-only/execution_report.json \
++  --output-dir /tmp/tallow-examples/get-only \
++  --mock-base-url http://127.0.0.1:18080 \
++  --timeout-seconds 5
++python3 - <<'PY'
++import json
++r = json.load(open('/tmp/tallow-examples/get-only/execution_report.json'))
++print({k: r['summary'][k] for k in ('planned', 'executed', 'succeeded', 'failed', 'blocked', 'unsupported')})
++PY
++```
++
++## Expected output
++
++```text
++request plan execution report written: /tmp/tallow-examples/get-only/execution_report.json
++{'planned': 2, 'executed': 2, 'succeeded': 2, 'failed': 0, 'blocked': 0, 'unsupported': 0}
++```
++
++## Fixtures
++
++- `examples/fixtures/mock_server.py` serves local JSON for `/status` and `/api/products`.
++- `target-manifest.v2.json` documents the public-source-style source policy.
++- `request-plan.v1.json` uses external-looking `https://example.invalid/...` URLs that are rewritten to loopback by `--mock-base-url`.
++
++## Non-claims
++
++- No public internet access; all I/O is loopback.
++- No secrets, cookies, auth headers, or vault resolution.
++- No browser fallback.
++- No live/external scraping or production compliance gate claim.
+diff --git a/examples/request_plan_get_only/request-plan.v1.json b/examples/request_plan_get_only/request-plan.v1.json
+new file mode 100644
+index 0000000..4b1a89e
+--- /dev/null
++++ b/examples/request_plan_get_only/request-plan.v1.json
+@@ -0,0 +1,85 @@
++{
++  "schema_version": "tallow.request_plan.v1",
++  "manifest_id": "example-request-plan-get-only-local-fixture",
++  "request_count": 2,
++  "requests": [
++    {
++      "index": 0,
++      "target_id": "fixture_status",
++      "url": "https://example.invalid/status?case=get-only",
++      "method": "GET",
++      "headers": {
++        "Accept": "application/json",
++        "User-Agent": "TallowExamples/1.0 local-fixture",
++        "X-Example": "get-only-status"
++      },
++      "browser_fallback": {
++        "mode": "never"
++      },
++      "artifact_policy": {
++        "capture_body": "redacted",
++        "response_snippet_bytes": 512,
++        "screenshots": "never",
++        "har": "never",
++        "dom": "never"
++      },
++      "compliance": {
++        "source_authority": "local_fixture_public_web",
++        "purpose": "release_example_request_plan_get_only",
++        "legal_basis": "legitimate_interest",
++        "pii_policy": "no_pii_expected",
++        "retention_days": 1,
++        "robots_mode": "strict",
++        "requires_approval": false
++      }
++    },
++    {
++      "index": 1,
++      "target_id": "fixture_products_json",
++      "url": "https://example.invalid/api/products",
++      "method": "GET",
++      "headers": {
++        "Accept": "application/json",
++        "User-Agent": "TallowExamples/1.0 local-fixture",
++        "X-Example": "get-only-products"
++      },
++      "browser_fallback": {
++        "mode": "never"
++      },
++      "artifact_policy": {
++        "capture_body": "redacted",
++        "response_snippet_bytes": 512,
++        "screenshots": "never",
++        "har": "never",
++        "dom": "never"
++      },
++      "compliance": {
++        "source_authority": "local_fixture_public_web",
++        "purpose": "release_example_request_plan_get_only",
++        "legal_basis": "legitimate_interest",
++        "pii_policy": "no_pii_expected",
++        "retention_days": 1,
++        "robots_mode": "strict",
++        "requires_approval": false
++      }
++    }
++  ],
++  "legacy_http_batch": {
++    "compatible": false,
++    "blocked_reasons": [
++      "fixture_status: per-target headers cannot be represented in legacy http.batch TL",
++      "fixture_status: artifact_policy cannot be represented in legacy http.batch TL",
++      "fixture_products_json: per-target headers cannot be represented in legacy http.batch TL",
++      "fixture_products_json: artifact_policy cannot be represented in legacy http.batch TL"
++    ],
++    "headers": {
++      "Accept": "application/json",
++      "User-Agent": "TallowExamples/1.0 local-fixture"
++    },
++    "target_urls": [
++      "https://example.invalid/status?case=get-only",
++      "https://example.invalid/api/products"
++    ]
++  },
++  "status_boundary": "Release example: local/mock request-plan GET execution only. External network, secrets, browser fallback, and production compliance are not claimed."
++}
+diff --git a/examples/request_plan_get_only/target-manifest.v2.json b/examples/request_plan_get_only/target-manifest.v2.json
+new file mode 100644
+index 0000000..299036b
+--- /dev/null
++++ b/examples/request_plan_get_only/target-manifest.v2.json
+@@ -0,0 +1,81 @@
++{
++  "schema_version": "tallow.target_manifest.v2",
++  "manifest_id": "example-request-plan-get-only-local-fixture",
++  "defaults": {
++    "headers": {
++      "Accept": "application/json",
++      "User-Agent": "TallowExamples/1.0 local-fixture"
++    },
++    "browser_fallback": {
++      "mode": "never"
++    },
++    "artifact_policy": {
++      "capture_body": "redacted",
++      "response_snippet_bytes": 512,
++      "screenshots": "never",
++      "har": "never",
++      "dom": "never"
++    }
++  },
++  "targets": [
++    {
++      "id": "fixture_status",
++      "url": "https://example.invalid/status?case=get-only",
++      "method": "GET",
++      "headers": {
++        "X-Example": "get-only-status"
++      },
++      "compliance": {
++        "source_authority": "local_fixture_public_web",
++        "purpose": "release_example_request_plan_get_only",
++        "legal_basis": "legitimate_interest",
++        "pii_policy": "no_pii_expected",
++        "retention_days": 1,
++        "robots_mode": "strict",
++        "requires_approval": false
++      }
++    },
++    {
++      "id": "fixture_products_json",
++      "url": "https://example.invalid/api/products",
++      "method": "GET",
++      "headers": {
++        "X-Example": "get-only-products"
++      },
++      "compliance": {
++        "source_authority": "local_fixture_public_web",
++        "purpose": "release_example_request_plan_get_only",
++        "legal_basis": "legitimate_interest",
++        "pii_policy": "no_pii_expected",
++        "retention_days": 1,
++        "robots_mode": "strict",
++        "requires_approval": false
++      }
++    }
++  ],
++  "policy": {
++    "allowlist": {
++      "domains": [
++        "example.invalid"
++      ],
++      "url_patterns": [
++        "https://example.invalid/*"
++      ]
++    },
++    "denylist": {
++      "domains": [],
++      "url_patterns": []
++    },
++    "robots": {
++      "mode": "strict"
++    },
++    "rate_limits": {
++      "per_domain": {
++        "example.invalid": {
++          "requests_per_minute": 60,
++          "concurrent": 1
++        }
++      }
++    }
++  }
++}
+diff --git a/examples/request_plan_post_graphql/README.md b/examples/request_plan_post_graphql/README.md
+new file mode 100644
+index 0000000..27a1036
+--- /dev/null
++++ b/examples/request_plan_post_graphql/README.md
+@@ -0,0 +1,50 @@
++# request_plan_post_graphql
++
++Release-quality request-plan example for local/mock POST GraphQL query execution.
++
++## Command
++
++Terminal 1:
++
++```bash
++python3 examples/fixtures/mock_server.py --port 18080
++```
++
++Terminal 2:
++
++```bash
++rm -rf /tmp/tallow-examples/post-graphql
++python3 -B scripts/run_tallow_request_plan.py \
++  --plan examples/request_plan_post_graphql/request-plan.v1.json \
++  --report-path /tmp/tallow-examples/post-graphql/execution_report.json \
++  --output-dir /tmp/tallow-examples/post-graphql \
++  --mock-base-url http://127.0.0.1:18080 \
++  --timeout-seconds 5
++python3 - <<'PY'
++import json
++r = json.load(open('/tmp/tallow-examples/post-graphql/execution_report.json'))
++print({k: r['summary'][k] for k in ('planned', 'executed', 'succeeded', 'failed', 'blocked', 'unsupported')})
++print(r['requests'][0]['method'], r['requests'][0]['graphql']['operation_name'])
++PY
++```
++
++## Expected output
++
++```text
++request plan execution report written: /tmp/tallow-examples/post-graphql/execution_report.json
++{'planned': 1, 'executed': 1, 'succeeded': 1, 'failed': 0, 'blocked': 0, 'unsupported': 0}
++POST Products
++```
++
++## Fixtures
++
++- `examples/fixtures/mock_server.py` accepts `POST /graphql` and returns deterministic product data.
++- The body uses `kind=json` with inline `body.value.query`; no `query_ref` resolver is used.
++
++## Non-claims
++
++- No public internet access; all I/O is loopback.
++- No GraphQL mutations or persisted-query/query-ref resolver support claim.
++- No secrets or vault resolution.
++- No browser fallback.
++- No live/external scraping or production compliance gate claim.
+diff --git a/examples/request_plan_post_graphql/request-plan.v1.json b/examples/request_plan_post_graphql/request-plan.v1.json
+new file mode 100644
+index 0000000..a3fed22
+--- /dev/null
++++ b/examples/request_plan_post_graphql/request-plan.v1.json
+@@ -0,0 +1,72 @@
++{
++  "schema_version": "tallow.request_plan.v1",
++  "manifest_id": "example-request-plan-post-graphql-local-fixture",
++  "request_count": 1,
++  "requests": [
++    {
++      "index": 0,
++      "target_id": "fixture_graphql_products",
++      "url": "https://example.invalid/graphql",
++      "method": "POST",
++      "headers": {
++        "Accept": "application/json",
++        "Content-Type": "application/json",
++        "User-Agent": "TallowExamples/1.0 local-fixture"
++      },
++      "body": {
++        "kind": "json",
++        "content_type": "application/json",
++        "redaction": "hash",
++        "value": {
++          "query": "query Products($limit:Int!){ products(limit:$limit){ name } }",
++          "variables": {
++            "limit": 2
++          }
++        }
++      },
++      "graphql": {
++        "operation_type": "query",
++        "operation_name": "Products",
++        "variables": {
++          "limit": 2
++        }
++      },
++      "browser_fallback": {
++        "mode": "never"
++      },
++      "artifact_policy": {
++        "capture_body": "redacted",
++        "response_snippet_bytes": 512,
++        "screenshots": "never",
++        "har": "never",
++        "dom": "never"
++      },
++      "compliance": {
++        "source_authority": "local_fixture_public_web",
++        "purpose": "release_example_request_plan_post_graphql",
++        "legal_basis": "legitimate_interest",
++        "pii_policy": "no_pii_expected",
++        "retention_days": 1,
++        "robots_mode": "strict",
++        "requires_approval": false
++      }
++    }
++  ],
++  "legacy_http_batch": {
++    "compatible": false,
++    "blocked_reasons": [
++      "fixture_graphql_products: method POST cannot be represented in legacy http.batch TL",
++      "fixture_graphql_products: body cannot be represented in legacy http.batch TL",
++      "fixture_graphql_products: graphql metadata cannot be represented in legacy http.batch TL",
++      "fixture_graphql_products: artifact_policy cannot be represented in legacy http.batch TL"
++    ],
++    "headers": {
++      "Accept": "application/json",
++      "User-Agent": "TallowExamples/1.0 local-fixture"
++    },
++    "target_urls": [
++      "https://example.invalid/graphql"
++    ]
++  },
++  "status_boundary": "Release example: local/mock POST GraphQL query execution only. GraphQL mutations, query_ref resolution, external network, secrets, browser fallback, and production compliance are not claimed."
++}
+diff --git a/tests/test_examples.py b/tests/test_examples.py
+new file mode 100644
+index 0000000..c813fc6
+--- /dev/null
++++ b/tests/test_examples.py
+@@ -0,0 +1,161 @@
++#!/usr/bin/env python3
++"""Release-quality example smoke tests.
++
++These tests are local/loopback only. They do not contact public internet, read
++secrets, launch a browser, or perform live scraping.
++"""
++from __future__ import annotations
++
++import json
++import os
++import re
++import subprocess
++import sys
++import tempfile
++import unittest
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++RUNNER = ROOT / "scripts" / "run_tallow_request_plan.py"
++MOCK_SERVER = ROOT / "examples" / "fixtures" / "mock_server.py"
++TALLOW_BIN = Path(os.environ.get("TALLOW_BIN", ROOT / "target" / "debug" / "tallow"))
++
++
++class LoopbackFixture:
++    def __enter__(self) -> "LoopbackFixture":
++        self.proc = subprocess.Popen(
++            [sys.executable, str(MOCK_SERVER), "--port", "0"],
++            cwd=ROOT,
++            text=True,
++            stdout=subprocess.PIPE,
++            stderr=subprocess.PIPE,
++        )
++        assert self.proc.stdout is not None
++        line = self.proc.stdout.readline().strip()
++        match = re.search(r"http://127\.0\.0\.1:\d+", line)
++        if not match:
++            self.proc.terminate()
++            stderr = self.proc.stderr.read() if self.proc.stderr else ""
++            raise AssertionError(f"fixture did not report URL; stdout={line!r} stderr={stderr!r}")
++        self.base_url = match.group(0)
++        return self
++
++    def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
++        self.proc.terminate()
++        try:
++            self.proc.wait(timeout=5)
++        except subprocess.TimeoutExpired:
++            self.proc.kill()
++            self.proc.wait(timeout=5)
++        if self.proc.stdout is not None:
++            self.proc.stdout.close()
++        if self.proc.stderr is not None:
++            self.proc.stderr.close()
++
++
++class ReleaseExamplesTests(unittest.TestCase):
++    def run_plan(self, example_dir: str, base_url: str, output_dir: Path, *, expect_code: int = 0) -> dict:
++        report = output_dir / "execution_report.json"
++        proc = subprocess.run(
++            [
++                sys.executable,
++                "-B",
++                str(RUNNER),
++                "--plan",
++                str(ROOT / "examples" / example_dir / "request-plan.v1.json"),
++                "--report-path",
++                str(report),
++                "--output-dir",
++                str(output_dir),
++                "--mock-base-url",
++                base_url,
++                "--timeout-seconds",
++                "5",
++            ],
++            cwd=ROOT,
++            text=True,
++            stdout=subprocess.PIPE,
++            stderr=subprocess.PIPE,
++            check=False,
++            timeout=10,
++        )
++        self.assertEqual(proc.returncode, expect_code, proc.stdout + proc.stderr)
++        self.assertTrue(report.exists(), proc.stdout + proc.stderr)
++        return json.loads(report.read_text(encoding="utf-8"))
++
++    def test_public_source_get_batch_typechecks_without_warnings(self) -> None:
++        if not TALLOW_BIN.exists():
++            self.skipTest(f"missing tallow binary: {TALLOW_BIN}")
++        proc = subprocess.run(
++            [str(TALLOW_BIN), "check", "examples/public_source_get_batch.tl"],
++            cwd=ROOT,
++            text=True,
++            stdout=subprocess.PIPE,
++            stderr=subprocess.PIPE,
++            check=False,
++            timeout=10,
++        )
++        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
++        self.assertIn("check passed", proc.stdout)
++        self.assertIn("0 warning", proc.stdout)
++
++    def test_request_plan_get_only_runs_against_loopback_fixture(self) -> None:
++        with tempfile.TemporaryDirectory() as td, LoopbackFixture() as fixture:
++            report = self.run_plan("request_plan_get_only", fixture.base_url, Path(td) / "get-only")
++        self.assertTrue(report["passed"])
++        self.assertEqual(report["summary"]["planned"], 2)
++        self.assertEqual(report["summary"]["executed"], 2)
++        self.assertEqual(report["summary"]["succeeded"], 2)
++        self.assertFalse(report["non_claims"]["live_external_scraping"])
++        self.assertFalse(report["non_claims"]["vault_secret_resolution"])
++
++    def test_request_plan_post_graphql_preserves_post_body_semantics(self) -> None:
++        with tempfile.TemporaryDirectory() as td, LoopbackFixture() as fixture:
++            report = self.run_plan("request_plan_post_graphql", fixture.base_url, Path(td) / "post-graphql")
++        self.assertTrue(report["passed"])
++        self.assertEqual(report["summary"]["planned"], 1)
++        self.assertEqual(report["summary"]["executed"], 1)
++        self.assertEqual(report["summary"]["succeeded"], 1)
++        request = report["requests"][0]
++        self.assertEqual(request["method"], "POST")
++        self.assertTrue(request["is_graphql"])
++        self.assertEqual(request["graphql"]["operation_name"], "Products")
++
++    def test_extraction_schema_html_writes_rows(self) -> None:
++        with tempfile.TemporaryDirectory() as td, LoopbackFixture() as fixture:
++            output_dir = Path(td) / "extraction"
++            report = self.run_plan("extraction_schema_html", fixture.base_url, output_dir)
++            rows_path = output_dir / "extraction" / "rows.jsonl"
++            rows = [json.loads(line) for line in rows_path.read_text(encoding="utf-8").splitlines() if line]
++        self.assertTrue(report["passed"])
++        self.assertEqual(report["summary"]["extraction_rows"], 2)
++        self.assertEqual(report["summary"]["extraction_quarantined"], 0)
++        self.assertEqual([row["fields"]["name"]["value"] for row in rows], ["Local Mock Granola", "Fixture Coffee"])
++
++    def test_browser_fallback_manual_gate_fails_closed_before_fetch(self) -> None:
++        with tempfile.TemporaryDirectory() as td, LoopbackFixture() as fixture:
++            report = self.run_plan("browser_fallback_manual_gate", fixture.base_url, Path(td) / "browser-gate", expect_code=2)
++        self.assertFalse(report.get("passed", False))
++        self.assertEqual(report["summary"]["executed"], 0)
++        self.assertEqual(report["summary"]["blocked"], 1)
++        self.assertEqual(report["summary"]["unsupported"], 1)
++        self.assertEqual(report["unsupported"][0]["code"], "live_browser_fallback_not_enabled")
++        self.assertFalse(report["non_claims"]["browser_execution"])
++
++    def test_each_example_readme_contains_command_expected_output_and_non_claims(self) -> None:
++        readmes = [
++            ROOT / "examples" / "public_source_get_batch.README.md",
++            ROOT / "examples" / "request_plan_get_only" / "README.md",
++            ROOT / "examples" / "request_plan_post_graphql" / "README.md",
++            ROOT / "examples" / "extraction_schema_html" / "README.md",
++            ROOT / "examples" / "browser_fallback_manual_gate" / "README.md",
++        ]
++        for readme in readmes:
++            text = readme.read_text(encoding="utf-8")
++            self.assertIn("## Command", text, str(readme))
++            self.assertIn("## Expected output", text, str(readme))
++            self.assertIn("## Non-claims", text, str(readme))
++
++
++if __name__ == "__main__":
++    unittest.main()

@@ -1,0 +1,5 @@
+﻿"class_key","pilot_domains","pilot_share_pct","planned_route_transport","planned_route_transport_name","planned_route_budget","benchmark_transports","avg_urls_per_min","avg_records_per_min","avg_cost_per_1m_valid_records_usd","avg_success_rate","avg_completeness"
+"cheap","156","78","T1","api_http","cheap","T1,T2",,,,"0","0"
+"standard","32","16","T2","static_http","standard","T3",,,,"0","0"
+"expensive","12","6","T3","rendered_http","expensive","T4",,,,"0","0"
+"unclassified","0","0","T2","static_http","standard","",,,,,

@@ -536,6 +536,37 @@ impl ProxyPool {
 // Background Health Checker
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// Build the RFC 7617 `Basic` credential value (`Basic base64(user:pass)`)
+/// used for HTTP-proxy authentication, or `None` when the proxy carries no
+/// credentials. The same `user:pass` pair is used for the RFC 1929 SOCKS5
+/// username/password handshake.
+fn basic_auth_value(username: Option<&str>, password: Option<&str>) -> Option<String> {
+    match (username, password) {
+        (Some(u), Some(p)) => {
+            use base64::Engine as _;
+            let creds = format!("{u}:{p}");
+            Some(format!(
+                "Basic {}",
+                base64::engine::general_purpose::STANDARD.encode(creds.as_bytes())
+            ))
+        }
+        _ => None,
+    }
+}
+
+/// The full CRLF-terminated `Proxy-Authorization` header line to send to an
+/// HTTP proxy, or an empty string when the proxy needs no credentials.
+///
+/// The trailing CRLF is required: the caller appends the next header
+/// (`Connection: close`) directly after this string, so without it the two
+/// headers would be glued onto one line and the request would be malformed.
+fn proxy_auth_header_line(basic_auth: &Option<String>) -> String {
+    match basic_auth {
+        Some(a) => format!("Proxy-Authorization: {a}\r\n"),
+        None => String::new(),
+    }
+}
+
 /// Check a single proxy by making a lightweight HTTP request through it.
 ///
 /// For SOCKS5 proxies, connects via SOCKS5 handshake then sends HTTP.
@@ -553,17 +584,7 @@ async fn check_proxy_health(
     let timeout = Duration::from_secs(10);
 
     // Basic auth header for HTTP proxies, and RFC 1929 credentials for SOCKS5.
-    let basic_auth: Option<String> = match (username, password) {
-        (Some(u), Some(p)) => {
-            use base64::Engine as _;
-            let creds = format!("{u}:{p}");
-            Some(format!(
-                "Basic {}",
-                base64::engine::general_purpose::STANDARD.encode(creds.as_bytes())
-            ))
-        }
-        _ => None,
-    };
+    let basic_auth: Option<String> = basic_auth_value(username, password);
 
     // Parse proxy URL: socks5h://host:port (remote DNS), socks5://host:port,
     // or http(s)://host:port. SOCKS5h resolves the target hostname remotely
@@ -671,10 +692,14 @@ async fn check_proxy_health(
     } else {
         // HTTP proxy: use CONNECT-style or plain GET
         let mut stream = stream;
-        let auth_header = match &basic_auth {
-            Some(a) => format!("Proxy-Authorization: {a}\r\n"),
-            None => String::new(),
-        };
+        // Send the REAL computed credentials (RFC 7617 Basic). A previous
+        // version of this line used a format string with no `{}` placeholder
+        // (`format!("Proxy-Authorization: ***")`), which put the literal
+        // `Proxy-Authorization: ***` on the wire — with no trailing CRLF the
+        // following `Connection:` header was glued onto the same line — so
+        // every authenticated HTTP proxy (IPRoyal/Oxylabs/BrightData style)
+        // failed the health check and got marked dead.
+        let auth_header = proxy_auth_header_line(&basic_auth);
         let http_req = format!(
             "GET http://httpbin.org/ip HTTP/1.1\r\nHost: httpbin.org\r\n{auth_header}Connection: close\r\n\r\n"
         );
@@ -1033,5 +1058,72 @@ mod tests {
         assert_eq!(chain[0], ProxyTier::Mobile);
         assert_eq!(chain[1], ProxyTier::Residential);
         assert_eq!(chain[5], ProxyTier::Direct);
+    }
+
+    #[test]
+    fn http_proxy_auth_header_emits_real_credentials() {
+        // Regression: the health-check HTTP request previously rendered the
+        // literal `Proxy-Authorization: ***` (a format string without a
+        // `{}` placeholder) with no trailing CRLF, so every authenticated
+        // HTTP proxy (IPRoyal/Oxylabs/BrightData style) failed the probe and
+        // was marked dead. The header must carry the real RFC 7617 Basic
+        // value and terminate its own line so the following `Connection:`
+        // header is not glued onto it.
+        let basic = basic_auth_value(Some("user"), Some("pass"));
+        assert_eq!(basic.as_deref(), Some("Basic dXNlcjpwYXNz"));
+
+        let line = proxy_auth_header_line(&basic);
+        assert_eq!(line, "Proxy-Authorization: Basic dXNlcjpwYXNz\r\n");
+        assert!(!line.contains("***"), "credentials must not be redacted");
+        assert!(line.ends_with("\r\n"), "header line must be CRLF-terminated");
+
+        // The wire request the health checker sends must parse as clean
+        // header lines (no glued headers).
+        let request = format!(
+            "GET http://httpbin.org/ip HTTP/1.1\r\nHost: httpbin.org\r\n{}Connection: close\r\n\r\n",
+            proxy_auth_header_line(&basic)
+        );
+        assert!(request.contains("Proxy-Authorization: Basic dXNlcjpwYXNz\r\n"));
+        assert!(request.contains("\r\nConnection: close\r\n"));
+        assert!(!request.contains("***Connection"));
+
+        // No credentials → no auth header line at all, request stays valid.
+        let none_line = proxy_auth_header_line(&None);
+        assert_eq!(none_line, "");
+        assert!(basic_auth_value(None, Some("x")).is_none());
+        assert!(basic_auth_value(Some("x"), None).is_none());
+        assert!(basic_auth_value(None, None).is_none());
+    }
+
+    #[test]
+    fn proxy_pool_failover_skips_dead_and_ban_listed() {
+        // After enough failures a proxy must be skipped for the domain that
+        // blocked it (banned_domains) and excluded once dead, with the pool
+        // failing over to a live entry of the same tier.
+        let mut pool = ProxyPool::new();
+        pool.add_list(&["socks5://10.0.0.1:1080", "socks5://10.0.0.2:1080"], ProxyTier::Residential);
+
+        // 10.0.0.1 fails for example.com only.
+        for _ in 0..3 {
+            pool.report_failure("socks5://10.0.0.1:1080", "example.com");
+        }
+        // Still alive overall, but ban-listed for example.com.
+        assert!(pool.health[0].alive);
+        assert!(pool.health[0].banned_domains.contains("example.com"));
+
+        let proxy = pool.get_proxy("example.com").unwrap();
+        assert_eq!(proxy.url, "socks5://10.0.0.2:1080", "banned proxy must be skipped");
+
+        // Different domain can still be routed to proxy 0.
+        let proxy2 = pool.get_proxy("other.org").unwrap();
+        assert!(proxy2.url == "socks5://10.0.0.1:1080" || proxy2.url == "socks5://10.0.0.2:1080");
+
+        // Kill proxy 0 outright (5 consecutive failures) → excluded everywhere.
+        for _ in 0..6 {
+            pool.report_failure("socks5://10.0.0.1:1080", "other.org");
+        }
+        assert!(!pool.health[0].alive);
+        let proxy3 = pool.get_proxy("third.net").unwrap();
+        assert_eq!(proxy3.url, "socks5://10.0.0.2:1080", "dead proxy must be excluded");
     }
 }

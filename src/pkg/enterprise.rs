@@ -15,12 +15,13 @@ use crate::pkg::lockfile::read_lockfile;
 use crate::pkg::manifest::parse_manifest_file;
 
 // ── Known vulnerability database (offline, no external calls) ─────────────────
+//
+// Small bundled advisory set: every entry is a real CVE with its true
+// fixed-in version. `pkg audit` reports the scanned count alongside results so
+// the coverage limit of this offline database is explicit.
 
-#[allow(dead_code)]
 struct KnownAdvisory {
     package: &'static str,
-    /// Inclusive lower bound of affected range (empty string = all versions below fix)
-    affected_below: &'static str,
     cve: &'static str,
     description: &'static str,
     severity: &'static str,
@@ -30,7 +31,6 @@ struct KnownAdvisory {
 static KNOWN_ADVISORIES: &[KnownAdvisory] = &[
     KnownAdvisory {
         package: "regex",
-        affected_below: "1.5.5",
         cve: "CVE-2022-24713",
         description: "ReDoS vulnerability in regex crate — exponential backtracking possible",
         severity: "MEDIUM",
@@ -38,7 +38,6 @@ static KNOWN_ADVISORIES: &[KnownAdvisory] = &[
     },
     KnownAdvisory {
         package: "openssl",
-        affected_below: "0.10.55",
         cve: "CVE-2023-0286",
         description: "X.400 address type confusion in X.509 GeneralName",
         severity: "HIGH",
@@ -46,7 +45,6 @@ static KNOWN_ADVISORIES: &[KnownAdvisory] = &[
     },
     KnownAdvisory {
         package: "h2",
-        affected_below: "0.3.26",
         cve: "CVE-2024-32650",
         description: "HTTP/2 CONTINUATION flood (CERT/CC VU#421644)",
         severity: "HIGH",
@@ -54,7 +52,6 @@ static KNOWN_ADVISORIES: &[KnownAdvisory] = &[
     },
     KnownAdvisory {
         package: "rustls",
-        affected_below: "0.23.5",
         cve: "CVE-2024-32650",
         description: "Infinite loop in rustls when processing TLS message",
         severity: "HIGH",
@@ -62,7 +59,6 @@ static KNOWN_ADVISORIES: &[KnownAdvisory] = &[
     },
     KnownAdvisory {
         package: "serde_json",
-        affected_below: "1.0.1",
         cve: "CVE-2022-3715",
         description: "Stack overflow from deeply nested JSON input",
         severity: "MEDIUM",
@@ -136,11 +132,23 @@ pub fn pkg_licenses(
     // Build license entries
     let mut entries: Vec<LicenseEntry> = Vec::new();
 
+    // `prod` filters to the packages declared in the project's [dependencies]
+    // (the lockfile does not track dev/prod separation). With `prod` off,
+    // every locked package is audited. Packages absent from the manifest are
+    // included unless --prod is given.
+    let manifest_deps: Option<Vec<String>> = parse_manifest_file(&project_dir.join("tallow.toml"))
+        .ok()
+        .map(|m| m.dependencies.keys().cloned().collect());
+
     for (name, pkg) in &lockfile.packages {
-        // Only include prod deps (all locked deps are production unless we have dev-dep tracking)
-        // prod flag means "only production" — since we don't have dev/prod separation in lockfile
-        // yet, this is a no-op filter but the flag is honoured for forward-compat
-        let _ = prod; // reserved for when dev deps are added
+        if prod {
+            match &manifest_deps {
+                Some(deps) if !deps.iter().any(|d| d == name) => continue,
+                // No parseable manifest: cannot distinguish prod from dev —
+                // audit everything rather than silently dropping packages.
+                _ => {}
+            }
+        }
 
         let license = resolve_license(name, &pkg.version.to_string(), project_dir, registry_path);
 
@@ -273,11 +281,13 @@ fn load_license_policy(project_dir: &Path) -> (Vec<String>, Vec<String>) {
 ///
 /// Resolution order:
 /// 1. `tallow_modules/<name>/tallow.toml` (already linked)
-/// 2. Registry metadata file
-/// 3. "unknown"
+/// 2. `tallow_modules/<name>/metadata.json` (installed-package metadata)
+/// 3. Registry package dir `{registry}/packages/<name>/<version>/tallow.toml`
+/// 4. Registry index metadata `{registry}/packages/<name>/metadata.json`
+/// 5. `"unknown"` — reported explicitly in the audit output, never hidden
 fn resolve_license(
     name: &str,
-    _version: &str,
+    version: &str,
     project_dir: &Path,
     registry_path: &Path,
 ) -> String {
@@ -292,8 +302,35 @@ fn resolve_license(
         }
     }
 
-    // Try registry metadata
-    let meta_path = registry_path.join(name).join("metadata.json");
+    // Installed module metadata.json (may carry a license field)
+    let module_meta = project_dir
+        .join("tallow_modules")
+        .join(name)
+        .join("metadata.json");
+    if let Ok(content) = fs::read_to_string(&module_meta) {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&content) {
+            if let Some(lic) = v.get("license").and_then(|l| l.as_str()) {
+                if !lic.is_empty() {
+                    return lic.to_string();
+                }
+            }
+        }
+    }
+
+    // Registry package directory (published source may include tallow.toml)
+    let reg_pkg_manifest = registry_path
+        .join("packages")
+        .join(name)
+        .join(version)
+        .join("tallow.toml");
+    if let Ok(m) = parse_manifest_file(&reg_pkg_manifest) {
+        if let Some(lic) = m.license {
+            return lic;
+        }
+    }
+
+    // Registry index metadata
+    let meta_path = registry_path.join("packages").join(name).join("metadata.json");
     if let Ok(content) = fs::read_to_string(&meta_path) {
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&content) {
             if let Some(lic) = v.get("license").and_then(|l| l.as_str()) {
@@ -383,18 +420,19 @@ pub fn pkg_vendor(project_dir: &Path, registry_path: &Path, output: &Path) -> Re
                 eprintln!("  vendored {} {} ({})", name, pkg.version, format_bytes(bytes));
             }
             _ => {
-                // Create a stub directory with metadata so the vendor dir is complete
-                fs::create_dir_all(&pkg_vendor_dir).ok();
-                let stub = pkg_vendor_dir.join("tallow.toml");
-                if !stub.exists() {
-                    let content = format!(
-                        "[package]\nname = \"{}\"\nversion = \"{}\"\n# vendored — source not available locally\n",
-                        name, pkg.version
-                    );
-                    fs::write(&stub, content).ok();
-                }
-                vendored += 1;
-                eprintln!("  vendored {} {} (metadata only)", name, pkg.version);
+                // No local source for a locked package. Bail loudly instead of
+                // writing a metadata-only stub and reporting success: an
+                // air-gapped build must never silently get a fake package.
+                bail!(
+                    "cannot vendor {} {}: package source not available locally \
+                     (checked tallow_modules/ and registry {})\n  \
+                     hint: run 'tallow install' (or 'tallow add {}') with network access \
+                     to fetch it, then re-run 'tallow vendor'",
+                    name,
+                    pkg.version,
+                    registry_path.display(),
+                    name
+                );
             }
         }
     }

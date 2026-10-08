@@ -194,49 +194,69 @@ impl Page {
         // `receiver_count() >= 1` for every subsequent event.
         let mut events = self.client.subscribe();
 
-        // Enable lifecycle events
-        self.client
+        // Enable lifecycle events. Best-effort: a lost or delayed response
+        // (wrapped transports, slow targets) must not block navigation —
+        // events still flow and the lifecycle wait below is the real gate.
+        if let Err(BrowserError::Timeout { .. }) = self
+            .client
             .send_command_with_session(
                 "Page.setLifecycleEventsEnabled",
                 Some(json!({"enabled": true})),
                 &self.session_id,
             )
-            .await?;
+            .await
+        {
+            // Timeout tolerated; navigation proceeds on the event stream.
+        }
 
-        // Enable network events so we can capture HTTP status codes
-        self.client
+        // Enable network events so we can capture HTTP status codes.
+        if let Err(BrowserError::Timeout { .. }) = self
+            .client
             .send_command_with_session("Network.enable", None, &self.session_id)
-            .await?;
+            .await
+        {
+            // Timeout tolerated; status_code stays None.
+        }
 
         // NOTE: `Runtime.enable` is intentionally NOT sent here. It is a strong
         // CDP-automation signal for anti-bot systems, and `Runtime.evaluate`
         // works without it (only `Runtime.*` event delivery requires enable).
         // Console capture opts in lazily via `Page::console_messages()`.
 
-        // Send navigation command
-        let result = self
+        // Send navigation command. The response is optional: some transports
+        // (wrapped sessions, proxies) may never deliver it even though the
+        // navigation proceeds. Fall back to observing navigation events to
+        // recover the frame id and completion.
+        let result = match self
             .client
             .send_command_with_session(
                 "Page.navigate",
                 Some(json!({"url": url})),
                 &self.session_id,
             )
-            .await?;
+            .await
+        {
+            Ok(r) => Some(r),
+            Err(BrowserError::Timeout { .. }) => None,
+            Err(e) => return Err(e),
+        };
 
         // Check for errorText in navigation response
-        if let Some(error_text) = result.get("errorText").and_then(|v| v.as_str()) {
-            if !error_text.is_empty() {
-                return Err(BrowserError::NavigationFailed(map_chrome_net_error(
-                    error_text,
-                )));
+        if let Some(result) = &result {
+            if let Some(error_text) = result.get("errorText").and_then(|v| v.as_str()) {
+                if !error_text.is_empty() {
+                    return Err(BrowserError::NavigationFailed(map_chrome_net_error(
+                        error_text,
+                    )));
+                }
             }
         }
 
-        let frame_id = result
-            .get("frameId")
-            .and_then(|v| v.as_str())
-            .unwrap_or(&self.frame_id)
-            .to_string();
+        let mut frame_id: Option<String> = result.and_then(|r| {
+            r.get("frameId")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+        });
 
         let target_event = wait_until.as_cdp_name();
 
@@ -248,6 +268,21 @@ impl Page {
         loop {
             match tokio::time::timeout_at(deadline, events.recv()).await {
                 Ok(Ok(evt)) => {
+                    // Recover the frame id from navigation events when the
+                    // Page.navigate response was missing (event fallback).
+                    if frame_id.is_none()
+                        && (evt.method == "Page.frameStartedNavigating"
+                            || evt.method == "Page.frameNavigated")
+                    {
+                        if let Some(ref params) = evt.params {
+                            if let Some(fid) =
+                                params.get("frameId").and_then(|v| v.as_str())
+                            {
+                                frame_id = Some(fid.to_string());
+                            }
+                        }
+                    }
+
                     // Capture HTTP status from the first Document-type
                     // responseReceived in the navigation frame.
                     if status_code.is_none()
@@ -258,8 +293,9 @@ impl Page {
                                 params.get("frameId").and_then(|v| v.as_str());
                             let resp_type =
                                 params.get("type").and_then(|v| v.as_str());
-                            if resp_frame == Some(&*frame_id)
-                                && resp_type == Some("Document")
+                            if resp_type == Some("Document")
+                                && (frame_id.is_none()
+                                    || resp_frame == frame_id.as_deref())
                             {
                                 status_code = params
                                     .get("response")
@@ -276,11 +312,14 @@ impl Page {
                             let event_frame =
                                 params.get("frameId").and_then(|v| v.as_str());
                             if event_name == Some(target_event)
-                                && event_frame == Some(&frame_id)
+                                && (frame_id.is_none()
+                                    || event_frame == frame_id.as_deref())
                             {
+                                let resolved_frame =
+                                    frame_id.unwrap_or_else(|| self.frame_id.clone());
                                 return Ok(NavigationResult {
                                     url: url.to_string(),
-                                    frame_id,
+                                    frame_id: resolved_frame,
                                     status_code,
                                 });
                             }
@@ -295,9 +334,11 @@ impl Page {
                     if soft_timeout {
                         // Return partial result — page loaded but lifecycle event never fired
                         // (e.g. Wordfence JS challenge spinner prevents DOMContentLoaded)
+                        let resolved_frame =
+                            frame_id.unwrap_or_else(|| self.frame_id.clone());
                         return Ok(NavigationResult {
                             url: url.to_string(),
-                            frame_id,
+                            frame_id: resolved_frame,
                             status_code,
                         });
                     }
@@ -1795,6 +1836,11 @@ impl Page {
     /// let result = page.stop_recording("output.mp4").await?;
     /// ```
     pub async fn start_recording(&self, config: RecordingConfig) -> Result<(), BrowserError> {
+        // Idempotent start: if a recording is already active, do not stack a
+        // second screencast (or re-apply the metrics override) on top of it.
+        if self.client.recording_status().await.0 {
+            return Ok(());
+        }
         // 1. Set viewport to requested resolution
         self.client
             .send_command_with_session(
@@ -1840,6 +1886,11 @@ impl Page {
 
     /// Stop recording and encode the captured frames to `output_path`.
     ///
+    /// Always emits `Emulation.clearDeviceMetricsOverride` after stopping the
+    /// screencast (symmetric with [`start_recording`], which applies
+    /// `Emulation.setDeviceMetricsOverride`), so the page never stays pinned
+    /// at the recording viewport — even when zero frames were captured.
+    ///
     /// Encoding strategy (tried in order):
     /// 1. **ffmpeg** — produces MP4/WebM if ffmpeg is on PATH.
     /// 2. **AVI MJPEG** — pure-Rust, no external deps; produces `.avi`.
@@ -1859,7 +1910,22 @@ impl Page {
             .send_command_with_session("Page.stopScreencast", None, &self.session_id)
             .await;
 
-        // 2. Collect frames and elapsed time
+        // 2. Clear the device-metrics override that start_recording applied,
+        //    restoring the page's normal viewport. This must fire on EVERY
+        //    stop path — including the empty-recording error below — so a
+        //    page is never left pinned at the recording resolution. Symmetric
+        //    with Emulation.setDeviceMetricsOverride and idempotent: a second
+        //    clear is a no-op in the browser.
+        let _ = self
+            .client
+            .send_command_with_session(
+                "Emulation.clearDeviceMetricsOverride",
+                None,
+                &self.session_id,
+            )
+            .await;
+
+        // 3. Collect frames and elapsed time
         let (frames, elapsed_secs) = self.client.mark_recording_stop().await;
         let frame_count = frames.len();
         let resolution = format!("{}x{}", config.width, config.height);
@@ -1870,7 +1936,7 @@ impl Page {
             ));
         }
 
-        // 3. Encode
+        // 4. Encode
         let (encoding, file_size) =
             encode_frames(&frames, config, output_path).map_err(|e| {
                 BrowserError::ActionFailed(format!("stop_recording: encoding failed: {e}"))
@@ -3392,4 +3458,72 @@ mod tests {
         assert_eq!(frames[1].id, "IFRAME1");
         assert_eq!(frames[1].parent_id.as_deref(), Some("MAIN"));
     }
+    // -----------------------------------------------------------------------
+    // Recording: start/stop symmetry (B5)
+    // -----------------------------------------------------------------------
+
+    /// `stop_recording` must emit `Emulation.clearDeviceMetricsOverride`
+    /// (symmetric with the `Emulation.setDeviceMetricsOverride` that
+    /// `start_recording` applies), the clear must arrive AFTER
+    /// `Page.stopScreencast`, and a repeated `start_recording` must be a
+    /// no-op. Asserted against a mock CDP peer over a real OS pipe — no
+    /// network, no live browser.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_stop_recording_clears_device_metrics_override() {
+        use crate::browser::cdp::pipe_test_peer::{loopback_client, wait_for_observed};
+
+        let (client, observed) = loopback_client().await;
+        let page = Page::from_cdp(client, "sess-b5".to_string(), None, None);
+        let config = RecordingConfig {
+            width: 1280,
+            height: 720,
+            ..RecordingConfig::default()
+        };
+
+        page.start_recording(config.clone())
+            .await
+            .expect("start_recording should succeed against the mock peer");
+
+        // Idempotent start: second call adds no further commands.
+        page.start_recording(config.clone())
+            .await
+            .expect("second start_recording must be an idempotent no-op");
+
+        // The mock peer never pushes screencastFrame events, so zero frames
+        // are captured and stop_recording errors out — but the metrics clear
+        // must still have been emitted before that error path returns.
+        let result = page.stop_recording("/tmp/tallow-b5-out.mp4", &config).await;
+        assert!(result.is_err(), "zero-frame stop should report no frames captured");
+
+        let methods = wait_for_observed(&observed, 5, Duration::from_secs(5));
+        assert_eq!(
+            methods.first().map(String::as_str),
+            Some("Emulation.setDeviceMetricsOverride"),
+            "start must apply the metrics override first: {methods:?}"
+        );
+        let stop = methods
+            .iter()
+            .position(|m| m == "Page.stopScreencast")
+            .expect("stop_recording must emit Page.stopScreencast");
+        let clear = methods
+            .iter()
+            .position(|m| m == "Emulation.clearDeviceMetricsOverride")
+            .expect("stop_recording must emit Emulation.clearDeviceMetricsOverride");
+        assert!(
+            stop < clear,
+            "clearDeviceMetricsOverride must follow stopScreencast: {methods:?}"
+        );
+        let sets = methods
+            .iter()
+            .filter(|m| *m == "Emulation.setDeviceMetricsOverride")
+            .count();
+        let clears = methods
+            .iter()
+            .filter(|m| *m == "Emulation.clearDeviceMetricsOverride")
+            .count();
+        assert_eq!(sets, 1, "idempotent start must apply metrics exactly once: {methods:?}");
+        assert_eq!(clears, 1, "exactly one clear expected after one stop: {methods:?}");
+    }
 }
+

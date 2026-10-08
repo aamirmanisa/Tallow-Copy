@@ -11,7 +11,7 @@
 use super::StdlibResult;
 use crate::interp::{type_name, Value};
 
-use std::sync::Mutex;
+
 use std::time::{Duration, Instant};
 
 /// Token bucket rate limiter

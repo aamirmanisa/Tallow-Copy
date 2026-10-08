@@ -98,7 +98,8 @@ type ResponseMap = Arc<Mutex<std::collections::HashMap<u64, oneshot::Sender<CdpR
 pub enum CdpWriter {
     /// WebSocket transport — wraps the tungstenite split-sink.
     WebSocket(WsSink),
-    /// Pipe transport (Unix only) — newline-delimited JSON over an async file descriptor.
+    /// Pipe transport (Unix only) — NUL-terminated CDP JSON over an async
+    /// file descriptor (Chromium's ASCIIZ `--remote-debugging-pipe` framing).
     #[cfg(unix)]
     Pipe(tokio::io::BufWriter<tokio::fs::File>),
 }
@@ -130,6 +131,63 @@ impl CdpWriter {
             }
         }
     }
+}
+
+
+/// Incremental decoder for Chromium's NUL-terminated CDP pipe frames
+/// (ASCIIZ mode of `--remote-debugging-pipe`).
+///
+/// Feed raw bytes as they arrive from the pipe; complete frames (JSON text
+/// followed by a NUL byte) are returned as strings. Partial frames are held
+/// until their terminator arrives.
+#[cfg(unix)]
+#[derive(Default)]
+pub(crate) struct PipeFrameDecoder {
+    buf: Vec<u8>,
+}
+
+#[cfg(unix)]
+impl PipeFrameDecoder {
+    /// Create an empty decoder.
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    /// Feed a chunk of raw pipe bytes; returns all complete frames decoded so
+    /// far (each without its trailing NUL terminator).
+    pub(crate) fn push(&mut self, bytes: &[u8]) -> Vec<String> {
+        self.buf.extend_from_slice(bytes);
+        let mut out = Vec::new();
+        let mut start = 0usize;
+        for i in 0..self.buf.len() {
+            if self.buf[i] == 0 {
+                if i > start {
+                    out.push(String::from_utf8_lossy(&self.buf[start..i]).into_owned());
+                }
+                start = i + 1;
+            }
+        }
+        if start > 0 {
+            self.buf.drain(..start);
+        }
+        out
+    }
+
+    /// Drop any trailing partial frame. Call at EOF — the peer died before
+    /// terminating its last message, so it can never be a valid frame.
+    pub(crate) fn finish(self) {}
+}
+
+/// Encode one CDP JSON message as a pipe frame: message bytes + NUL.
+///
+/// The live write path (`CdpWriter::Pipe::send_message`) writes the bytes and
+/// terminator separately to avoid the copy; this helper exists for framing
+/// tests and any future buffered writer.
+#[cfg(all(test, unix))]
+pub(crate) fn encode_pipe_frame(msg: &str) -> Vec<u8> {
+    let mut frame = msg.as_bytes().to_vec();
+    frame.push(0);
+    frame
 }
 
 /// CDP WebSocket client for communicating with a Chromium browser.
@@ -271,7 +329,7 @@ impl CdpClient {
         recording_max_frames: Arc<std::sync::atomic::AtomicUsize>,
     ) {
         // Monotonically increasing command ID for acks sent from the read loop.
-        let ack_id = Arc::new(AtomicU64::new(10_000_000));
+        let ack_id = AtomicU64::new(10_000_000);
 
         while let Some(msg_result) = read.next().await {
             let msg = match msg_result {
@@ -285,117 +343,184 @@ impl CdpClient {
                 _ => continue,
             };
 
-            let raw: Value = match serde_json::from_str(&text) {
-                Ok(v) => v,
-                Err(_) => continue,
-            };
+            Self::route_frame(
+                text,
+                &responses,
+                &event_tx,
+                &console_messages,
+                &recording_frames,
+                &recording_active,
+                &write,
+                &recording_max_frames,
+                &ack_id,
+            )
+            .await;
+        }
+    }
 
-            if raw.get("id").is_some() {
-                // This is a command response
-                if let Ok(response) = serde_json::from_value::<CdpResponse>(raw) {
-                    let mut map = responses.lock().await;
-                    if let Some(sender) = map.remove(&response.id) {
-                        let _ = sender.send(response);
+    /// Route one decoded CDP frame (a single JSON message) to its destination:
+    /// command responses, screencast-frame capture, console capture, or the
+    /// event broadcast. Shared by the WebSocket read loop and the pipe
+    /// transport reader so every transport demultiplexes identically.
+    #[allow(clippy::too_many_arguments)]
+    async fn route_frame(
+        text: String,
+        responses: &ResponseMap,
+        event_tx: &broadcast::Sender<CdpEvent>,
+        console_messages: &Arc<Mutex<Vec<ConsoleMessage>>>,
+        recording_frames: &Arc<Mutex<Vec<Vec<u8>>>>,
+        recording_active: &AtomicBool,
+        write: &Arc<Mutex<CdpWriter>>,
+        recording_max_frames: &Arc<std::sync::atomic::AtomicUsize>,
+        ack_id: &AtomicU64,
+    ) {
+        let raw: Value = match serde_json::from_str(&text) {
+            Ok(v) => v,
+            // Not JSON (empty/partial frame) — nothing to route.
+            Err(_) => return,
+        };
+
+        // Unwrap `Target.receivedMessageFromTarget` envelopes (wrapped /
+        // flat session transport). Responses and events for a target
+        // arrive nested inside `params.message`; without unwrapping they
+        // never match the pending command id and every command times out.
+        let raw = if raw
+            .get("method")
+            .and_then(|m| m.as_str())
+            == Some("Target.receivedMessageFromTarget")
+        {
+            match raw
+                .get("params")
+                .and_then(|p| p.get("message"))
+                .and_then(|m| m.as_str())
+            {
+                Some(msg_str) => match serde_json::from_str::<Value>(msg_str) {
+                    Ok(mut inner) => {
+                        // Preserve the envelope's sessionId on the nested
+                        // payload when the inner message lacks one.
+                        if inner.get("sessionId").is_none() {
+                            if let Some(sid) = raw
+                                .get("params")
+                                .and_then(|p| p.get("sessionId"))
+                            {
+                                inner["sessionId"] = sid.clone();
+                            }
+                        }
+                        inner
                     }
-                }
-            } else if let Some(method) = raw.get("method").and_then(|v| v.as_str()) {
-                // ── Page.screencastFrame — collect frame and ack ──────────
-                if method == "Page.screencastFrame" {
-                    if recording_active.load(Ordering::SeqCst) {
-                        if let Some(params) = raw.get("params") {
-                            // Extract base64-encoded JPEG data
-                            if let Some(b64) = params.get("data").and_then(|v| v.as_str()) {
-                                if let Ok(frame_bytes) = base64::engine::general_purpose::STANDARD
-                                    .decode(b64)
-                                {
-                                    let max =
-                                        recording_max_frames.load(Ordering::SeqCst);
-                                    let mut frames = recording_frames.lock().await;
-                                    // Drop oldest frames if memory cap is reached
-                                    while frames.len() >= max {
-                                        frames.remove(0);
-                                    }
-                                    frames.push(frame_bytes);
-                                }
-                            }
+                    Err(_) => raw,
+                },
+                None => raw,
+            }
+        } else {
+            raw
+        };
 
-                            // Ack the frame — Chrome will not send the next
-                            // frame until we acknowledge the current one.
-                            let session_id = params
-                                .get("sessionId")
-                                .and_then(|v| v.as_str())
-                                .map(|s| s.to_string());
-                            let id = ack_id.fetch_add(1, Ordering::SeqCst);
-                            let ack = CdpCommand {
-                                id,
-                                method: "Page.screencastFrameAck".to_string(),
-                                params: Some(serde_json::json!({
-                                    "sessionId": params
-                                        .get("sessionId")
-                                        .and_then(|v| v.as_i64())
-                                        .unwrap_or(0)
-                                })),
-                                session_id,
-                            };
-                            if let Ok(ack_text) = serde_json::to_string(&ack) {
-                                let mut w = write.lock().await;
-                                let _ = w.send_message(ack_text).await;
+        if raw.get("id").is_some() {
+            // This is a command response
+            if let Ok(response) = serde_json::from_value::<CdpResponse>(raw) {
+                let mut map = responses.lock().await;
+                if let Some(sender) = map.remove(&response.id) {
+                    let _ = sender.send(response);
+                }
+            }
+        } else if let Some(method) = raw.get("method").and_then(|v| v.as_str()) {
+            // ── Page.screencastFrame — collect frame and ack ──────────
+            if method == "Page.screencastFrame" {
+                if recording_active.load(Ordering::SeqCst) {
+                    if let Some(params) = raw.get("params") {
+                        // Extract base64-encoded JPEG data
+                        if let Some(b64) = params.get("data").and_then(|v| v.as_str()) {
+                            if let Ok(frame_bytes) = base64::engine::general_purpose::STANDARD
+                                .decode(b64)
+                            {
+                                let max =
+                                    recording_max_frames.load(Ordering::SeqCst);
+                                let mut frames = recording_frames.lock().await;
+                                // Drop oldest frames if memory cap is reached
+                                while frames.len() >= max {
+                                    frames.remove(0);
+                                }
+                                frames.push(frame_bytes);
                             }
+                        }
+
+                        // Ack the frame — Chrome will not send the next
+                        // frame until we acknowledge the current one.
+                        let session_id = params
+                            .get("sessionId")
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.to_string());
+                        let id = ack_id.fetch_add(1, Ordering::SeqCst);
+                        let ack = CdpCommand {
+                            id,
+                            method: "Page.screencastFrameAck".to_string(),
+                            params: Some(serde_json::json!({
+                                "sessionId": params
+                                    .get("sessionId")
+                                    .and_then(|v| v.as_i64())
+                                    .unwrap_or(0)
+                            })),
+                            session_id,
+                        };
+                        if let Ok(ack_text) = serde_json::to_string(&ack) {
+                            let mut w = write.lock().await;
+                            let _ = w.send_message(ack_text).await;
                         }
                     }
                 }
+            }
 
-                // Capture console messages before broadcasting (Gap 1)
-                if method == "Runtime.consoleAPICalled" {
-                    if let Some(params) = raw.get("params") {
-                        let level = params
-                            .get("type")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("log")
-                            .to_string();
-                        let timestamp = params
-                            .get("timestamp")
-                            .and_then(|v| v.as_f64())
-                            .unwrap_or(0.0);
-                        // Concatenate all args as text
-                        let text = if let Some(args) = params.get("args").and_then(|v| v.as_array()) {
-                            args.iter()
-                                .map(|arg| {
-                                    // Prefer the string value, fall back to description
-                                    arg.get("value")
-                                        .and_then(|v| {
-                                            if v.is_string() {
-                                                v.as_str().map(|s| s.to_string())
-                                            } else if v.is_null() {
-                                                None
-                                            } else {
-                                                Some(v.to_string())
-                                            }
-                                        })
-                                        .or_else(|| {
-                                            arg.get("description")
-                                                .and_then(|v| v.as_str())
-                                                .map(|s| s.to_string())
-                                        })
-                                        .unwrap_or_else(|| "undefined".to_string())
-                                })
-                                .collect::<Vec<_>>()
-                                .join(" ")
-                        } else {
-                            String::new()
-                        };
-                        let mut msgs = console_messages.lock().await;
-                        msgs.push(ConsoleMessage { level, text, timestamp });
-                    }
-                }
-
-                // Broadcast event to all subscribers regardless
-                if let Ok(event) = serde_json::from_value::<CdpEvent>(raw) {
-                    let _ = event_tx.send(event);
+            // Capture console messages before broadcasting (Gap 1)
+            if method == "Runtime.consoleAPICalled" {
+                if let Some(params) = raw.get("params") {
+                    let level = params
+                        .get("type")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("log")
+                        .to_string();
+                    let timestamp = params
+                        .get("timestamp")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(0.0);
+                    // Concatenate all args as text
+                    let text = if let Some(args) = params.get("args").and_then(|v| v.as_array()) {
+                        args.iter()
+                            .map(|arg| {
+                                // Prefer the string value, fall back to description
+                                arg.get("value")
+                                    .and_then(|v| {
+                                        if v.is_string() {
+                                            v.as_str().map(|s| s.to_string())
+                                        } else if v.is_null() {
+                                            None
+                                        } else {
+                                            Some(v.to_string())
+                                        }
+                                    })
+                                    .or_else(|| {
+                                        arg.get("description")
+                                            .and_then(|v| v.as_str())
+                                            .map(|s| s.to_string())
+                                    })
+                                    .unwrap_or_else(|| "undefined".to_string())
+                            })
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    } else {
+                        String::new()
+                    };
+                    let mut msgs = console_messages.lock().await;
+                    msgs.push(ConsoleMessage { level, text, timestamp });
                 }
             }
-        }
-    }
+
+            // Broadcast event to all subscribers regardless
+            if let Ok(event) = serde_json::from_value::<CdpEvent>(raw) {
+                let _ = event_tx.send(event);
+            }
+        }    }
+
 
     /// Send a CDP command and wait for its response.
     ///
@@ -428,6 +553,10 @@ impl CdpClient {
         session_id: Option<String>,
     ) -> Result<Value, BrowserError> {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        let session_label = match &session_id {
+            Some(s) => format!(" session={s}"),
+            None => String::new(),
+        };
 
         let cmd = CdpCommand {
             id,
@@ -468,7 +597,7 @@ impl CdpClient {
                 map.remove(&id);
                 return Err(BrowserError::Timeout {
                     operation: "send_command",
-                    detail: method.to_string(),
+                    detail: format!("method={method}{session_label} id={id}"),
                 });
             }
         };
@@ -735,59 +864,44 @@ impl CdpClient {
     }
 
     // -----------------------------------------------------------------------
-    // Pipe transport (Phase 48-01)
+    // Pipe transport (Chromium `--remote-debugging-pipe`, fds 3/4)
     // -----------------------------------------------------------------------
 
-    /// Connect via pipe transport (stdin/stdout) for lower latency.
+    /// Connect to a browser process via the CDP pipe transport.
     ///
-    /// Uses `--remote-debugging-pipe` Chrome flag. Communicates via the child
-    /// process's stdin/stdout (fd 3/4 on Unix, named pipes on Windows).
+    /// The child must have been spawned with the NUL-framed debugging pipe on
+    /// fds 3/4 — i.e. [`BrowserProcess::launch`](crate::browser::process::BrowserProcess::launch)
+    /// with `use_pipe = true`, which registers the pipe ends for the child's
+    /// pid. Any other child (no registered fds) fails closed with an explicit
+    /// error: this method never fabricates a transport.
     ///
-    /// For now: returns a clear error directing callers to WebSocket transport.
-    ///
-    /// Full implementation requires:
-    /// - Unix: inherit fds 3 (read) and 4 (write) into the child via `CommandExt::fd`,
-    ///   then wrap them with `tokio::io::unix::AsyncFd<std::fs::File>` for async reads.
-    /// - Windows: create a `\\.\pipe\chrome_<pid>` named pipe with `CreateNamedPipeW`,
-    ///   use `OVERLAPPED` I/O or `tokio::net::windows::named_pipe` (tokio ≥ 1.14).
-    /// The Chrome flag `--remote-debugging-pipe` activates pipe mode; the WebSocket
-    /// port is not opened when this flag is present, so the two transports are mutually
-    /// exclusive.  Until the platform-specific glue is wired up, callers should use
-    /// `connect_ws` (the default code path in `src/browser/process.rs`).
+    /// Wire protocol (Chromium ASCIIZ pipe mode): CDP JSON messages terminated
+    /// by a NUL byte. Commands go out on fd 3 (Chromium `kReadFD`); responses
+    /// and events come back on fd 4 (Chromium `kWriteFD`).
     #[cfg(unix)]
     pub async fn connect_pipe(
-        _process: &mut std::process::Child,
+        process: &mut std::process::Child,
     ) -> Result<Self, BrowserError> {
-        // Unix: real implementation requires extracting fds 3/4 from the
-        // child via CommandExt::pre_exec / fd inheritance, then wrapping
-        // them with tokio::io::unix::AsyncFd. This is not yet wired up.
-        eprintln!(
-            "[tallow] warning: CDP pipe transport not yet implemented on unix; \
-             use WebSocket transport (BrowserConfig::use_pipe = false)"
-        );
-        Err(BrowserError::ConnectionFailed(
-            "CDP pipe transport (unix) not implemented: fd 3/4 inheritance \
-             and tokio AsyncFd wiring is TODO. Use BrowserConfig::use_pipe = false \
-             (the default) to use WebSocket transport instead."
-                .into(),
-        ))
+        let pid = process.id();
+        let Some(ends) = crate::browser::process::take_pipe_ends(pid) else {
+            return Err(BrowserError::ConnectionFailed(format!(
+                "CDP pipe transport: child process {pid} has no pipe fds (3/4). \
+                 Spawn the browser with BrowserProcess::launch(use_pipe = true) \
+                 so fds 3/4 carry the NUL-framed debugging pipe, or use the \
+                 WebSocket transport (use_pipe = false, the default)."
+            )));
+        };
+        Self::connect_pipe_fds(ends.to_browser, ends.from_browser).await
     }
 
     #[cfg(windows)]
     pub async fn connect_pipe(
         _process: &mut std::process::Child,
     ) -> Result<Self, BrowserError> {
-        // Windows: would use tokio::net::windows::named_pipe to connect to
-        // the \\.\pipe\chrome.<pid>.devtools named pipe created when Chrome
-        // is launched with --remote-debugging-pipe.
-        eprintln!(
-            "[tallow] warning: CDP pipe transport not yet implemented on windows; \
-             use WebSocket transport (BrowserConfig::use_pipe = false)"
-        );
         Err(BrowserError::ConnectionFailed(
-            "CDP pipe transport (windows) not implemented: named-pipe client \
-             setup is TODO. Use BrowserConfig::use_pipe = false (the default) \
-             to use WebSocket transport instead."
+            "CDP pipe transport is not supported on windows: named-pipe client \
+             setup is not implemented. Use WebSocket transport \
+             (BrowserConfig::use_pipe = false, the default)."
                 .into(),
         ))
     }
@@ -796,35 +910,116 @@ impl CdpClient {
     pub async fn connect_pipe(
         _process: &mut std::process::Child,
     ) -> Result<Self, BrowserError> {
-        // The CdpWriter enum now supports both WebSocket and Pipe variants,
-        // but the platform-specific pipe setup (extracting fd 3/4 on Unix,
-        // named pipes on Windows) is not yet wired up.
-        //
-        // Unix path (TODO):
-        //   1. Extract fd 3 (browser→host read) and fd 4 (host→browser write)
-        //      from the child process via raw fd.
-        //   2. Wrap fd 4 in `tokio::fs::File::from_std` + BufWriter →
-        //      `CdpWriter::Pipe(writer)`.
-        //   3. Wrap fd 3 for the read side, frame with null-delimited JSON
-        //      (CDP pipe protocol uses \0 as delimiter).
-        //   4. Spawn read loop reading from the pipe reader.
-        //
-        // Windows path (TODO):
-        //   1. Connect to `\\.\pipe\chrome.{pid}.devtools` named pipe.
-        //   2. Use `tokio::net::windows::named_pipe::ClientOptions`.
-        //   3. Same framing and read loop as Unix.
-        //
-        // The browser must be launched with `--remote-debugging-pipe` (see
-        // BrowserConfig::use_pipe). Port-based and pipe-based debugging are
-        // mutually exclusive in Chromium.
         Err(BrowserError::ConnectionFailed(
-            "CDP pipe transport not yet available: platform-specific pipe \
-             setup is not yet implemented. The CdpWriter abstraction is in \
-             place but fd extraction and read loop are TODO. Set \
-             BrowserConfig::use_pipe = false (the default) to use WebSocket \
-             transport instead."
+            "CDP pipe transport is not supported on this platform. Use \
+             WebSocket transport (BrowserConfig::use_pipe = false, the default)."
                 .into(),
         ))
+    }
+
+    /// Build a pipe-transport client from the two owned pipe ends.
+    ///
+    /// `to_browser` is the write end that Chromium reads commands from on
+    /// fd 3; `from_browser` is the read end that Chromium writes responses and
+    /// events to on fd 4. A dedicated reader thread splits the NUL-terminated
+    /// frames and feeds the shared [`Self::route_frame`] demultiplexer, so the
+    /// pipe and WebSocket transports behave identically downstream.
+    #[cfg(unix)]
+    async fn connect_pipe_fds(
+        to_browser: std::os::fd::OwnedFd,
+        from_browser: std::os::fd::OwnedFd,
+    ) -> Result<Self, BrowserError> {
+        let writer_file = tokio::fs::File::from(std::fs::File::from(to_browser));
+        let write: Arc<Mutex<CdpWriter>> = Arc::new(Mutex::new(CdpWriter::Pipe(
+            tokio::io::BufWriter::new(writer_file),
+        )));
+
+        let (event_tx, _) = broadcast::channel::<CdpEvent>(256);
+        let responses: ResponseMap = Arc::new(Mutex::new(std::collections::HashMap::new()));
+        let console_messages: Arc<Mutex<Vec<ConsoleMessage>>> =
+            Arc::new(Mutex::new(Vec::new()));
+        let recording_frames: Arc<Mutex<Vec<Vec<u8>>>> = Arc::new(Mutex::new(Vec::new()));
+        let recording_active: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+        let recording_start: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
+        let recording_max_frames: Arc<std::sync::atomic::AtomicUsize> =
+            Arc::new(std::sync::atomic::AtomicUsize::new(1800));
+
+        // Reader side: a blocking thread on the fd-4 read end feeds an
+        // unbounded frame channel; the async task below routes each frame.
+        let (frame_tx, mut frame_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        std::thread::spawn(move || {
+            Self::pipe_read_thread(from_browser, frame_tx);
+        });
+
+        let write_route = write.clone();
+        let responses_route = responses.clone();
+        let event_tx_route = event_tx.clone();
+        let console_route = console_messages.clone();
+        let frames_route = recording_frames.clone();
+        let active_route = recording_active.clone();
+        let max_frames_route = recording_max_frames.clone();
+        let ack_id = Arc::new(AtomicU64::new(10_000_000));
+        tokio::spawn(async move {
+            while let Some(frame) = frame_rx.recv().await {
+                Self::route_frame(
+                    frame,
+                    &responses_route,
+                    &event_tx_route,
+                    &console_route,
+                    &frames_route,
+                    &active_route,
+                    &write_route,
+                    &max_frames_route,
+                    &ack_id,
+                )
+                .await;
+            }
+        });
+
+        Ok(CdpClient {
+            write,
+            responses,
+            event_tx,
+            next_id: Arc::new(AtomicU64::new(1)),
+            timeout: Duration::from_secs(30),
+            transport_mode: TransportMode::Pipe,
+            console_messages,
+            recording_frames,
+            recording_active,
+            recording_start,
+            recording_max_frames,
+            runtime_enabled: Arc::new(AtomicBool::new(false)),
+        })
+    }
+
+    /// Blocking reader for the fd-4 end of the CDP debugging pipe.
+    ///
+    /// Reads bytes until EOF, splits them on the NUL byte Chromium uses to
+    /// terminate every pipe message (ASCIIZ framing), and forwards complete
+    /// frames to the async route task. A partial trailing frame at EOF is
+    /// discarded — the browser is gone.
+    #[cfg(unix)]
+    fn pipe_read_thread(
+        from_browser: std::os::fd::OwnedFd,
+        frames: tokio::sync::mpsc::UnboundedSender<String>,
+    ) {
+        let mut file = std::fs::File::from(from_browser);
+        let mut decoder = PipeFrameDecoder::new();
+        let mut chunk = [0u8; 16 * 1024];
+        loop {
+            let n = match std::io::Read::read(&mut file, &mut chunk) {
+                Ok(0) => break, // EOF: browser closed fd 4
+                Ok(n) => n,
+                Err(ref e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            };
+            for frame in decoder.push(&chunk[..n]) {
+                if frames.send(frame).is_err() {
+                    return; // route task is gone
+                }
+            }
+        }
+        decoder.finish();
     }
 
     /// Returns true if this client is using pipe transport.
@@ -1138,9 +1333,13 @@ mod tests {
         assert_eq!(params["browserContextId"], "CTX_456");
     }
 
+    #[cfg(unix)]
     #[tokio::test]
-    async fn test_connect_pipe_returns_error() {
-        // Pipe transport is simulated -- should return an error
+    async fn test_connect_pipe_errors_honestly_when_spawn_lacks_pipe_fds() {
+        // A child spawned WITHOUT the fd 3/4 pipe ends (any ordinary spawn,
+        // like this `echo`) is not a pipe-mode browser — connecting must fail
+        // closed with a clear error instead of returning a client that can
+        // never talk to a browser.
         let mut cmd = std::process::Command::new("echo")
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -1149,9 +1348,89 @@ mod tests {
         let result = CdpClient::connect_pipe(&mut cmd).await;
         assert!(result.is_err());
         let err = result.unwrap_err().to_string();
-        assert!(err.contains("pipe transport not yet available"));
+        assert!(err.contains("no pipe fds"), "unexpected error: {err}");
         let _ = cmd.kill();
         let _ = cmd.wait();
+    }
+
+    #[cfg(not(unix))]
+    #[tokio::test]
+    async fn test_connect_pipe_fails_closed_on_non_unix() {
+        // Non-unix platforms keep the documented fail-closed behavior.
+        let mut cmd = std::process::Command::new("echo")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let result = CdpClient::connect_pipe(&mut cmd).await;
+        assert!(result.is_err());
+        let err = result.unwrap_err().to_string();
+        assert!(err.contains("not supported"), "unexpected error: {err}");
+        let _ = cmd.kill();
+        let _ = cmd.wait();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_pipe_frame_encoder_decoder_roundtrip() {
+        let messages = [
+            r#"{"id":1,"method":"Target.createTarget","params":{"url":"about:blank"}}"#,
+            r#"{"id":2,"method":"Page.enable"}"#,
+            "{\"method\":\"Page.lifecycleEvent\",\"params\":{\"name\":\"load\"}}",
+        ];
+        // Encode every message with its NUL terminator and concatenate.
+        let mut wire = Vec::new();
+        for m in &messages {
+            wire.extend_from_slice(&encode_pipe_frame(m));
+        }
+        // Decode in awkward chunk sizes so frame boundaries fall mid-chunk.
+        let mut decoder = PipeFrameDecoder::new();
+        let mut decoded = Vec::new();
+        let mut offset = 0;
+        let mut chunk_size = 1usize;
+        while offset < wire.len() {
+            let end = (offset + chunk_size).min(wire.len());
+            decoded.extend(decoder.push(&wire[offset..end]));
+            offset = end;
+            chunk_size = (chunk_size * 3 + 1) % 7 + 1; // 1..=7 bytes
+        }
+        assert_eq!(
+            decoded.len(),
+            messages.len(),
+            "roundtrip frame count mismatch: {decoded:?}"
+        );
+        for (got, want) in decoded.iter().zip(messages.iter()) {
+            assert_eq!(got, want);
+        }
+
+        // A partial trailing frame without a NUL terminator must not be
+        // emitted as a frame, and finish() at EOF drops it silently.
+        let mut partial = PipeFrameDecoder::new();
+        let frames = partial.push(b"{\"id\":9}\0{\"half");
+        assert_eq!(frames, vec!["{\"id\":9}".to_string()]);
+        let none = partial.push(b"-written");
+        assert!(none.is_empty(), "partial frame leaked: {none:?}");
+        partial.finish();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_connect_pipe_loopback_roundtrip() {
+        // Full loopback: a genuine pipe-transport client talking to an
+        // in-process fake browser over real OS pipes. Proves the fd wiring,
+        // frame decoder, reader thread, and route_frame all work together.
+        let (client, observed) = super::pipe_test_peer::loopback_client().await;
+        assert!(client.is_pipe_transport());
+        assert_eq!(client.transport_mode(), TransportMode::Pipe);
+
+        let result = client
+            .send_command("Browser.getVersion", None)
+            .await
+            .expect("loopback command should resolve");
+        assert_eq!(result, serde_json::json!({}));
+
+        let seen = super::pipe_test_peer::wait_for_observed(&observed, 1, std::time::Duration::from_secs(5));
+        assert_eq!(seen, vec!["Browser.getVersion".to_string()]);
     }
 
     // ── Gap 1: Console message capture tests ────────────────────────────────
@@ -1271,3 +1550,99 @@ mod tests {
         assert_eq!(text, "count: 42");
     }
 }
+
+/// Test-only loopback CDP peer speaking the NUL-framed pipe protocol over a
+/// real OS pipe pair — a stand-in for the browser side of the fd 3/4 wiring
+/// that `BrowserProcess::launch(use_pipe = true)` performs. Exposed to sibling
+/// modules (page.rs tests) so recording behaviour can be asserted against a
+/// mock browser without any network or live Chrome.
+#[cfg(all(test, unix))]
+pub(crate) mod pipe_test_peer {
+    use std::os::fd::OwnedFd;
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+
+    /// Create a [`CdpClient`] wired to an in-process fake browser over real OS
+    /// pipes.
+    ///
+    /// The returned client is a genuine pipe-transport client: commands it
+    /// sends cross a real OS pipe to a reader thread that records every method
+    /// name into the returned `observed` list and answers each command with
+    /// `{"id": N, "result": {}}` so async CDP calls resolve immediately.
+    pub(crate) async fn loopback_client() -> (CdpClient, Arc<Mutex<Vec<String>>>) {
+        use std::os::fd::FromRawFd;
+        // Command pipe: client writes (fd-3 role), peer reads.
+        // Message pipe: peer writes (fd-4 role), client reads.
+        let mut cmd_pipe = [0i32; 2];
+        let mut msg_pipe = [0i32; 2];
+        let rc = unsafe { libc::pipe(cmd_pipe.as_mut_ptr()) };
+        assert_eq!(rc, 0, "pipe(cmd) failed: {rc}");
+        let rc = unsafe { libc::pipe(msg_pipe.as_mut_ptr()) };
+        assert_eq!(rc, 0, "pipe(msg) failed: {rc}");
+
+        let to_browser = unsafe { OwnedFd::from_raw_fd(cmd_pipe[1]) }; // client -> peer
+        let from_browser = unsafe { OwnedFd::from_raw_fd(msg_pipe[0]) }; // peer -> client
+        let peer_read = unsafe { OwnedFd::from_raw_fd(cmd_pipe[0]) };
+        let peer_write = unsafe { OwnedFd::from_raw_fd(msg_pipe[1]) };
+
+        let observed = Arc::new(Mutex::new(Vec::<String>::new()));
+        let peer_observed = observed.clone();
+        std::thread::spawn(move || peer_loop(peer_read, peer_write, peer_observed));
+
+        let client = super::CdpClient::connect_pipe_fds(to_browser, from_browser)
+            .await
+            .expect("pipe loopback client should connect");
+        (client, observed)
+    }
+
+    /// Block until at least `min` commands have been observed (or `timeout`
+    /// elapses), then return the observed method names in order.
+    pub(crate) fn wait_for_observed(
+        observed: &Arc<Mutex<Vec<String>>>,
+        min: usize,
+        timeout: std::time::Duration,
+    ) -> Vec<String> {
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            let current = observed.lock().unwrap().clone();
+            if current.len() >= min || std::time::Instant::now() >= deadline {
+                return current;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    fn peer_loop(peer_read: OwnedFd, peer_write: OwnedFd, observed: Arc<Mutex<Vec<String>>>) {
+        use std::io::{Read, Write};
+
+        let mut input = std::fs::File::from(peer_read);
+        let mut output = std::fs::File::from(peer_write);
+        let mut decoder = super::PipeFrameDecoder::new();
+        let mut chunk = [0u8; 8192];
+
+        loop {
+            let n = match input.read(&mut chunk) {
+                Ok(0) => break, // client dropped its write end
+                Ok(n) => n,
+                Err(_) => break,
+            };
+            for frame in decoder.push(&chunk[..n]) {
+                let parsed: serde_json::Value = match serde_json::from_str(&frame) {
+                    Ok(v) => v,
+                    Err(_) => continue,
+                };
+                if let Some(method) = parsed.get("method").and_then(|m| m.as_str()) {
+                    observed.lock().unwrap().push(method.to_string());
+                }
+                if let Some(id) = parsed.get("id").and_then(|i| i.as_u64()) {
+                    let response = serde_json::json!({ "id": id, "result": {} });
+                    let _ = output.write_all(response.to_string().as_bytes());
+                    let _ = output.write_all(b"\0");
+                    let _ = output.flush();
+                }
+            }
+        }
+    }
+}
+

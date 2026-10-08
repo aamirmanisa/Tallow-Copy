@@ -22,6 +22,7 @@ struct ExtractionField {
 }
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)] // schema fields kept for future pattern-matching API
 struct ExtractionSchema {
     name: String,
     selector: String,       // CSS selector for container

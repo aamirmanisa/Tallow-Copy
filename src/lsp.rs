@@ -556,6 +556,13 @@ fn collect_definitions(program: &Program, _source: &str) -> Vec<SymbolDef> {
 
 fn format_type_expr(ty: &TypeExpr) -> String {
     match &ty.kind {
+        TypeExprKind::AnonRecord(fields) => {
+            let parts: Vec<String> = fields
+                .iter()
+                .map(|(n, t)| format!("{n}: {}", format_type_expr(t)))
+                .collect();
+            format!("{{{}}}", parts.join(", "))
+        }
         TypeExprKind::Named(name) => name.clone(),
         TypeExprKind::Slice(inner) => format!("[]{}", format_type_expr(inner)),
         TypeExprKind::Optional(inner) => format!("{}?", format_type_expr(inner)),

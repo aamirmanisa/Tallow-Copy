@@ -326,29 +326,40 @@ impl<'a> ErasurePass<'a> {
         }
     }
 
-    /// W0503: Check if any @erasable type has no purge handler in the entire program.
+    /// W0503: Check that each @erasable type has its OWN purge handler.
+    ///
+    /// A purge handler for type T is a function (or impl method) that either
+    /// (a) has a purge-pattern name and takes a parameter of type T, or
+    /// (b) contains a purge-pattern call/method whose arguments involve a
+    /// parameter of type T. This is per-type: a purge handler for one
+    /// @erasable type does NOT satisfy the erasure obligation of another.
     fn check_missing_purge_handlers(&mut self, erasable_types: &HashSet<String>) {
-        // Look through all functions for purge patterns
-        let mut has_any_purge = false;
+        // type name -> has a purge handler somewhere in the program
+        let mut purge_handlers: HashMap<String, bool> = erasable_types
+            .iter()
+            .map(|t| (t.clone(), false))
+            .collect();
+
         for item in &self.program.items {
-            if let Item::Fn(f) = item {
-                let mut found = false;
-                self.check_block_for_purge(&f.body, &mut found);
-                if found {
-                    has_any_purge = true;
-                    break;
+            match item {
+                Item::Fn(f) => self.note_purge_handler(f, &mut purge_handlers),
+                Item::Impl(imp) => {
+                    for m in &imp.methods {
+                        self.note_purge_handler(m, &mut purge_handlers);
+                    }
                 }
+                _ => {}
             }
         }
 
-        if !has_any_purge {
-            for type_name in erasable_types {
+        for type_name in erasable_types {
+            if !purge_handlers.get(type_name).copied().unwrap_or(false) {
                 // Find the TypeAlias span for reporting
                 let span = self.find_type_alias_span(type_name);
                 self.diags.push(Diagnostic::warning(
                     "W0503",
                     format!(
-                        "no purge handler found for @erasable type `{type_name}` — add a purge/delete function to support right-to-erasure",
+                        "no purge handler found for @erasable type `{type_name}` — add a purge/delete function that takes a `{type_name}` to support right-to-erasure",
                     ),
                     span,
                 ));
@@ -356,88 +367,168 @@ impl<'a> ErasurePass<'a> {
         }
     }
 
-    /// Check a block for any purge-related function call.
-    fn check_block_for_purge(&self, block: &Block, found: &mut bool) {
+    /// Record whether a function is a purge handler for any @erasable type it
+    /// touches. A function is a purge handler for type T when its name matches
+    /// a purge pattern and it takes a T-typed parameter, OR its body contains a
+    /// purge-pattern call whose arguments involve a T-typed parameter.
+    fn note_purge_handler(&self, f: &FnDecl, purge_handlers: &mut HashMap<String, bool>) {
+        let name_matches = PURGE_PATTERNS.iter().any(|p| f.name.contains(p));
+
+        // Collect (param_name, erasable_type) pairs for this function.
+        let mut param_types: Vec<(String, String)> = Vec::new();
+        for param in &f.params {
+            if let Some(tname) = self.type_expr_name(&param.ty) {
+                if purge_handlers.contains_key(&tname) {
+                    param_types.push((param.name.clone(), tname));
+                }
+            }
+        }
+
+        // (a) Purge-pattern function name + erasable-typed parameter.
+        if name_matches {
+            for (_, tname) in &param_types {
+                if let Some(flag) = purge_handlers.get_mut(tname) {
+                    *flag = true;
+                }
+            }
+        }
+
+        // (b) Purge-pattern call/method in the body involving the parameter.
+        for (param, tname) in &param_types {
+            if self.body_purges_param(&f.body, param) {
+                if let Some(flag) = purge_handlers.get_mut(tname) {
+                    *flag = true;
+                }
+            }
+        }
+    }
+
+    /// Extract the plain type name from a TypeExpr, if it is a named/generic type.
+    fn type_expr_name(&self, ty: &TypeExpr) -> Option<String> {
+        match &ty.kind {
+            TypeExprKind::Named(name) => Some(name.clone()),
+            TypeExprKind::Generic { name, .. } => Some(name.clone()),
+            _ => None,
+        }
+    }
+
+    /// True if the block contains a purge-pattern call/method whose arguments
+    /// (or receiver) involve the given parameter.
+    fn body_purges_param(&self, block: &Block, param: &str) -> bool {
+        let mut found = false;
+        self.scan_purge_block(block, param, &mut found);
+        found
+    }
+
+    fn scan_purge_block(&self, block: &Block, param: &str, found: &mut bool) {
         if *found { return; }
         for stmt in &block.stmts {
-            self.check_stmt_for_purge(stmt, found);
+            self.scan_purge_stmt(stmt, param, found);
             if *found { return; }
         }
     }
 
-    fn check_stmt_for_purge(&self, stmt: &Stmt, found: &mut bool) {
+    fn scan_purge_stmt(&self, stmt: &Stmt, param: &str, found: &mut bool) {
         if *found { return; }
         match &stmt.kind {
             StmtKind::Let { value, .. } | StmtKind::Var { value, .. } => {
-                self.check_expr_for_purge(value, found);
+                self.scan_purge_expr(value, param, found);
             }
             StmtKind::Expr { expr } => {
-                self.check_expr_for_purge(expr, found);
+                self.scan_purge_expr(expr, param, found);
             }
             StmtKind::Return(Some(e)) => {
-                self.check_expr_for_purge(e, found);
+                self.scan_purge_expr(e, param, found);
             }
             StmtKind::While { condition, body } => {
-                self.check_expr_for_purge(condition, found);
-                self.check_block_for_purge(body, found);
+                self.scan_purge_expr(condition, param, found);
+                self.scan_purge_block(body, param, found);
             }
             StmtKind::For { iter, body, .. } => {
-                self.check_expr_for_purge(iter, found);
-                self.check_block_for_purge(body, found);
+                self.scan_purge_expr(iter, param, found);
+                self.scan_purge_block(body, param, found);
             }
             _ => {}
         }
     }
 
-    fn check_expr_for_purge(&self, expr: &Expr, found: &mut bool) {
+    fn scan_purge_expr(&self, expr: &Expr, param: &str, found: &mut bool) {
         if *found { return; }
         match &expr.kind {
             ExprKind::Call { callee, args } => {
-                if let ExprKind::Ident(name) = &callee.kind {
-                    if PURGE_PATTERNS.iter().any(|p| name.contains(p)) {
+                let callee_name = match &callee.kind {
+                    ExprKind::Ident(name) => Some(name.clone()),
+                    ExprKind::FieldAccess { field, .. } => Some(field.clone()),
+                    _ => None,
+                };
+                if let Some(name) = callee_name {
+                    if PURGE_PATTERNS.iter().any(|p| name.contains(p))
+                        && args
+                            .iter()
+                            .any(|a| self.expr_involves_param(&a.value, param))
+                    {
                         *found = true;
                         return;
                     }
                 }
-                if let ExprKind::FieldAccess { field, .. } = &callee.kind {
-                    if PURGE_PATTERNS.iter().any(|p| field.contains(p)) {
-                        *found = true;
-                        return;
-                    }
-                }
-                self.check_expr_for_purge(callee, found);
+                self.scan_purge_expr(callee, param, found);
                 for a in args {
-                    self.check_expr_for_purge(&a.value, found);
+                    self.scan_purge_expr(&a.value, param, found);
                 }
             }
             ExprKind::MethodCall { object, method, args } => {
-                if PURGE_PATTERNS.iter().any(|p| method.contains(p)) {
+                if PURGE_PATTERNS.iter().any(|p| method.contains(p))
+                    && (self.expr_involves_param(object, param)
+                        || args
+                            .iter()
+                            .any(|a| self.expr_involves_param(&a.value, param)))
+                {
                     *found = true;
                     return;
                 }
-                self.check_expr_for_purge(object, found);
+                self.scan_purge_expr(object, param, found);
                 for a in args {
-                    self.check_expr_for_purge(&a.value, found);
+                    self.scan_purge_expr(&a.value, param, found);
                 }
             }
             ExprKind::Binary { left, right, .. } => {
-                self.check_expr_for_purge(left, found);
-                self.check_expr_for_purge(right, found);
+                self.scan_purge_expr(left, param, found);
+                self.scan_purge_expr(right, param, found);
             }
             ExprKind::Block(block) => {
-                self.check_block_for_purge(block, found);
+                self.scan_purge_block(block, param, found);
             }
             ExprKind::If { condition, then_block, else_branch, .. } => {
-                self.check_expr_for_purge(condition, found);
-                self.check_block_for_purge(then_block, found);
+                self.scan_purge_expr(condition, param, found);
+                self.scan_purge_block(then_block, param, found);
                 if let Some(eb) = else_branch {
                     match eb {
-                        ElseBranch::ElseIf(e) => self.check_expr_for_purge(e, found),
-                        ElseBranch::Block(b) => self.check_block_for_purge(b, found),
+                        ElseBranch::ElseIf(e) => self.scan_purge_expr(e, param, found),
+                        ElseBranch::Block(b) => self.scan_purge_block(b, param, found),
                     }
                 }
             }
             _ => {}
+        }
+    }
+
+    /// True if the expression references the named parameter (transitively).
+    fn expr_involves_param(&self, expr: &Expr, param: &str) -> bool {
+        match &expr.kind {
+            ExprKind::Ident(name) => name == param,
+            ExprKind::FieldAccess { object, .. } => self.expr_involves_param(object, param),
+            ExprKind::MethodCall { object, args, .. } => {
+                self.expr_involves_param(object, param)
+                    || args.iter().any(|a| self.expr_involves_param(&a.value, param))
+            }
+            ExprKind::Call { callee, args } => {
+                self.expr_involves_param(callee, param)
+                    || args.iter().any(|a| self.expr_involves_param(&a.value, param))
+            }
+            ExprKind::Binary { left, right, .. } => {
+                self.expr_involves_param(left, param) || self.expr_involves_param(right, param)
+            }
+            _ => false,
         }
     }
 
@@ -627,6 +718,47 @@ fn cleanup_user(profile: UserProfile) {
             !diags.has_errors(),
             "expected no errors when delete handler present, got: {:?}",
             diags.items
+        );
+    }
+
+    // ── W0503 is per-type: a purge handler for one @erasable type does not
+    // satisfy the erasure obligation of another ──
+
+    #[test]
+    fn erasure_pass_w0503_is_per_type() {
+        let diags = run_erasure_pass(
+            r#"
+@erasable
+type UserProfile = private String
+
+@erasable
+type PaymentRecord = private String
+
+fn delete_user(profile: UserProfile) {
+    db.delete("users", profile)
+}
+"#,
+        );
+        let w0503: Vec<_> = diags
+            .items
+            .iter()
+            .filter(|d| d.code == "W0503")
+            .collect();
+        assert_eq!(
+            w0503.len(),
+            1,
+            "expected exactly one W0503 (for PaymentRecord only), got: {:?}",
+            diags.items
+        );
+        assert!(
+            w0503[0].msg.contains("PaymentRecord"),
+            "W0503 should name the unhandled type PaymentRecord, got: {}",
+            w0503[0].msg
+        );
+        assert!(
+            !w0503[0].msg.contains("UserProfile"),
+            "W0503 must not fire for UserProfile (delete_user handles it), got: {}",
+            w0503[0].msg
         );
     }
 }

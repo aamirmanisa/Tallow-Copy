@@ -11,7 +11,7 @@
 //! - `Orders.fill(order, fill_price, fill_qty?)` — simulate fill
 
 use super::StdlibResult;
-use crate::interp::{type_name, Value};
+use crate::interp::Value;
 
 pub fn create_limit(side: &str, qty: f64, price: f64, symbol: &str) -> Value {
     Value::Struct {

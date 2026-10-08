@@ -245,10 +245,11 @@ pub fn decrypt_shared_entry(
 
 /// Create an encrypted, time-limited, access-counted payload.
 ///
-/// If `password` is `Some`, the encryption key is derived from the password
-/// via Argon2id. Otherwise a random key is used (the key is embedded in the
-/// `EphemeralSend.salt` field as a BLAKE3-keyed derivation — the caller must
-/// store the send object securely).
+/// A password is REQUIRED: the encryption key is derived from the password
+/// via Argon2id with a fresh random salt. Passwordless sends are deliberately
+/// NOT supported — a key deterministically derived from the stored salt would
+/// be obfuscation, not encryption (anyone holding the struct could decrypt
+/// without a secret).
 pub fn create_ephemeral_send(
     data: &str,
     password: Option<&str>,
@@ -258,28 +259,24 @@ pub fn create_ephemeral_send(
     use aes_gcm::aead::generic_array::GenericArray;
     use aes_gcm::{aead::Aead, Aes256Gcm, KeyInit};
 
+    let pw = password.ok_or_else(|| {
+        "ephemeral send requires a password — no-password sends are not supported \
+         (a key derived from the public salt would be obfuscation, not encryption)"
+            .to_string()
+    })?;
+    if pw.is_empty() {
+        return Err("ephemeral send password must not be empty".into());
+    }
+
     let id: Vec<u8> = (0..16).map(|_| rand::random::<u8>()).collect();
     let salt: Vec<u8> = (0..16).map(|_| rand::random::<u8>()).collect();
     let nonce: Vec<u8> = (0..12).map(|_| rand::random::<u8>()).collect();
 
+    // Derive the key from the password via Argon2id (real KDF)
     let mut key = [0u8; 32];
-    let password_protected = password.is_some();
-
-    if let Some(pw) = password {
-        // Derive key from password via Argon2id
-        argon2::Argon2::default()
-            .hash_password_into(pw.as_bytes(), &salt, &mut key)
-            .map_err(|e| format!("key derivation failed: {e}"))?;
-    } else {
-        // Random key — BLAKE3 keyed hash of salt gives the key.
-        // The caller must keep the full EphemeralSend struct to decrypt later.
-        let derived = blake3::keyed_hash(&{
-            let mut k = [0u8; 32];
-            k.copy_from_slice(&salt[..16].repeat(2));
-            k
-        }, b"tallow-ephemeral-send-v1");
-        key.copy_from_slice(derived.as_bytes());
-    }
+    argon2::Argon2::default()
+        .hash_password_into(pw.as_bytes(), &salt, &mut key)
+        .map_err(|e| format!("key derivation failed: {e}"))?;
 
     let cipher = Aes256Gcm::new(GenericArray::from_slice(&key));
     let ciphertext = cipher
@@ -298,17 +295,17 @@ pub fn create_ephemeral_send(
         expire_at: expire.to_rfc3339(),
         max_access,
         access_count: 0,
-        password_protected,
+        password_protected: true, // always password-protected (see above)
     })
 }
 
 /// Decrypt an ephemeral send, enforcing expiry and access-count limits.
 ///
-/// On success the `access_count` on the provided send is **not** incremented
-/// (the struct is borrowed immutably) — the caller is responsible for
-/// persisting the updated count.
+/// On success the `access_count` on the provided send IS incremented (the
+/// struct is borrowed mutably) — the caller should persist the updated count.
+/// Returns the decrypted payload.
 pub fn access_ephemeral_send(
-    send: &EphemeralSend,
+    send: &mut EphemeralSend,
     password: Option<&str>,
 ) -> Result<String, String> {
     use aes_gcm::aead::generic_array::GenericArray;
@@ -330,10 +327,8 @@ pub fn access_ephemeral_send(
         ));
     }
 
-    // --- password check ---
-    if send.password_protected && password.is_none() {
-        return Err("this send requires a password".into());
-    }
+    // --- password check (all sends are password-protected) ---
+    let pw = password.ok_or_else(|| "this send requires a password".to_string())?;
 
     let salt = hex_decode(&send.salt)?;
     let nonce = hex_decode(&send.nonce)?;
@@ -343,24 +338,20 @@ pub fn access_ephemeral_send(
         return Err(format!("nonce must be 12 bytes, got {}", nonce.len()));
     }
 
+    // Derive the key from the password via Argon2id (must match creation)
     let mut key = [0u8; 32];
-    if let Some(pw) = password {
-        argon2::Argon2::default()
-            .hash_password_into(pw.as_bytes(), &salt, &mut key)
-            .map_err(|e| format!("key derivation failed: {e}"))?;
-    } else {
-        let derived = blake3::keyed_hash(&{
-            let mut k = [0u8; 32];
-            k.copy_from_slice(&salt[..16].repeat(2));
-            k
-        }, b"tallow-ephemeral-send-v1");
-        key.copy_from_slice(derived.as_bytes());
-    }
+    argon2::Argon2::default()
+        .hash_password_into(pw.as_bytes(), &salt, &mut key)
+        .map_err(|e| format!("key derivation failed: {e}"))?;
 
     let cipher = Aes256Gcm::new(GenericArray::from_slice(&key));
     let plaintext = cipher
         .decrypt(GenericArray::from_slice(&nonce), ciphertext.as_ref())
         .map_err(|e| format!("decryption failed (wrong password?): {e}"))?;
+
+    // Increment the access count on success (previously checked but never
+    // incremented — the enforcement was silently ineffective).
+    send.access_count = send.access_count.saturating_add(1);
 
     String::from_utf8(plaintext).map_err(|e| format!("decrypted data is not valid UTF-8: {e}"))
 }
@@ -559,45 +550,49 @@ mod tests {
 
     #[test]
     fn ephemeral_send_with_password() {
-        let send =
-            create_ephemeral_send("secret data", Some("hunter2"), 24, 3).expect("create");
+        let mut send = create_ephemeral_send("secret data", Some("hunter2"), 24, 3).expect("create");
         assert!(send.password_protected);
 
-        let plain = access_ephemeral_send(&send, Some("hunter2")).expect("access");
+        let plain = access_ephemeral_send(&mut send, Some("hunter2")).expect("access");
         assert_eq!(plain, "secret data");
+        // access_count is incremented by the access call itself
+        assert_eq!(send.access_count, 1);
     }
 
     #[test]
     fn ephemeral_send_wrong_password() {
-        let send =
-            create_ephemeral_send("secret data", Some("hunter2"), 24, 3).expect("create");
-        let result = access_ephemeral_send(&send, Some("wrong"));
+        let mut send = create_ephemeral_send("secret data", Some("hunter2"), 24, 3).expect("create");
+        let result = access_ephemeral_send(&mut send, Some("wrong"));
         assert!(result.is_err());
+        assert_eq!(send.access_count, 0, "failed access must not increment the count");
     }
 
     #[test]
-    fn ephemeral_send_no_password() {
-        let send = create_ephemeral_send("hello", None, 1, 5).expect("create");
-        assert!(!send.password_protected);
-
-        let plain = access_ephemeral_send(&send, None).expect("access");
-        assert_eq!(plain, "hello");
+    fn ephemeral_send_requires_password() {
+        // No-password sends are obfuscation, not encryption — they must be
+        // rejected outright (previously a deterministic key was derived from
+        // the stored salt, decryptable by anyone holding the struct).
+        let err = create_ephemeral_send("hello", None, 1, 5).unwrap_err();
+        assert!(
+            err.contains("password"),
+            "error should mention password: {err}"
+        );
     }
 
     #[test]
     fn ephemeral_send_expired() {
-        let mut send = create_ephemeral_send("x", None, 1, 5).expect("create");
+        let mut send = create_ephemeral_send("x", Some("pw"), 1, 5).expect("create");
         send.expire_at = "2020-01-01T00:00:00Z".to_string();
-        let result = access_ephemeral_send(&send, None);
+        let result = access_ephemeral_send(&mut send, Some("pw"));
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("expired"));
     }
 
     #[test]
     fn ephemeral_send_access_exhausted() {
-        let mut send = create_ephemeral_send("x", None, 1, 2).expect("create");
+        let mut send = create_ephemeral_send("x", Some("pw"), 1, 2).expect("create");
         send.access_count = 2;
-        let result = access_ephemeral_send(&send, None);
+        let result = access_ephemeral_send(&mut send, Some("pw"));
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("maximum access count"));
     }

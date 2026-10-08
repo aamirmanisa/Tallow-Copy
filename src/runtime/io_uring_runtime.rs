@@ -205,6 +205,88 @@ pub async fn append_file(path: &Path, data: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+// ── FFI Wrappers ────────────────────────────────────────────────────────────
+//
+// `extern "C"` entry points matching the declarations the LLVM codegen emits
+// in its preamble (src/codegen.rs: `declare ptr @tallow_iouring_read_file(ptr)`
+// etc.). Compiled Tallow binaries link these from libtallow.a / the runtime
+// archive, so no declared symbol is ever left undefined at link time.
+
+use std::ffi::c_char;
+
+/// Read a file through the io_uring/tokio backend.
+///
+/// Returns a NUL-terminated heap string with the file contents (UTF-8), or
+/// null on error (check `tallow_last_error`). Free with `tallow_free_string`.
+/// Binary content is rejected with an explicit error — the codegen string
+/// model is C-string based, and silently truncating at a NUL would corrupt
+/// the data.
+#[unsafe(no_mangle)]
+pub extern "C" fn tallow_iouring_read_file(path: *const c_char) -> *mut c_char {
+    let path_str = match unsafe { super::cstr_to_str(path) } {
+        Some(s) => s,
+        None => {
+            super::set_last_error("io_uring.read_file: null or invalid path".to_string());
+            return std::ptr::null_mut();
+        }
+    };
+    let rt = super::get_runtime();
+    match rt.block_on(read_file(std::path::Path::new(path_str))) {
+        Ok(bytes) => match String::from_utf8(bytes) {
+            Ok(s) => super::string_to_cstr(&s),
+            Err(_) => {
+                super::set_last_error(
+                    "io_uring.read_file: file content is not valid UTF-8 (binary files are not representable over the C-string FFI)"
+                        .to_string(),
+                );
+                std::ptr::null_mut()
+            }
+        },
+        Err(e) => {
+            super::set_last_error(format!("io_uring.read_file: {e}"));
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// Write `data_len` bytes of `data` to `path` through the io_uring/tokio
+/// backend (creates/truncates the file). Returns 0 on success, -1 on error
+/// (check `tallow_last_error`).
+#[unsafe(no_mangle)]
+pub extern "C" fn tallow_iouring_write_file(
+    path: *const c_char,
+    data: *const c_char,
+    data_len: i64,
+) -> i32 {
+    let path_str = match unsafe { super::cstr_to_str(path) } {
+        Some(s) => s,
+        None => {
+            super::set_last_error("io_uring.write_file: null or invalid path".to_string());
+            return -1;
+        }
+    };
+    let bytes: Vec<u8> = if data.is_null() || data_len <= 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(data as *const u8, data_len as usize) }.to_vec()
+    };
+    let rt = super::get_runtime();
+    match rt.block_on(write_file(std::path::Path::new(path_str), &bytes)) {
+        Ok(()) => 0,
+        Err(e) => {
+            super::set_last_error(format!("io_uring.write_file: {e}"));
+            -1
+        }
+    }
+}
+
+/// Name of the active I/O backend ("io_uring" or "epoll") as a static C
+/// string. Do not free.
+#[unsafe(no_mangle)]
+pub extern "C" fn tallow_iouring_backend_name() -> *const c_char {
+    backend_name().as_ptr() as *const c_char
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

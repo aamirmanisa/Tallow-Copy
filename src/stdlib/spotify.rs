@@ -1,5 +1,10 @@
 //! Standard library: `tallow.spotify` — Spotify APK modding pipeline.
 //!
+//! REGISTERED (FIX13, 2026-08-27): was honest-marked in FIX12 because it
+//! depends on the `walkdir` crate, which was not in Cargo.toml.
+//! `walkdir = "2"` (already in Cargo.lock at 2.5.0 as a transitive dep) is
+//! now a direct dependency and the module compiles + dispatches.
+//!
 //! Orchestrates the full modding pipeline: decompile → patch → rebuild → sign.
 //! Requires Java JRE + apktool (bundled at /tmp/apktool.jar).
 
@@ -117,5 +122,35 @@ impl Value {
             Value::String(s) if !s.is_empty() => Some(s.clone()),
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mod_apk_requires_apk_path() {
+        // Missing arg 0 must error before any Command::new / external tool.
+        let r = dispatch("mod_apk", vec![]).expect("mod_apk is a known arm");
+        let msg = r.expect_err("missing arg 0 should error before any Command::new");
+        assert!(msg.contains("spotify.mod_apk"), "{msg}");
+    }
+
+    #[test]
+    fn decompile_requires_apk_path() {
+        let r = dispatch("decompile", vec![]).expect("decompile is a known arm");
+        let msg = r.expect_err("missing arg 0 should error before any Command::new");
+        assert!(msg.contains("spotify.decompile"), "{msg}");
+    }
+
+    #[test]
+    fn unknown_returns_none() {
+        assert!(dispatch("nonsense", vec![]).is_none());
+    }
+
+    #[test]
+    fn dispatch_method_is_placeholder() {
+        assert!(dispatch_method(&Value::Nil, "anything", vec![]).is_none());
     }
 }

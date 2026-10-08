@@ -1,0 +1,568 @@
+﻿{
+    "schema_version":  "section9.pilot.kpi.v2",
+    "generated_at_utc":  "2026-04-23T02:35:11.4132548Z",
+    "line_key":  "S7-L219-L222",
+    "overall_status":  "PASS",
+    "routing_gate_lines":  [
+                               219,
+                               222
+                           ],
+    "source_inputs":  {
+                          "profile_sheet":  "/mnt/Personal/Nixe\\site_profiles_mega_sheet.csv",
+                          "pilot_cohort_csv":  "/mnt/Personal/Nixe\\artifacts\\phase8_evidence\\pilot_domains_200_wave4.csv",
+                          "baseline_json":  "/mnt/Personal/Nixe\\artifacts\\bench\\baseline\\baseline_snapshot_latest.json",
+                          "scan_exports_dir":  "/mnt/Personal/Nixe\\tallow-search\\api\\exports"
+                      },
+    "profile_universe":  {
+                             "rows_total":  15354,
+                             "unique_domains":  10719,
+                             "domain_class_counts":  {
+                                                         "standard":  1601,
+                                                         "expensive":  415,
+                                                         "cheap":  8703
+                                                     }
+                         },
+    "pilot_rollout":  {
+                          "target_domains":  200,
+                          "raw_rows":  200,
+                          "unique_domains":  200,
+                          "domain_class_counts":  {
+                                                      "standard":  32,
+                                                      "expensive":  12,
+                                                      "cheap":  156
+                                                  },
+                          "level_counts":  {
+                                               "L2":  135,
+                                               "L1":  21,
+                                               "L4":  9,
+                                               "L5":  3,
+                                               "L3":  32
+                                           },
+                          "transport_counts":  {
+                                                   "T4":  3,
+                                                   "T1":  156,
+                                                   "T3":  9,
+                                                   "T2":  32
+                                               },
+                          "depth_counts":  {
+                                               "D5":  3,
+                                               "D4":  9,
+                                               "D3":  32,
+                                               "D2":  135,
+                                               "D1":  21
+                                           },
+                          "budget_counts":  {
+                                                "standard":  32,
+                                                "expensive":  12,
+                                                "cheap":  156
+                                            },
+                          "route_tag_coverage_count":  200,
+                          "route_tag_coverage_share":  1,
+                          "unique_categories":  200,
+                          "top_categories":  [
+                                                 {
+                                                     "category":  "3D",
+                                                     "domains":  1
+                                                 },
+                                                 {
+                                                     "category":  "Accounting and Budget",
+                                                     "domains":  1
+                                                 },
+                                                 {
+                                                     "category":  "Aerospace",
+                                                     "domains":  1
+                                                 },
+                                                 {
+                                                     "category":  "Africa",
+                                                     "domains":  1
+                                                 },
+                                                 {
+                                                     "category":  "AI",
+                                                     "domains":  1
+                                                 },
+                                                 {
+                                                     "category":  "Airline",
+                                                     "domains":  1
+                                                 },
+                                                 {
+                                                     "category":  "Airlines",
+                                                     "domains":  1
+                                                 },
+                                                 {
+                                                     "category":  "Alcohol",
+                                                     "domains":  1
+                                                 },
+                                                 {
+                                                     "category":  "Alt",
+                                                     "domains":  1
+                                                 },
+                                                 {
+                                                     "category":  "Amazon \u003e Buyer",
+                                                     "domains":  1
+                                                 },
+                                                 {
+                                                     "category":  "Amazon \u003e Seller",
+                                                     "domains":  1
+                                                 },
+                                                 {
+                                                     "category":  "Analytics",
+                                                     "domains":  1
+                                                 },
+                                                 {
+                                                     "category":  "Android",
+                                                     "domains":  1
+                                                 },
+                                                 {
+                                                     "category":  "Anime",
+                                                     "domains":  1
+                                                 },
+                                                 {
+                                                     "category":  "Antiques",
+                                                     "domains":  1
+                                                 },
+                                                 {
+                                                     "category":  "App and Web Development",
+                                                     "domains":  1
+                                                 },
+                                                 {
+                                                     "category":  "App and Web Development \u003e Coding",
+                                                     "domains":  1
+                                                 },
+                                                 {
+                                                     "category":  "App and Web Development \u003e Web Platforms",
+                                                     "domains":  1
+                                                 },
+                                                 {
+                                                     "category":  "Apparel \u003e Activewear",
+                                                     "domains":  1
+                                                 },
+                                                 {
+                                                     "category":  "Apparel \u003e Casual \u0026 Formal",
+                                                     "domains":  1
+                                                 }
+                                             ],
+                          "route_tags_sample":  [
+                                                    {
+                                                        "domain":  "airalo.com",
+                                                        "route_signature":  "D2-T1-cheap",
+                                                        "route_depth":  "D2",
+                                                        "route_transport":  "T1",
+                                                        "route_transport_name":  "api_http",
+                                                        "route_budget":  "cheap",
+                                                        "route_reason":  "pilot_level_routing",
+                                                        "route_ladder":  "T1\u003eT2\u003eT3\u003eT4"
+                                                    },
+                                                    {
+                                                        "domain":  "msrgear.com",
+                                                        "route_signature":  "D2-T1-cheap",
+                                                        "route_depth":  "D2",
+                                                        "route_transport":  "T1",
+                                                        "route_transport_name":  "api_http",
+                                                        "route_budget":  "cheap",
+                                                        "route_reason":  "pilot_level_routing",
+                                                        "route_ladder":  "T1\u003eT2\u003eT3\u003eT4"
+                                                    },
+                                                    {
+                                                        "domain":  "alphaleteathletics.com",
+                                                        "route_signature":  "D3-T2-standard",
+                                                        "route_depth":  "D3",
+                                                        "route_transport":  "T2",
+                                                        "route_transport_name":  "static_http",
+                                                        "route_budget":  "standard",
+                                                        "route_reason":  "pilot_level_routing",
+                                                        "route_ladder":  "T2\u003eT3\u003eT4"
+                                                    },
+                                                    {
+                                                        "domain":  "mastercard.us",
+                                                        "route_signature":  "D2-T1-cheap",
+                                                        "route_depth":  "D2",
+                                                        "route_transport":  "T1",
+                                                        "route_transport_name":  "api_http",
+                                                        "route_budget":  "cheap",
+                                                        "route_reason":  "pilot_level_routing",
+                                                        "route_ladder":  "T1\u003eT2\u003eT3\u003eT4"
+                                                    },
+                                                    {
+                                                        "domain":  "liveatc.net",
+                                                        "route_signature":  "D1-T1-cheap",
+                                                        "route_depth":  "D1",
+                                                        "route_transport":  "T1",
+                                                        "route_transport_name":  "api_http",
+                                                        "route_budget":  "cheap",
+                                                        "route_reason":  "pilot_level_routing",
+                                                        "route_ladder":  "T1\u003eT2\u003eT3\u003eT4"
+                                                    },
+                                                    {
+                                                        "domain":  "ubereats.com",
+                                                        "route_signature":  "D4-T3-expensive",
+                                                        "route_depth":  "D4",
+                                                        "route_transport":  "T3",
+                                                        "route_transport_name":  "rendered_http",
+                                                        "route_budget":  "expensive",
+                                                        "route_reason":  "pilot_level_routing",
+                                                        "route_ladder":  "T3\u003eT4"
+                                                    },
+                                                    {
+                                                        "domain":  "gigantti.fi",
+                                                        "route_signature":  "D2-T1-cheap",
+                                                        "route_depth":  "D2",
+                                                        "route_transport":  "T1",
+                                                        "route_transport_name":  "api_http",
+                                                        "route_budget":  "cheap",
+                                                        "route_reason":  "pilot_level_routing",
+                                                        "route_ladder":  "T1\u003eT2\u003eT3\u003eT4"
+                                                    },
+                                                    {
+                                                        "domain":  "myperfumesselectusa.com",
+                                                        "route_signature":  "D2-T1-cheap",
+                                                        "route_depth":  "D2",
+                                                        "route_transport":  "T1",
+                                                        "route_transport_name":  "api_http",
+                                                        "route_budget":  "cheap",
+                                                        "route_reason":  "pilot_level_routing",
+                                                        "route_ladder":  "T1\u003eT2\u003eT3\u003eT4"
+                                                    },
+                                                    {
+                                                        "domain":  "mohawkaustin.com",
+                                                        "route_signature":  "D1-T1-cheap",
+                                                        "route_depth":  "D1",
+                                                        "route_transport":  "T1",
+                                                        "route_transport_name":  "api_http",
+                                                        "route_budget":  "cheap",
+                                                        "route_reason":  "pilot_level_routing",
+                                                        "route_ladder":  "T1\u003eT2\u003eT3\u003eT4"
+                                                    },
+                                                    {
+                                                        "domain":  "mooncalendar.astro-seek.com",
+                                                        "route_signature":  "D1-T1-cheap",
+                                                        "route_depth":  "D1",
+                                                        "route_transport":  "T1",
+                                                        "route_transport_name":  "api_http",
+                                                        "route_budget":  "cheap",
+                                                        "route_reason":  "pilot_level_routing",
+                                                        "route_ladder":  "T1\u003eT2\u003eT3\u003eT4"
+                                                    },
+                                                    {
+                                                        "domain":  "estatesales.net",
+                                                        "route_signature":  "D2-T1-cheap",
+                                                        "route_depth":  "D2",
+                                                        "route_transport":  "T1",
+                                                        "route_transport_name":  "api_http",
+                                                        "route_budget":  "cheap",
+                                                        "route_reason":  "pilot_level_routing",
+                                                        "route_ladder":  "T1\u003eT2\u003eT3\u003eT4"
+                                                    },
+                                                    {
+                                                        "domain":  "therabody.com",
+                                                        "route_signature":  "D2-T1-cheap",
+                                                        "route_depth":  "D2",
+                                                        "route_transport":  "T1",
+                                                        "route_transport_name":  "api_http",
+                                                        "route_budget":  "cheap",
+                                                        "route_reason":  "pilot_level_routing",
+                                                        "route_ladder":  "T1\u003eT2\u003eT3\u003eT4"
+                                                    },
+                                                    {
+                                                        "domain":  "xcoser.com",
+                                                        "route_signature":  "D2-T1-cheap",
+                                                        "route_depth":  "D2",
+                                                        "route_transport":  "T1",
+                                                        "route_transport_name":  "api_http",
+                                                        "route_budget":  "cheap",
+                                                        "route_reason":  "pilot_level_routing",
+                                                        "route_ladder":  "T1\u003eT2\u003eT3\u003eT4"
+                                                    },
+                                                    {
+                                                        "domain":  "kingspastry.com",
+                                                        "route_signature":  "D2-T1-cheap",
+                                                        "route_depth":  "D2",
+                                                        "route_transport":  "T1",
+                                                        "route_transport_name":  "api_http",
+                                                        "route_budget":  "cheap",
+                                                        "route_reason":  "pilot_level_routing",
+                                                        "route_ladder":  "T1\u003eT2\u003eT3\u003eT4"
+                                                    },
+                                                    {
+                                                        "domain":  "fontshare.com",
+                                                        "route_signature":  "D1-T1-cheap",
+                                                        "route_depth":  "D1",
+                                                        "route_transport":  "T1",
+                                                        "route_transport_name":  "api_http",
+                                                        "route_budget":  "cheap",
+                                                        "route_reason":  "pilot_level_routing",
+                                                        "route_ladder":  "T1\u003eT2\u003eT3\u003eT4"
+                                                    },
+                                                    {
+                                                        "domain":  "allure.com",
+                                                        "route_signature":  "D2-T1-cheap",
+                                                        "route_depth":  "D2",
+                                                        "route_transport":  "T1",
+                                                        "route_transport_name":  "api_http",
+                                                        "route_budget":  "cheap",
+                                                        "route_reason":  "pilot_level_routing",
+                                                        "route_ladder":  "T1\u003eT2\u003eT3\u003eT4"
+                                                    },
+                                                    {
+                                                        "domain":  "sleeper.com",
+                                                        "route_signature":  "D3-T2-standard",
+                                                        "route_depth":  "D3",
+                                                        "route_transport":  "T2",
+                                                        "route_transport_name":  "static_http",
+                                                        "route_budget":  "standard",
+                                                        "route_reason":  "pilot_level_routing",
+                                                        "route_ladder":  "T2\u003eT3\u003eT4"
+                                                    },
+                                                    {
+                                                        "domain":  "flightaware.com",
+                                                        "route_signature":  "D2-T1-cheap",
+                                                        "route_depth":  "D2",
+                                                        "route_transport":  "T1",
+                                                        "route_transport_name":  "api_http",
+                                                        "route_budget":  "cheap",
+                                                        "route_reason":  "pilot_level_routing",
+                                                        "route_ladder":  "T1\u003eT2\u003eT3\u003eT4"
+                                                    },
+                                                    {
+                                                        "domain":  "drizly.com",
+                                                        "route_signature":  "D3-T2-standard",
+                                                        "route_depth":  "D3",
+                                                        "route_transport":  "T2",
+                                                        "route_transport_name":  "static_http",
+                                                        "route_budget":  "standard",
+                                                        "route_reason":  "pilot_level_routing",
+                                                        "route_ladder":  "T2\u003eT3\u003eT4"
+                                                    },
+                                                    {
+                                                        "domain":  "umami.is",
+                                                        "route_signature":  "D1-T1-cheap",
+                                                        "route_depth":  "D1",
+                                                        "route_transport":  "T1",
+                                                        "route_transport_name":  "api_http",
+                                                        "route_budget":  "cheap",
+                                                        "route_reason":  "pilot_level_routing",
+                                                        "route_ladder":  "T1\u003eT2\u003eT3\u003eT4"
+                                                    },
+                                                    {
+                                                        "domain":  "lozo.com",
+                                                        "route_signature":  "D2-T1-cheap",
+                                                        "route_depth":  "D2",
+                                                        "route_transport":  "T1",
+                                                        "route_transport_name":  "api_http",
+                                                        "route_budget":  "cheap",
+                                                        "route_reason":  "pilot_level_routing",
+                                                        "route_ladder":  "T1\u003eT2\u003eT3\u003eT4"
+                                                    },
+                                                    {
+                                                        "domain":  "retailmenot.com",
+                                                        "route_signature":  "D2-T1-cheap",
+                                                        "route_depth":  "D2",
+                                                        "route_transport":  "T1",
+                                                        "route_transport_name":  "api_http",
+                                                        "route_budget":  "cheap",
+                                                        "route_reason":  "pilot_level_routing",
+                                                        "route_ladder":  "T1\u003eT2\u003eT3\u003eT4"
+                                                    },
+                                                    {
+                                                        "domain":  "austin.eater.com",
+                                                        "route_signature":  "D2-T1-cheap",
+                                                        "route_depth":  "D2",
+                                                        "route_transport":  "T1",
+                                                        "route_transport_name":  "api_http",
+                                                        "route_budget":  "cheap",
+                                                        "route_reason":  "pilot_level_routing",
+                                                        "route_ladder":  "T1\u003eT2\u003eT3\u003eT4"
+                                                    },
+                                                    {
+                                                        "domain":  "fastly.com",
+                                                        "route_signature":  "D3-T2-standard",
+                                                        "route_depth":  "D3",
+                                                        "route_transport":  "T2",
+                                                        "route_transport_name":  "static_http",
+                                                        "route_budget":  "standard",
+                                                        "route_reason":  "pilot_level_routing",
+                                                        "route_ladder":  "T2\u003eT3\u003eT4"
+                                                    },
+                                                    {
+                                                        "domain":  "wordpress.com",
+                                                        "route_signature":  "D2-T1-cheap",
+                                                        "route_depth":  "D2",
+                                                        "route_transport":  "T1",
+                                                        "route_transport_name":  "api_http",
+                                                        "route_budget":  "cheap",
+                                                        "route_reason":  "pilot_level_routing",
+                                                        "route_ladder":  "T1\u003eT2\u003eT3\u003eT4"
+                                                    }
+                                                ]
+                      },
+    "kpi_dashboard":  {
+                          "class_benchmarks":  {
+                                                   "standard":  {
+                                                                    "class_key":  "standard",
+                                                                    "transports":  [
+                                                                                       "T3"
+                                                                                   ],
+                                                                    "transport_count":  1,
+                                                                    "avg_urls_per_min":  null,
+                                                                    "avg_records_per_min":  null,
+                                                                    "avg_cost_per_1m_valid_records_usd":  null,
+                                                                    "avg_success_rate":  0,
+                                                                    "avg_completeness":  0
+                                                                },
+                                                   "expensive":  {
+                                                                     "class_key":  "expensive",
+                                                                     "transports":  [
+                                                                                        "T4"
+                                                                                    ],
+                                                                     "transport_count":  1,
+                                                                     "avg_urls_per_min":  null,
+                                                                     "avg_records_per_min":  null,
+                                                                     "avg_cost_per_1m_valid_records_usd":  null,
+                                                                     "avg_success_rate":  0,
+                                                                     "avg_completeness":  0
+                                                                 },
+                                                   "cheap":  {
+                                                                 "class_key":  "cheap",
+                                                                 "transports":  [
+                                                                                    "T1",
+                                                                                    "T2"
+                                                                                ],
+                                                                 "transport_count":  2,
+                                                                 "avg_urls_per_min":  null,
+                                                                 "avg_records_per_min":  null,
+                                                                 "avg_cost_per_1m_valid_records_usd":  null,
+                                                                 "avg_success_rate":  0,
+                                                                 "avg_completeness":  0
+                                                             }
+                                               },
+                          "transport_benchmarks":  {
+                                                       "T4":  {
+                                                                  "transport":  "T4",
+                                                                  "transport_name":  "browser",
+                                                                  "sample_count":  1,
+                                                                  "avg_completeness":  0,
+                                                                  "avg_success_rate":  0
+                                                              },
+                                                       "T1":  {
+                                                                  "transport":  "T1",
+                                                                  "transport_name":  "api_http",
+                                                                  "sample_count":  1,
+                                                                  "avg_completeness":  0,
+                                                                  "avg_success_rate":  0
+                                                              },
+                                                       "T3":  {
+                                                                  "transport":  "T3",
+                                                                  "transport_name":  "rendered_http",
+                                                                  "sample_count":  1,
+                                                                  "avg_completeness":  0,
+                                                                  "avg_success_rate":  0
+                                                              },
+                                                       "T2":  {
+                                                                  "transport":  "T2",
+                                                                  "transport_name":  "static_http",
+                                                                  "sample_count":  1,
+                                                                  "avg_completeness":  0,
+                                                                  "avg_success_rate":  0
+                                                              }
+                                                   },
+                          "weighted_avg_urls_per_min":  0,
+                          "weighted_avg_records_per_min":  0,
+                          "weighted_avg_cost_per_1m_valid_records_usd":  0,
+                          "projected_minutes_for_pilot":  null,
+                          "t1_count":  156,
+                          "t2_count":  32,
+                          "t1_t2_count":  188,
+                          "t1_t2_share":  0.94,
+                          "t1_t2_threshold":  0.8,
+                          "t1_t2_threshold_pass":  true,
+                          "baseline_completeness_reference":  0,
+                          "projected_completeness":  0,
+                          "projected_completeness_samples":  200,
+                          "completeness_loss":  0,
+                          "completeness_no_loss":  true
+                      },
+    "scan_rollup":  {
+                        "status":  "SKIPPED_NO_EXPORTS",
+                        "exports_dir_resolved":  "",
+                        "export_files":  0,
+                        "raw_rows":  0,
+                        "domain_profile_matched":  0,
+                        "domain_profile_unmatched":  0,
+                        "route_tag_coverage_count":  0,
+                        "route_tag_coverage_share":  0,
+                        "out_csv":  ""
+                    },
+    "checks":  [
+                   {
+                       "name":  "pilot_rows_target",
+                       "status":  "PASS",
+                       "passed":  true,
+                       "message":  "Pilot domains: 200. Target minimum: 200.",
+                       "metric":  200,
+                       "threshold":  200
+                   },
+                   {
+                       "name":  "pilot_domain_class_coverage",
+                       "status":  "PASS",
+                       "passed":  true,
+                       "message":  "Pilot class buckets: 3.",
+                       "metric":  3,
+                       "threshold":  3
+                   },
+                   {
+                       "name":  "pilot_category_diversity",
+                       "status":  "PASS",
+                       "passed":  true,
+                       "message":  "Pilot category count: 200.",
+                       "metric":  200,
+                       "threshold":  25
+                   },
+                   {
+                       "name":  "benchmark_baseline_loaded",
+                       "status":  "PASS",
+                       "passed":  true,
+                       "message":  "Baseline class and transport benchmarks (T1/T2 + class buckets) detected.",
+                       "metric":  null,
+                       "threshold":  null
+                   },
+                   {
+                       "name":  "route_observability_tags_coverage",
+                       "status":  "PASS",
+                       "passed":  true,
+                       "message":  "Route observability tags present on 200/200 pilot outputs.",
+                       "metric":  200,
+                       "threshold":  200
+                   },
+                   {
+                       "name":  "pilot_t1_t2_share",
+                       "status":  "PASS",
+                       "passed":  true,
+                       "message":  "Pilot T1/T2 share: 94.00% (188/200).",
+                       "metric":  0.94,
+                       "threshold":  0.8
+                   },
+                   {
+                       "name":  "pilot_completeness_no_loss",
+                       "status":  "PASS",
+                       "passed":  true,
+                       "message":  "Baseline completeness=0; pilot projected completeness=0; loss=0.",
+                       "metric":  0,
+                       "threshold":  0
+                   },
+                   {
+                       "name":  "kpi_dashboard_written",
+                       "status":  "PASS",
+                       "passed":  true,
+                       "message":  "KPI dashboard artifacts produced under docs/mega and section9 signoff.",
+                       "metric":  null,
+                       "threshold":  null
+                   }
+               ],
+    "evidence_paths":  [
+                           "/mnt/Personal/Nixe\\docs\\mega\\pilot_domain_class_kpi_dashboard_latest.json",
+                           "/mnt/Personal/Nixe\\docs\\mega\\pilot_domain_class_kpi_dashboard_latest.md",
+                           "/mnt/Personal/Nixe\\docs\\mega\\pilot_domain_class_kpi_dashboard_latest.csv",
+                           "/mnt/Personal/Nixe\\tallow-search\\docs\\signoff\\section9_pilot_kpi_dashboard_latest.json",
+                           "/mnt/Personal/Nixe\\tallow-search\\docs\\signoff\\section9_pilot_kpi_dashboard_latest.txt",
+                           "/mnt/Personal/Nixe\\tallow-search\\docs\\signoff\\section9_pilot_kpi_dashboard_latest.md"
+                       ]
+}

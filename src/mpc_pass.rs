@@ -2,13 +2,22 @@
 //!
 //! Validates @mpc annotations on functions for secure multi-party computation:
 //! - E1800: threshold > parties in @mpc annotation
-//! - E1801: Non-encrypted argument in @mpc function (all MPC inputs should be encrypted)
+//! - E1801: (reserved) Non-encrypted argument in @mpc function — not yet
+//!   emitted; parameter encryption checking is not implemented
 //! - E1802: Invalid MPC protocol (not .shamir, .garbled_circuit, .bgw)
 //! - E1803: @mpc function with side effects (print, fetch, fs operations)
 //! - W1800: @mpc with threshold == 1 (no security benefit)
 //!
 //! @mpc annotated functions must be pure: no I/O, no side effects.
-//! They compile to secret sharing / garbled circuit protocols.
+//!
+//! **Scope — check-time analysis only.** This pass validates `@mpc` annotations
+//! and enforces purity at compile time; it does **not** generate secret-sharing
+//! or garbled-circuit code. There is no MPC codegen backend in this compiler,
+//! so an `@mpc` function is *not* automatically compiled to a multi-party
+//! protocol — it is simply a statically-checked, side-effect-free function
+//! carrying an MPC policy annotation. Actual secret sharing / garbled circuit
+//! execution would require a separate MPC runtime/backend that this pass does
+//! not provide.
 
 use std::collections::HashSet;
 

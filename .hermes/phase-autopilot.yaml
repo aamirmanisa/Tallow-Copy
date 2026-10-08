@@ -1,0 +1,543 @@
+# Nixe/Tallow Phase Autopilot
+# Generated: 2026-06-12 18:02 CDT
+# Updated: 2026-08-08 10:45 UTC
+#
+# Purpose:
+#   Drive the remaining Tallow/Nixe 1000x phases with a safe one-phase-at-a-time
+#   10-agent loop. This file is state + policy. The runnable prompt lives at:
+#   .hermes/prompts/nixe-phase-autopilot.md
+#
+# Safety model:
+#   - Never run more than one phase per autonomous tick.
+#   - Never auto-run live external scraping, credential/vault operations,
+#     deploys, destructive migrations, or Windows support work.
+#   - Stop on gate failure, dirty-scope ambiguity, or human-gated work.
+#   - Update project memory/status docs only after independent QA passes.
+
+schema_version: nixe.phase_autopilot.v1
+project_root: /mnt/Personal/Nixe
+active_platform: linux-cachyos
+max_agents_per_phase: 10
+mode: one_phase_per_run
+status: ready
+created_at: 2026-06-12 18:02 CDT
+last_updated: 2026-06-13 14:27 UTC
+
+state_files:
+  project_memory: .hermes/project-memory.md
+  blocker_register: docs/mega/tallow-1000x-blocker-register.md
+  capability_matrix: docs/mega/tallow-1000x-capability-matrix.md
+  execution_log: docs/mega/tallow-1000x-phase-execution-log.md
+  system_map: docs/mega/tallow-1000x-system-map.md
+
+completed_phases:
+  - id: phase1-linux-cachyos-substrate
+    status: accepted
+    acceptance_packet:
+      - docs/mega/phase1-finalization-10agent/final-integration-report.md
+      - docs/mega/phase1-finalization-10agent/agent-10-final-qa-gate.md
+    boundary: Linux/CachyOS runtime/toolchain/doctor/smoke substrate only; no production/live scraper readiness.
+  - id: phase2-contract-local-native
+    status: accepted
+    acceptance_packet:
+      - docs/mega/phase2-completion-10agent/final-integration-report.md
+      - docs/mega/phase2-completion-10agent/final-independent-qa-report.md
+    boundary: Contract/local-native completion only; no production/live scraper readiness.
+  - id: phase3-browser-contracts
+    status: accepted
+    acceptance_packet:
+      - docs/mega/phase3-browser-contracts-10agent/final-integration-report.md
+      - docs/mega/phase3-browser-contracts-10agent/final-independent-qa-report.md
+      - artifacts/phase3/artifact_manifest.json
+    boundary: Browser stdlib facade/contract and CDP pipe/fallback fail-closed boundary only; no live browser or production fallback readiness.
+  - id: phase4-browser-fallback-service
+    status: accepted
+    acceptance_packet:
+      - docs/mega/phase4-browser-fallback-service-10agent/final-integration-report.md
+      - docs/mega/phase4-browser-fallback-service-10agent/final-independent-qa-report.md
+      - artifacts/phase4/browser-fallback-service-local/artifact_manifest.json
+    boundary: Local/non-live browser fallback planner/service proof only; no live browser launch, live scraping, live artifact capture, credentials, or production fallback readiness.
+  - id: phase5-extraction-rows
+    status: accepted
+    acceptance_packet:
+      - docs/mega/phase5-extraction-rows-10agent/final-integration-report.md
+      - docs/mega/phase5-extraction-rows-10agent/final-independent-qa-report.md
+      - artifacts/phase5/extraction_rows/artifact_manifest.json
+    boundary: Local/mock schema-defined extraction row production, validation, quarantine, and artifact proof only; no live website extraction or production dataset readiness.
+  - id: phase7-artifacts-replay-observability
+    status: accepted
+    acceptance_packet:
+      - docs/mega/phase7-artifacts-replay-observability-10agent/final-integration-report.md
+      - docs/mega/phase7-artifacts-replay-observability-10agent/final-independent-qa-report.md
+      - artifacts/phase7/local-artifacts-replay-observability/artifact_manifest.json
+    boundary: Local artifact/replay/metrics proof only; no live replay, destructive retention purge, production incident automation, or production compliance enforcement.
+  - id: phase9-compliance-vault-retention
+    status: accepted
+    acceptance_packet:
+      - docs/mega/phase9-compliance-vault-retention-10agent/final-integration-report.md
+      - docs/mega/phase9-compliance-vault-retention-10agent/final-independent-qa-report.md
+      - artifacts/phase9/local-no-secret-compliance-proof/artifact_manifest.json
+    boundary: Local/no-secret compliance gate proof only; no live scraping, real vault/secrets, destructive retention purge, legal approval choice, or production compliance readiness.
+  - id: phase10-benchmarks-firecrawl
+    status: accepted
+    acceptance_packet:
+      - docs/mega/phase10-benchmarks-firecrawl-10agent/final-integration-report.md
+      - docs/mega/phase10-benchmarks-firecrawl-10agent/final-independent-qa-report.md
+      - artifacts/phase10/local-fixture-benchmark/tallow-local/artifact_manifest.json
+      - artifacts/phase10/local-fixture-benchmark/firecrawl-mock/artifact_manifest.json
+      - artifacts/phase10/local-fixture-comparison/artifact_manifest.json
+    boundary: Local/mock/offline benchmark protocol tooling and Firecrawl fixture-comparison scaffolding only; no live benchmark, paid API, Firecrawl service/API, performance superiority, production readiness, or Windows support.
+  - id: phase11-proving-grounds
+    status: accepted
+    acceptance_packet:
+      - docs/mega/phase11-proving-grounds-10agent/final-integration-report.md
+      - docs/mega/phase11-proving-grounds-10agent/final-independent-qa-report.md
+      - artifacts/phase11/controlled-local-proof/phase11-controlled-local-proof-001/artifact_manifest.json
+    boundary: Controlled local/fixture Tallow Search route-mix and HackTheCart import contract proof only; no live scraping, production writes, all-sites rollout, production readiness, secrets, deploys, paid benchmarks, or Windows support.
+  - id: docs-truth-continuous
+    status: accepted
+    acceptance_packet:
+      - docs/mega/docs-truth-reconciliation-10agent/final-integration-report.md
+      - docs/mega/docs-truth-reconciliation-10agent/final-independent-qa-report.md
+    boundary: Docs truth labels/map reconciliation for BLK-019 only; no new runtime, live scraper, production compliance, benchmark, deploy, or Windows readiness claims.
+
+stop_rules:
+  stop_on_gate_failure: true
+  stop_on_qa_failure: true
+  stop_on_human_gate: true
+  stop_on_unrelated_dirty_collision: true
+  stop_on_context_or_tool_budget_pressure: true
+  stop_on_missing_required_artifact: true
+  stop_on_live_external_network_requirement: true
+  stop_on_secret_or_credential_requirement: true
+  stop_on_destructive_migration_requirement: true
+  stop_on_deploy_or_publish_requirement: true
+  stop_on_windows_support_requirement_unless_explicitly_requested: true
+
+human_gates:
+  - live external scraping or crawling
+  - credential/vault configuration or secret material
+  - production compliance/legal approval policy choices
+  - destructive migrations, deletes, purges, or data rewrites
+  - deployment, publishing, release tagging, package upload, or remote service changes
+  - large paid benchmarks or external service cost exposure
+  - Windows support work unless Aamir explicitly requests it
+
+common_preflight_gates:
+  - name: cwd
+    command: pwd
+    expected_contains: /mnt/Personal/Nixe
+  - name: git-status-scoped
+    command: git status --short
+    expected: record dirty state; do not revert unrelated work
+  - name: phase1-regression-smoke
+    command: python3 scripts/phase1_smoke_ladder.py --skip-build --skip-targeted-tests
+    expected_contains: "Summary: pass=14 warn=0 fail=0"
+  - name: cargo-check
+    command: cargo check
+    expected_contains: finished-successfully-or-equivalent
+
+common_final_gates:
+  - name: phase1-regression-smoke
+    command: python3 scripts/phase1_smoke_ladder.py --skip-build --skip-targeted-tests
+    expected_contains: "Summary: pass=14 warn=0 fail=0"
+  - name: status-docs-updated
+    command: "python3 -c \"from pathlib import Path; root=Path('/mnt/Personal/Nixe'); [(_ for _ in ()).throw(AssertionError(rel)) for rel in ['.hermes/project-memory.md','docs/mega/tallow-1000x-blocker-register.md','docs/mega/tallow-1000x-capability-matrix.md','docs/mega/tallow-1000x-phase-execution-log.md'] if not (root/rel).exists()]; print('status docs present')\""
+    expected_contains: status docs present
+
+agent_roles:
+  - id: agent-01
+    role: current-state-and-blocker-audit
+    output: agent-01-current-state.md
+  - id: agent-02
+    role: contract-schema-api-surface-audit
+    output: agent-02-contract-surface.md
+  - id: agent-03
+    role: runtime-implementation-audit
+    output: agent-03-runtime-implementation.md
+  - id: agent-04
+    role: tdd-test-plan-and-regression-design
+    output: agent-04-test-plan.md
+  - id: agent-05
+    role: compliance-security-privacy-audit
+    output: agent-05-compliance-security.md
+  - id: agent-06
+    role: docs-status-consistency-audit
+    output: agent-06-docs-status.md
+  - id: agent-07
+    role: artifacts-observability-reporting-audit
+    output: agent-07-artifacts-observability.md
+  - id: agent-08
+    role: integration-design-smallest-closure-slice
+    output: agent-08-integration-design.md
+  - id: agent-09
+    role: validation-matrix
+    output: agent-09-validation-matrix.md
+  - id: agent-10
+    role: final-independent-qa-after-serial-integration
+    output: final-independent-qa-report.md
+
+phases:
+  - id: phase3-browser-contracts
+    title: Browser contracts, stdlib facade, and fallback boundary
+    status: accepted
+    completed_at: 2026-06-12T23:39:20Z
+    acceptance_packet:
+      - docs/mega/phase3-browser-contracts-10agent/final-integration-report.md
+      - docs/mega/phase3-browser-contracts-10agent/final-independent-qa-report.md
+      - artifacts/phase3/artifact_manifest.json
+    blockers: [BLK-011, BLK-012]
+    report_dir: docs/mega/phase3-browser-contracts-10agent
+    objective: >-
+      Make browser capabilities explicit and contract-tested without overclaiming live browser or production fallback readiness.
+      Close or reclassify browser stdlib facade and CDP pipe transport gaps.
+    allowed_scope:
+      - src/browser/**
+      - src/stdlib/**
+      - stdlib/browser.tl
+      - tests/browser_*.rs
+      - tests/stdlib*.rs
+      - docs/browser-*.md
+      - docs/operations/**
+      - docs/mega/**
+      - .hermes/project-memory.md
+      - artifacts/phase3/**
+    preferred_first_slice:
+      - classify browser APIs as implemented/partial/stubbed/research
+      - add browser surface manifest or extend stdlib surface manifest for browser APIs
+      - add explicit fail-closed tests for unsupported CDP pipe or implement it if small and provable
+      - add docs that stop implying unsupported pipe/fallback behavior is production-ready
+    required_gates:
+      - cargo check
+      - cargo test --test browser_codegen_integration codegen_emits_fetch_declaration -- --nocapture
+      - cargo test --test browser_flow_runtime_integration -- --nocapture
+      - python3 scripts/phase1_smoke_ladder.py --skip-build --skip-targeted-tests
+    human_gates:
+      - live browser launch beyond existing non-live/mock tests
+      - live external website scraping
+    completion_semantics: >-
+      Complete only for explicit browser contract/facade/pipe/fallback-boundary gates that are actually tested.
+      Live fallback production readiness remains a later claim unless live proof is explicitly approved.
+
+  - id: phase4-browser-fallback-service
+    title: Browser fallback service, reason-coded routing, and budgets
+    status: accepted
+    completed_at: 2026-06-13T04:07:29Z
+    acceptance_packet:
+      - docs/mega/phase4-browser-fallback-service-10agent/final-integration-report.md
+      - docs/mega/phase4-browser-fallback-service-10agent/final-independent-qa-report.md
+      - artifacts/phase4/browser-fallback-service-local/artifact_manifest.json
+    blockers: [BLK-008, BLK-011, BLK-012, BLK-015]
+    report_dir: docs/mega/phase4-browser-fallback-service-10agent
+    objective: >-
+      Promote the Phase 3 browser contract boundary into a safe local/non-live browser fallback service design and proof:
+      reason-coded fallback decisions, explicit budgets, fail-closed CDP transport policy, and artifact policy hooks without live external scraping by default.
+    allowed_scope:
+      - src/browser/**
+      - src/stdlib/browser.rs
+      - stdlib/browser.tl
+      - scripts/*browser*
+      - scripts/*fallback*
+      - tests/browser_*.rs
+      - tests/**browser**
+      - tests/**fallback**
+      - docs/browser-*.md
+      - docs/operations/**browser**
+      - docs/operations/**fallback**
+      - docs/mega/**
+      - artifacts/phase4/**
+      - .hermes/project-memory.md
+    preferred_first_slice:
+      - define browser fallback decision schema with reason codes and budgets
+      - add local/mock fallback planner proof that never launches live browser or touches external URLs
+      - enforce fail-closed behavior for live launch, CDP pipe, screenshots/HAR/DOM capture, and session/cookie reuse unless policy explicitly permits them
+      - connect Phase 3 browser capability manifest/status to the fallback planner
+    required_gates:
+      - cargo check
+      - cargo test --test browser_flow_runtime_integration -- --nocapture
+      - cargo test --test browser_contracts -- --nocapture
+      - python3 scripts/phase1_smoke_ladder.py --skip-build --skip-targeted-tests
+    human_gates:
+      - live browser launch
+      - live external website scraping
+      - HAR/screenshot/DOM capture against live targets
+      - session reuse or cookie handoff with real credentials
+      - production fallback budgets or compliance policy choices
+    completion_semantics: >-
+      Complete only for a local/non-live browser fallback planner/service boundary with reason codes, budgets,
+      artifact policy hooks, and fail-closed live behavior. Production/live browser fallback readiness remains blocked
+      behind explicit human approval and later compliance gates.
+
+  - id: phase5-extraction-rows
+    title: Schema-defined extraction rows and data-quality gates
+    status: accepted
+    completed_at: 2026-06-13T03:37:13Z
+    acceptance_packet:
+      - docs/mega/phase5-extraction-rows-10agent/final-integration-report.md
+      - docs/mega/phase5-extraction-rows-10agent/final-independent-qa-report.md
+      - artifacts/phase5/extraction_rows/artifact_manifest.json
+    blockers: [BLK-009]
+    report_dir: docs/mega/phase5-extraction-rows-10agent
+    objective: >-
+      Wire extraction schema contracts to concrete row production/validation semantics with confidence/null reasons,
+      selector health, drift signals, and quarantine behavior.
+    allowed_scope:
+      - schemas/tallow/**
+      - src/browser/smart_extract.rs
+      - src/browser/structured_data.rs
+      - src/browser/selector_chain.rs
+      - src/browser/schema_drift.rs
+      - scripts/validate_*rows*.py
+      - scripts/validate_*schema*.py
+      - tests/**extraction**
+      - tests/**schema**
+      - docs/qa/**
+      - docs/operations/**
+      - docs/mega/**
+      - artifacts/phase5/**
+      - .hermes/project-memory.md
+    preferred_first_slice:
+      - define normalized extraction row schema v1
+      - add row validator with quarantine output
+      - connect one local/mock extraction fixture to schema-defined rows
+      - keep browser/live extraction out unless explicitly approved
+    required_gates:
+      - cargo check
+      - python3 scripts/validate_tallow_contracts.py --report-path artifacts/phase2/contract_validation_report.json
+      - python3 scripts/phase1_smoke_ladder.py --skip-build --skip-targeted-tests
+    human_gates:
+      - live website extraction
+      - external production datasets
+    completion_semantics: >-
+      Complete when a local/mock schema-defined extraction row path is produced, validated, reported,
+      and QA-approved. Production crawling remains later.
+
+  - id: phase6-adaptive-scheduler
+    title: Adaptive scheduler, durable queue, checkpoints, and resume
+    status: accepted
+    completed_at: 2026-06-13T08:29:08Z
+    acceptance_packet:
+      - docs/mega/phase6-adaptive-scheduler-10agent/final-integration-report.md
+      - docs/mega/phase6-adaptive-scheduler-10agent/final-independent-qa-report.md
+      - artifacts/phase6/adaptive-scheduler-local/artifact_manifest.json
+      - artifacts/phase6/resume-proof/artifact_manifest.json
+      - artifacts/phase6/dlq-proof/artifact_manifest.json
+      - artifacts/phase6/blocked-proof/artifact_manifest.json
+    blockers: [BLK-007]
+    report_dir: docs/mega/phase6-adaptive-scheduler-10agent
+    objective: >-
+      Replace fixed parallel waves as the canonical production path with a Linux-native/adaptive scheduler design and tested local execution model.
+    allowed_scope:
+      - scripts/queue_*.py
+      - scripts/queue_*.ps1
+      - scripts/launch_tallow_parallel.ps1
+      - docs/operations/queue-dispatcher.md
+      - docs/qa/launcher-integration-tests.md
+      - docs/architecture/launch-report-schema.md
+      - tests/**queue**
+      - tests/**scheduler**
+      - artifacts/phase6/**
+      - docs/mega/**
+      - .hermes/project-memory.md
+    preferred_first_slice:
+      - local durable queue state model
+      - per-domain/adaptive budget calculation
+      - resume/checkpoint proof
+      - DLQ and blocked-target classification
+    required_gates:
+      - python3 -m py_compile scripts/*.py
+      - python3 scripts/phase1_smoke_ladder.py --skip-build --skip-targeted-tests
+    human_gates:
+      - production queue against real external targets
+      - destructive queue state purge
+    completion_semantics: >-
+      Complete for local durable scheduler proof only unless production queue execution is separately approved.
+
+  - id: phase7-artifacts-replay-observability
+    title: Artifact bundles, replay, exports, dashboards, and observability
+    status: accepted
+    completed_at: 2026-06-13T08:18:24Z
+    acceptance_packet:
+      - docs/mega/phase7-artifacts-replay-observability-10agent/final-integration-report.md
+      - docs/mega/phase7-artifacts-replay-observability-10agent/final-independent-qa-report.md
+      - artifacts/phase7/local-artifacts-replay-observability/artifact_manifest.json
+    blockers: []
+    report_dir: docs/mega/phase7-artifacts-replay-observability-10agent
+    objective: >-
+      Turn Phase 2 artifact manifests into replay/export/metrics/dashboard flows that are validated locally and compatible with later production phases.
+    allowed_scope:
+      - scripts/replay_*
+      - scripts/extract_run_metrics.*
+      - scripts/build_domain_dashboard.*
+      - scripts/package_artifact_bundle.*
+      - docs/operations/**
+      - docs/architecture/artifact-bundle.md
+      - docs/architecture/launch-report-schema.md
+      - tests/**artifact**
+      - tests/**replay**
+      - artifacts/phase7/**
+      - docs/mega/**
+      - .hermes/project-memory.md
+    preferred_first_slice:
+      - verify artifact manifest hashes after final report writes
+      - local replay dry-run default
+      - metrics extraction from Phase 2 proof reports
+      - dashboard/report fixture with no live I/O
+    required_gates:
+      - python3 scripts/phase1_smoke_ladder.py --skip-build --skip-targeted-tests
+    human_gates:
+      - live replay
+      - data purge/retention deletion
+    completion_semantics: Complete for local artifact/replay/metrics proof, not production incident automation.
+
+  - id: phase9-compliance-vault-retention
+    title: Compliance, vault-backed auth, redaction, retention, and audit gates
+    status: accepted
+    completed_at: 2026-06-13T09:00:07Z
+    acceptance_packet:
+      - docs/mega/phase9-compliance-vault-retention-10agent/final-integration-report.md
+      - docs/mega/phase9-compliance-vault-retention-10agent/final-independent-qa-report.md
+      - artifacts/phase9/local-no-secret-compliance-proof/artifact_manifest.json
+    blockers: [BLK-015]
+    report_dir: docs/mega/phase9-compliance-vault-retention-10agent
+    objective: >-
+      Implement production-grade compliance gates around manifests/runs without exposing secrets or running live targets by default.
+    allowed_scope:
+      - schemas/tallow/**
+      - scripts/*policy*
+      - scripts/*compliance*
+      - scripts/*vault*
+      - scripts/*retention*
+      - src/browser/compliance.rs
+      - src/browser/privacy.rs
+      - docs/operations/target-policy.md
+      - docs/operations/**compliance**
+      - tests/**compliance**
+      - tests/**policy**
+      - artifacts/phase9/**
+      - docs/mega/**
+      - .hermes/project-memory.md
+    preferred_first_slice:
+      - vault reference schema and fake/local resolver that never stores real secrets
+      - compliance audit report schema
+      - retention dry-run plan and refusal of destructive purge without human approval
+      - PII/redaction scanner for local proof artifacts
+    required_gates:
+      - python3 scripts/validate_tallow_contracts.py --report-path artifacts/phase2/contract_validation_report.json
+      - python3 scripts/phase1_smoke_ladder.py --skip-build --skip-targeted-tests
+    human_gates:
+      - real secrets
+      - real credential vault configuration
+      - destructive retention purge
+      - legal/compliance policy choice requiring Aamir approval
+    completion_semantics: >-
+      Complete only for local/no-secret compliance gate proof unless Aamir explicitly supplies/approves real vault and production policy work.
+
+  - id: phase10-benchmarks-firecrawl
+    title: Benchmark protocol, quality metrics, and Firecrawl comparison
+    status: accepted
+    completed_at: 2026-06-13T09:27:26Z
+    acceptance_packet:
+      - docs/mega/phase10-benchmarks-firecrawl-10agent/final-integration-report.md
+      - docs/mega/phase10-benchmarks-firecrawl-10agent/final-independent-qa-report.md
+      - artifacts/phase10/local-fixture-benchmark/tallow-local/artifact_manifest.json
+      - artifacts/phase10/local-fixture-benchmark/firecrawl-mock/artifact_manifest.json
+      - artifacts/phase10/local-fixture-comparison/artifact_manifest.json
+    blockers: [BLK-013, BLK-014, BLK-016]
+    report_dir: docs/mega/phase10-benchmarks-firecrawl-10agent
+    objective: >-
+      Align benchmark scripts with the official protocol and produce truthful local/mock or approved-live comparisons without inflated performance claims.
+    allowed_scope:
+      - docs/benchmarks/**
+      - scripts/benchmark_*
+      - scripts/compare_*
+      - firecrawl-self-hosted/**
+      - tests/**benchmark**
+      - artifacts/phase10/**
+      - docs/mega/**
+      - .hermes/project-memory.md
+    preferred_first_slice:
+      - benchmark output schema validator
+      - local fixture benchmark with summary/kpi/errors/raw/system metrics
+      - apples-to-apples Firecrawl harness design; run only if dependencies are local and approved
+    required_gates:
+      - python3 scripts/phase1_smoke_ladder.py --skip-build --skip-targeted-tests
+    human_gates:
+      - large benchmark runs
+      - paid APIs
+      - live web benchmarking
+      - starting Firecrawl services if resource-heavy or network-exposed
+    completion_semantics: Complete for reproducible benchmark protocol/tooling; performance claims require actual approved benchmark data.
+
+  - id: phase11-proving-grounds
+    title: Tallow Search and HackTheCart controlled proving grounds
+    status: accepted
+    completed_at: 2026-06-13T13:56:24Z
+    acceptance_packet:
+      - docs/mega/phase11-proving-grounds-10agent/final-integration-report.md
+      - docs/mega/phase11-proving-grounds-10agent/final-independent-qa-report.md
+      - artifacts/phase11/controlled-local-proof/phase11-controlled-local-proof-001/artifact_manifest.json
+    blockers: [BLK-017, BLK-018]
+    report_dir: docs/mega/phase11-proving-grounds-10agent
+    objective: >-
+      Prove Tallow artifacts can feed controlled downstream products with strict contracts and no broad all-sites rollout.
+    allowed_scope:
+      - tallow-search/**
+      - hackthecart/**
+      - docs/mega/**
+      - docs/operations/**
+      - artifacts/phase11/**
+      - .hermes/project-memory.md
+    preferred_first_slice:
+      - one tiny Tallow Search route-mix artifact proof
+      - one HackTheCart artifact-to-product import contract fixture
+      - no production data writes without approval
+    required_gates:
+      - python3 scripts/phase1_smoke_ladder.py --skip-build --skip-targeted-tests
+      - cargo test -p tallow-search-api
+      - cargo test -p hackthecart-api
+    human_gates:
+      - database writes outside temporary/local fixtures
+      - remote service credentials
+      - all-sites rollout
+    completion_semantics: Complete for controlled local proving-ground contract proof, not broad product rollout.
+
+  - id: docs-truth-continuous
+    title: Docs truth reconciliation and aspirational-claim cleanup
+    status: accepted
+    completed_at: 2026-06-13T14:27:18Z
+    acceptance_packet:
+      - docs/mega/docs-truth-reconciliation-10agent/final-integration-report.md
+      - docs/mega/docs-truth-reconciliation-10agent/final-independent-qa-report.md
+    blockers: [BLK-019]
+    report_dir: docs/mega/docs-truth-reconciliation-10agent
+    objective: >-
+      Keep authoritative docs aligned with verified capability and label research/aspirational docs so future agents do not resurrect stale claims.
+    allowed_scope:
+      - docs/**
+      - .hermes/project-memory.md
+    preferred_first_slice:
+      - scan for production/live/performance claims unsupported by current evidence
+      - update docs contract map
+      - add status labels or warning blocks to aspirational docs
+    required_gates:
+      - python3 scripts/phase1_smoke_ladder.py --skip-build --skip-targeted-tests
+    human_gates: []
+    completion_semantics: Complete when stale/aspirational claims are reconciled against current status docs and QA-approved.
+
+autopilot_outputs:
+  per_phase_readme: README.md
+  per_phase_final_integration: final-integration-report.md
+  per_phase_final_qa: final-independent-qa-report.md
+  per_phase_artifacts_dir: artifacts/<phase-id>/
+
+cron_recommendation:
+  enabled_by_default: true
+  job_id: 4453b1d5af88
+  name: Nixe/Tallow Phase Autopilot
+  schedule: every 30m
+  next_run_at: 2026-06-12T18:45:11.518490-05:00
+  max_phase_per_tick: 1
+  deliver: local
+  reason: >-
+    Scheduled after creating and validating the manifest/prompt/runbook. The job processes one pending phase per tick and stops on human gates.

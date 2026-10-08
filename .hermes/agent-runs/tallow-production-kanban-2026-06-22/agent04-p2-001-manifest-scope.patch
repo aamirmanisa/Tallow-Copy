@@ -1,0 +1,67 @@
+diff --git aa/scripts/generate_stdlib_surface_manifest.py bb/scripts/generate_stdlib_surface_manifest.py
+index 6a0836d..178dae3 100644
+--- aa/scripts/generate_stdlib_surface_manifest.py
++++ bb/scripts/generate_stdlib_surface_manifest.py
+@@ -17,7 +17,19 @@ from typing import Any
+ 
+ ROOT = Path(__file__).resolve().parents[1]
+ SCHEMA_VERSION = "tallow.stdlib_surface_manifest.v1"
+-SCRAPER_CRITICAL = {"http", "html", "json", "browser", "regex", "time", "env", "fs", "process"}
++SCRAPER_CRITICAL = {
++    "artifact",
++    "browser",
++    "fs",
++    "html",
++    "http",
++    "json",
++    "log",
++    "process",
++    "report",
++    "time",
++    "url",
++}
+ 
+ 
+ def stable_json(data: Any) -> str:
+@@ -83,7 +95,7 @@ def build_manifest() -> dict[str, Any]:
+     rust = collect_rust_modules()
+     docs = collect_doc_pages()
+     tests = collect_test_files()
+-    names = sorted(set(declared) | set(rust) | set(docs))
++    names = sorted(set(declared) | set(rust) | set(docs) | SCRAPER_CRITICAL)
+     modules = []
+     open_gaps = 0
+     for name in names:
+diff --git aa/tests/test_phase2_stdlib_surface_manifest.py bb/tests/test_phase2_stdlib_surface_manifest.py
+index 94bc341..eb649ed 100644
+--- aa/tests/test_phase2_stdlib_surface_manifest.py
++++ bb/tests/test_phase2_stdlib_surface_manifest.py
+@@ -63,6 +63,28 @@ class StdlibSurfaceManifestTests(unittest.TestCase):
+             self.assertIn("browser", modules)
+             self.assertIn(modules["browser"]["status"], {"aligned", "runtime_or_doc_gap", "declared_only", "runtime_only", "doc_only"})
+ 
++    def test_scraper_critical_scope_matches_p2_001_card(self) -> None:
++        with tempfile.TemporaryDirectory() as td:
++            out = Path(td) / "stdlib_surface_manifest.json"
++            result = subprocess.run(
++                [sys.executable, "-B", str(SCRIPT), "--output", str(out)],
++                cwd=ROOT,
++                text=True,
++                stdout=subprocess.PIPE,
++                stderr=subprocess.PIPE,
++                check=False,
++            )
++            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
++            manifest = json.loads(out.read_text(encoding="utf-8"))
++            required = {
++                "http", "html", "json", "browser", "fs", "time",
++                "log", "url", "process", "artifact", "report",
++            }
++            self.assertTrue(required.issubset(set(manifest["scraper_critical_modules"])))
++            modules = {module["name"]: module for module in manifest["modules"]}
++            self.assertEqual(modules["artifact"]["status"], "unknown")
++            self.assertEqual(modules["report"]["status"], "unknown")
++
+     def test_fail_on_drift_reports_open_gaps_without_hiding_manifest(self) -> None:
+         with tempfile.TemporaryDirectory() as td:
+             out = Path(td) / "stdlib_surface_manifest.json"

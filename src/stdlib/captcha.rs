@@ -17,6 +17,7 @@ use std::collections::HashMap;
 
 /// A detected CAPTCHA or WAF challenge.
 #[derive(Debug, Clone)]
+#[allow(dead_code)] // fields kept for classification detail; constructed by dispatch
 struct CaptchaChallenge {
     /// Provider: "turnstile", "hcaptcha", "recaptcha", "datadome", "perimeterx",
     /// "akamai", "cloudfront", "custom_js", "none"

@@ -98,7 +98,9 @@ pub fn load(path: &str) -> StdlibResult {
 /// Serialize a Tallow value to a TOML string.
 pub fn to_toml(value: &Value) -> StdlibResult {
     let toml_val = tallow_to_toml(value)?;
-    toml::to_string(&toml_val).map_err(|e| format!("config.to_toml: {e}"))
+    Ok(Value::String(
+        toml::to_string(&toml_val).map_err(|e| format!("config.to_toml: {e}"))?,
+    ))
 }
 
 /// Convert a `toml::Value` into a Tallow `Value`.
@@ -196,7 +198,7 @@ mod tests {
                     .iter()
                     .find(|(k, _)| matches!(k, Value::String(s) if s == "name"))
                     .map(|(_, v)| v.clone());
-                assert_eq!(name, Some(Value::String("test".into())));
+                assert!(matches!(name, Some(Value::String(s)) if s == "test"));
             }
             _ => panic!("expected map"),
         }
@@ -212,7 +214,7 @@ mod tests {
                     .iter()
                     .find(|(k, _)| matches!(k, Value::String(s) if s == "a"))
                     .map(|(_, v)| v.clone());
-                assert_eq!(a, Some(Value::Int(1)));
+                assert!(matches!(a, Some(Value::Int(1))));
             }
             _ => panic!("expected map"),
         }
@@ -231,6 +233,7 @@ mod tests {
             (Value::String("n".into()), Value::Int(7)),
         ]);
         let out = to_toml(&value).unwrap();
+        let Value::String(out) = &out else { panic!("expected string") };
         assert!(out.contains("title = \"hi\""));
         assert!(out.contains("n = 7"));
     }

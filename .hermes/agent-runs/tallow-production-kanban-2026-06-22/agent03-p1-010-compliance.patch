@@ -1,0 +1,236 @@
+--- a/tests/test_phase9_compliance_gate.py
++++ b/tests/test_phase9_compliance_gate.py
+@@ -157,6 +157,57 @@
+             )
+             self.assertEqual(validation.returncode, 0, validation.stderr + validation.stdout)
+ 
++    def test_p1_010_report_contract_carries_live_gate_metadata_without_destructive_retention(self) -> None:
++        """RED/P1-010: live/preflight consumers need legal + approval metadata in the gate report.
++
++        This is a local-proof contract scaffold only. It must not contact a real vault,
++        perform live scraping, or execute retention purge. The implementation should make
++        compliance_gate.py emit a production_gate/legal section and make contract
++        validation fail closed when those fields are missing.
++        """
++        phase_tmp_root = ROOT / "artifacts" / "phase9" / "tmp-tests"
++        phase_tmp_root.mkdir(parents=True, exist_ok=True)
++        with tempfile.TemporaryDirectory(dir=phase_tmp_root) as td:
++            temp = Path(td)
++            manifest_path = temp / "target-manifest.v2.json"
++            output_dir = temp / "proof"
++            write_json(
++                manifest_path,
++                target_manifest(auth_ref="vault://local/p1-010-demo-token"),
++            )
++
++            result = self.run_script(
++                "--target-manifest",
++                str(manifest_path),
++                "--output-dir",
++                str(output_dir),
++                "--human-approval-ref",
++                "P1-010-LOCAL-PREFLIGHT-APPROVAL",
++            )
++
++            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
++            report = read_json(output_dir / "compliance_audit_report.json")
++            self.assertTrue(report["passed"])
++            self.assertEqual(report["production_gate"]["approval_id"], "P1-010-LOCAL-PREFLIGHT-APPROVAL")
++            self.assertEqual(report["production_gate"]["legal_metadata_status"], "complete")
++            self.assertEqual(report["production_gate"]["redaction_status"], "passed")
++            self.assertEqual(report["production_gate"]["retention_status"], "dry_run_only")
++            self.assertFalse(report["production_gate"]["network_io_performed"])
++            self.assertFalse(report["production_gate"]["destructive_retention_performed"])
++            legal_targets = report["legal"]["targets"]
++            self.assertEqual(len(legal_targets), 1)
++            legal = legal_targets[0]
++            for key in ("target_id", "source_authority", "purpose", "legal_basis", "pii_policy", "retention_days", "robots_mode"):
++                self.assertIn(key, legal)
++
++            validation = self.run_validator(
++                "--compliance-gate-report",
++                str(output_dir / "compliance_audit_report.json"),
++                "--report-path",
++                str(temp / "contract-validation.json"),
++            )
++            self.assertEqual(validation.returncode, 0, validation.stderr + validation.stdout)
++
+     def test_inline_secret_and_destructive_purge_fail_closed_without_leaking_secret(self) -> None:
+         phase_tmp_root = ROOT / "artifacts" / "phase9" / "tmp-tests"
+         phase_tmp_root.mkdir(parents=True, exist_ok=True)
+--- a/tests/test_phase2_request_plan_runner.py
++++ b/tests/test_phase2_request_plan_runner.py
+@@ -270,6 +270,101 @@
+             self.assertEqual(report["gates"][-1]["name"], "live_policy_preflight")
+             self.assertEqual(report["gates"][-1]["status"], "pass")
+ 
++    def test_p1_010_live_preflight_requires_compliance_gate_report_before_network(self) -> None:
++        """RED/P1-010: no live/live-preflight run may pass without a gate report."""
++        with tempfile.TemporaryDirectory() as td, LoopbackServer() as server:
++            temp = Path(td)
++            plan_path = temp / "plan.json"
++            manifest_path = temp / "manifest.json"
++            report_path = temp / "report.json"
++            output_dir = temp / "run"
++            url = f"{server.base_url}/status"
++            write_json(manifest_path, policy_manifest(url, deny_patterns=[]))
++            write_json(
++                plan_path,
++                base_plan(
++                    [{"target_id": "local_status", "url": url, "method": "GET"}],
++                    source_manifest=source_manifest_ref(manifest_path),
++                ),
++            )
++
++            result = self.run_runner(
++                "--plan",
++                str(plan_path),
++                "--report-path",
++                str(report_path),
++                "--output-dir",
++                str(output_dir),
++                "--network-scope",
++                "live-preflight",
++            )
++
++            self.assertEqual(server.requests, [])
++            self.assertEqual(result.returncode, 2, result.stderr + result.stdout)
++            report = json.loads(report_path.read_text(encoding="utf-8"))
++            self.assertFalse(report["passed"])
++            self.assertEqual(report["summary"]["executed"], 0)
++            self.assertEqual(report["summary"]["blocked"], 1)
++            self.assertEqual(report["requests"][0]["status"], "blocked")
++            codes = {reason["code"] for reason in report["requests"][0]["blocked_reasons"]}
++            self.assertIn("compliance_gate_report_required", codes)
++            self.assertEqual(report["gates"][-1]["name"], "production_compliance_gate")
++            self.assertEqual(report["gates"][-1]["status"], "fail")
++
++    def test_p1_010_live_preflight_rejects_gate_report_missing_legal_metadata_before_network(self) -> None:
++        """RED/P1-010: an attached but incomplete compliance report is fail-closed."""
++        with tempfile.TemporaryDirectory() as td, LoopbackServer() as server:
++            temp = Path(td)
++            plan_path = temp / "plan.json"
++            manifest_path = temp / "manifest.json"
++            compliance_report_path = temp / "compliance_audit_report.json"
++            report_path = temp / "report.json"
++            output_dir = temp / "run"
++            url = f"{server.base_url}/status"
++            write_json(manifest_path, policy_manifest(url, deny_patterns=[]))
++            source_ref = source_manifest_ref(manifest_path)
++            write_json(
++                plan_path,
++                base_plan(
++                    [{"target_id": "local_status", "url": url, "method": "GET"}],
++                    source_manifest=source_ref,
++                ),
++            )
++            write_json(
++                compliance_report_path,
++                {
++                    "schema_version": "tallow.compliance_gate_report.v1",
++                    "passed": True,
++                    "network_scope": "local",
++                    "target_manifest": {"sha256": source_ref["sha256"]},
++                    "summary": {"violations_count": 0, "redaction_findings_total": 0},
++                    "redaction": {"raw_values_emitted": False, "findings_total": 0, "findings": []},
++                    "retention": {"destructive_action_performed": False, "dry_run": True, "plans": []},
++                    "vault": {"real_vault_contacted": False, "no_secret_material_resolved": True},
++                    "non_claims": {"no_real_secret_material": True},
++                },
++            )
++
++            result = self.run_runner(
++                "--plan",
++                str(plan_path),
++                "--report-path",
++                str(report_path),
++                "--output-dir",
++                str(output_dir),
++                "--network-scope",
++                "live-preflight",
++                "--compliance-gate-report",
++                str(compliance_report_path),
++            )
++
++            self.assertEqual(server.requests, [])
++            self.assertEqual(result.returncode, 2, result.stderr + result.stdout)
++            report = json.loads(report_path.read_text(encoding="utf-8"))
++            self.assertEqual(report["summary"]["executed"], 0)
++            codes = {reason["code"] for reason in report["requests"][0]["blocked_reasons"]}
++            self.assertIn("compliance_gate_legal_metadata_missing", codes)
++
+     def test_manifest_denylist_blocks_before_local_network_io(self) -> None:
+         with tempfile.TemporaryDirectory() as td, LoopbackServer() as server:
+             temp = Path(td)
+--- a/tests/request_plan_cli.rs
++++ b/tests/request_plan_cli.rs
+@@ -235,6 +235,69 @@
+ }
+ 
+ #[test]
++fn run_plan_live_preflight_requires_compliance_gate_report_before_network() {
++    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback listener");
++    listener
++        .set_nonblocking(true)
++        .expect("set listener nonblocking");
++    let url = format!(
++        "http://127.0.0.1:{}/status",
++        listener.local_addr().unwrap().port()
++    );
++    let temp = tempfile::tempdir().expect("tempdir");
++    let plan_path = temp.path().join("live-preflight-missing-compliance-gate.request-plan.v1.json");
++    let manifest_path = temp.path().join("source.target-manifest.v2.json");
++    let output_dir = temp.path().join("run-artifacts");
++    std::fs::write(
++        &manifest_path,
++        serde_json::to_string_pretty(&policy_manifest(&url, vec![])).unwrap(),
++    )
++    .expect("write source manifest");
++    let plan = attach_source_manifest(minimal_plan(url), &manifest_path);
++    std::fs::write(&plan_path, serde_json::to_string_pretty(&plan).unwrap()).expect("write plan");
++
++    let output = Command::new(env!("CARGO_BIN_EXE_tallow"))
++        .args([
++            "run-plan",
++            "--plan",
++            plan_path.to_str().unwrap(),
++            "--output-dir",
++            output_dir.to_str().unwrap(),
++            "--network-scope",
++            "live-preflight",
++        ])
++        .output()
++        .expect("run tallow run-plan");
++
++    assert_eq!(
++        output.status.code(),
++        Some(2),
++        "stdout={}\nstderr={}",
++        String::from_utf8_lossy(&output.stdout),
++        String::from_utf8_lossy(&output.stderr)
++    );
++    let report: Value = serde_json::from_slice(&output.stdout).expect("stdout is JSON report");
++    assert_eq!(report["passed"], false);
++    assert_eq!(report["summary"]["executed"], 0);
++    assert_eq!(report["requests"][0]["status"], "blocked");
++    let codes: Vec<String> = report["requests"][0]["blocked_reasons"]
++        .as_array()
++        .expect("blocked reasons")
++        .iter()
++        .map(|reason| reason["code"].as_str().unwrap_or_default().to_string())
++        .collect();
++    assert!(
++        codes.iter().any(|code| code == "compliance_gate_report_required"),
++        "expected compliance_gate_report_required in {codes:?}"
++    );
++    match listener.accept() {
++        Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
++        Ok((_, addr)) => panic!("compliance gate unexpectedly opened connection from {addr}"),
++        Err(err) => panic!("unexpected listener error: {err}"),
++    }
++}
++
++#[test]
+ fn run_plan_live_approved_requires_isolated_output_dir_before_network() {
+     let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback listener");
+     listener

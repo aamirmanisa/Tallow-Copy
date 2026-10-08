@@ -1,5 +1,9 @@
 //! Cross-platform path normalization utilities.
 //!
+//! FIX12 (2026-08-27): wired into stdlib dispatch (`path_util.normalize_path`,
+//! `path_util.is_case_sensitive`, `path_util.paths_equal`). No `.tl` contract
+//! file exists yet — callable as a direct native module.
+//!
 //! Provides consistent path handling across Windows, Linux, and macOS:
 //! - Backslash-to-forward-slash normalization
 //! - Long path prefix (\\?\) on Windows
@@ -7,6 +11,38 @@
 //! - Platform-aware path equality comparison
 
 use std::path::{Path, PathBuf};
+
+use super::StdlibResult;
+use crate::interp::Value;
+
+/// Contract-level dispatch for `path_util.*` functions (wired FIX12).
+pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
+    match function {
+        "normalize_path" => {
+            let s = match args.first() {
+                Some(Value::String(s)) => s.clone(),
+                _ => return Some(Err("path_util.normalize_path: expected a String".into())),
+            };
+            Some(Ok(Value::String(
+                normalize_path(&s).to_string_lossy().into_owned(),
+            )))
+        }
+        "is_case_sensitive" => Some(Ok(Value::Bool(is_case_sensitive()))),
+        "paths_equal" => {
+            let (a, b) = match (args.first(), args.get(1)) {
+                (Some(Value::String(a)), Some(Value::String(b))) => (a.clone(), b.clone()),
+                _ => return Some(Err("path_util.paths_equal: expected two Strings".into())),
+            };
+            Some(Ok(Value::Bool(paths_equal(Path::new(&a), Path::new(&b)))))
+        }
+        _ => None,
+    }
+}
+
+/// Contract-level dispatch for `path_util` struct methods (none today).
+pub fn dispatch_method(_object: &Value, _method: &str, _args: Vec<Value>) -> Option<StdlibResult> {
+    None
+}
 
 /// Normalize a path for cross-platform consistency.
 ///

@@ -2,9 +2,12 @@
 // All crypto is method-based, not library-based.
 // Default: ML-KEM-768 (PQC), Argon2id (passwords), BLAKE3 (hashing)
 
+/// Secret-qualified key material (`secret T` is only valid on a type alias).
+type SecretBytes = secret Bytes
+
 struct KeyPair {
     public:  Bytes,
-    private: secret Bytes,
+    private: SecretBytes,
 }
 
 impl KeyPair {
@@ -24,7 +27,7 @@ impl KeyPair {
 }
 
 struct SymKey {
-    data: secret Bytes,
+    data: SecretBytes,
 }
 
 impl SymKey {
@@ -543,7 +546,6 @@ struct TpmSealedData {
     sealed_blob:   String,
     pcr_policy:    String,
     auth_tag:      String,
-    original_data: String,
 }
 
 struct TpmPcrValue {

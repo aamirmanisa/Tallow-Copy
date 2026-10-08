@@ -36,11 +36,24 @@ impl TorInstance {
 
     /// Lazily connect to the control port, returning a mutable reference
     /// to the [`TorControlPort`] client.
+    ///
+    /// Managed instances (spawned by [`TorManager::start`]) authenticate
+    /// with the **instance data-dir cookie** — the manager wrote an explicit
+    /// `CookieAuthFile` into the instance torrc, so the path is
+    /// deterministic. System/external instances keep [`AuthMethod::AutoDetect`].
     pub async fn connect_control(&mut self) -> Result<&mut TorControlPort, TorError> {
         if self.control.is_none() {
             let addr: SocketAddr = ([127, 0, 0, 1], self.control_port).into();
             let mut ctrl = TorControlPort::connect(addr).await?;
-            ctrl.authenticate(AuthMethod::AutoDetect).await?;
+            if self.child.is_some() {
+                // Audit B2: AutoDetect never probed instance data dirs, so
+                // every manager-spawned daemon got 515 and bootstrap failed.
+                // The torrc pins CookieAuthFile to our own data dir — use it.
+                let cookie = self.data_dir.join("control_auth_cookie");
+                ctrl.authenticate(AuthMethod::Cookie(cookie)).await?;
+            } else {
+                ctrl.authenticate(AuthMethod::AutoDetect).await?;
+            }
             self.control = Some(ctrl);
         }
         // SAFETY: we just set it to Some above if it was None.
@@ -116,15 +129,14 @@ impl TorManager {
                 ))
             })?;
 
-            // Write a minimal torrc.
+            // Write a minimal torrc. `CookieAuthFile` is pinned to the
+            // instance data dir (audit finding B2): the manager's control
+            // client authenticates with exactly this cookie, and Tor writes
+            // it there on startup — without the explicit line the cookie path
+            // is only Tor's implicit default, and AutoDetect-style lookups
+            // that never probe the instance dir fail auth with 515.
             let torrc_path = data_dir.join("torrc");
-            let torrc_content = format!(
-                "SocksPort {socks_port}\n\
-                 ControlPort {control_port}\n\
-                 DataDirectory {dir}\n\
-                 CookieAuthentication 1\n",
-                dir = data_dir.display(),
-            );
+            let torrc_content = render_torrc(socks_port, control_port, &data_dir);
             std::fs::write(&torrc_path, &torrc_content).map_err(|e| {
                 TorError::Io(format!(
                     "cannot write torrc {}: {e}",
@@ -218,6 +230,24 @@ impl Drop for TorManager {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+/// Render the torrc for one managed instance.
+///
+/// The `CookieAuthFile` line is explicit (not Tor's implicit
+/// `<DataDirectory>/control_auth_cookie` default) so the manager's control
+/// client can authenticate against the exact path it knows — audit finding
+/// B2 fix. Pure so it is unit-testable without spawning a daemon.
+fn render_torrc(socks_port: u16, control_port: u16, data_dir: &PathBuf) -> String {
+    format!(
+        "SocksPort {socks_port}\n\
+         ControlPort {control_port}\n\
+         DataDirectory {dir}\n\
+         CookieAuthentication 1\n\
+         CookieAuthFile {cookie}\n",
+        dir = data_dir.display(),
+        cookie = data_dir.join("control_auth_cookie").display(),
+    )
+}
 
 /// Locate the `tor` binary on the system.
 ///
@@ -353,5 +383,41 @@ mod tests {
         assert_eq!(9051 + 1 * 2, 9053); // instance 1: control=9053
         assert_eq!(9050 + 4 * 2, 9058); // instance 4: socks=9058
         assert_eq!(9051 + 4 * 2, 9059); // instance 4: control=9059
+    }
+
+    #[test]
+    fn torrc_pins_cookie_auth_file_to_instance_data_dir() {
+        // Audit B2 regression: the generated torrc must name the instance
+        // cookie explicitly so the manager's control client (which
+        // authenticates with AuthMethod::Cookie(data_dir/control_auth_cookie))
+        // and any AutoDetect probing can find it. Without this line,
+        // manager-spawned daemons failed control auth with 515.
+        let data_dir = PathBuf::from("/tmp/tor-test/instance_3");
+        let torrc = render_torrc(9056, 9057, &data_dir);
+
+        assert!(
+            torrc.contains("CookieAuthentication 1"),
+            "torrc must enable cookie auth: {torrc}"
+        );
+        assert!(
+            torrc.contains("CookieAuthFile /tmp/tor-test/instance_3/control_auth_cookie"),
+            "torrc must pin CookieAuthFile to the instance data dir: {torrc}"
+        );
+        // The cookie path the manager authenticates with must be derivable
+        // from the rendered torrc (one source of truth).
+        let expected = data_dir.join("control_auth_cookie");
+        let rendered_line = torrc
+            .lines()
+            .find(|l| l.starts_with("CookieAuthFile"))
+            .expect("CookieAuthFile line present");
+        assert_eq!(
+            rendered_line,
+            format!("CookieAuthFile {}", expected.display()),
+            "rendered CookieAuthFile must equal the instance cookie path"
+        );
+        // Ports still rendered.
+        assert!(torrc.contains("SocksPort 9056"));
+        assert!(torrc.contains("ControlPort 9057"));
+        assert!(torrc.contains("DataDirectory /tmp/tor-test/instance_3"));
     }
 }

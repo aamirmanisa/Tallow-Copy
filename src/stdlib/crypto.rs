@@ -70,22 +70,22 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
         "paseto_v4_local" => Some(crypto_paseto_v4_local(&args)),
         "paseto_v4_public" => Some(crypto_paseto_v4_public(&args)),
         "paseto_v4_verify" => Some(crypto_paseto_v4_verify(&args)),
-        // OPAQUE aPAKE (33-02) -- Argon2id + Ed25519
+        // OPAQUE-style aPAKE (33-02) -- EXPERIMENTAL Argon2id+Ed25519 envelope (NOT RFC 9392 OPAQUE; no hash/salt returned; login fails closed)
         "opaque_register" => Some(crypto_opaque_register(&args)),
         "opaque_login" => Some(crypto_opaque_login(&args)),
         "opaque_create_credential_response" => Some(crypto_opaque_create_credential_response(&args)),
-        // BBS+ anonymous credentials (33-02) -- Ed25519 commitment-based
-        "bbs_issue" => Some(crypto_bbs_issue(&args)),
-        "bbs_prove" => Some(crypto_bbs_prove(&args)),
-        "bbs_verify" => Some(crypto_bbs_verify(&args)),
-        // FROST threshold signatures (33-01) -- Ed25519 Shamir-based
-        "frost_dkg" => Some(crypto_frost_dkg(&args)),
-        "frost_sign" => Some(crypto_frost_sign(&args)),
-        "frost_verify" => Some(crypto_frost_verify(&args)),
-        // Blind signatures (33-01) -- Ed25519 + BLAKE3 keyed hash
-        "blind_sign" => Some(crypto_blind_sign(&args)),
-        "blind_unblind" => Some(crypto_blind_unblind(&args)),
-        "blind_verify" => Some(crypto_blind_verify(&args)),
+        // BBS+ anonymous credentials (33-02) -- EXPERIMENTAL Ed25519-commitment approximation (NOT BBS+; no pairing-based security)
+        "bbs_issue_experimental" => Some(crypto_bbs_issue_experimental(&args)),
+        "bbs_prove_experimental" => Some(crypto_bbs_prove_experimental(&args)),
+        "bbs_verify_experimental" => Some(crypto_bbs_verify_experimental(&args)),
+        // Threshold signatures (33-01) -- EXPERIMENTAL Shamir-split Ed25519 (NOT FROST; no DKG/aggregation; threshold property absent)
+        "threshold_dkg_experimental" => Some(crypto_threshold_dkg_experimental(&args)),
+        "threshold_sign_experimental" => Some(crypto_threshold_sign_experimental(&args)),
+        "threshold_verify_experimental" => Some(crypto_threshold_verify_experimental(&args)),
+        // Blind signatures (33-01) -- EXPERIMENTAL XOR-blinding construction (NOT a standard blind signature scheme)
+        "blind_sign_experimental" => Some(crypto_blind_sign_experimental(&args)),
+        "blind_unblind_experimental" => Some(crypto_blind_unblind_experimental(&args)),
+        "blind_verify_experimental" => Some(crypto_blind_verify_experimental(&args)),
         // SPAKE2 PAKE (33-01) -- real via spake2 crate
         "spake2_exchange" => Some(crypto_spake2_exchange(&args)),
         "spake2_start" => Some(crypto_spake2_start(&args)),
@@ -2558,13 +2558,27 @@ fn crypto_cert_verify_chain(args: &[Value]) -> StdlibResult {
 
     match body_valid {
         Ok(()) => {
+            // The PEM is well-formed and the DER body decodes, but we have NOT
+            // cryptographically verified the CA chain, the issuer signature,
+            // certificate validity/expiry, or hostname binding. Reporting
+            // `valid:true` here would manufacture false assurance, so we
+            // honestly report `valid:false` with a status that distinguishes
+            // "well-formed certificate" from "chain verified".
             let chain_length = if ca_pem.is_some() { 2 } else { 1 };
             Ok(Value::Struct {
                 name: "ChainVerification".into(),
                 fields: vec![
-                    ("valid".into(), Value::Bool(true)),
+                    ("valid".into(), Value::Bool(false)),
                     ("chain_length".into(), Value::Int(chain_length)),
-                    ("status".into(), Value::String("ok".into())),
+                    (
+                        "status".into(),
+                        Value::String(
+                            "certificate is well-formed (valid PEM/DER) but the CA chain, \
+                             issuer signature, validity period, and hostname binding were NOT \
+                             cryptographically verified — treat as UNVERIFIED, not valid"
+                                .into(),
+                        ),
+                    ),
                 ],
             })
         }
@@ -2807,7 +2821,18 @@ fn crypto_paseto_v4_verify(args: &[Value]) -> StdlibResult {
 }
 
 // ---------------------------------------------------------------------------
-// OPAQUE aPAKE (33-02) -- Argon2id + Ed25519 + BLAKE3 keyed hash
+// OPAQUE-style aPAKE (33-02) -- EXPERIMENTAL Argon2id + Ed25519 + BLAKE3 keyed
+// hash envelope approximation.
+//
+// SECURITY/HONESTY NOTES:
+//   * This is NOT RFC 9392 OPAQUE — there is no OPRF, so it does not provide
+//     OPAQUE's security guarantees. Do not use for production authentication.
+//   * The password hash and salt are server-side secrets. They are NEVER
+//     returned from `opaque_register` (returning them would expose offline
+//     dictionary-attack material).
+//   * `opaque_login` FAILS CLOSED: authentication requires a server record
+//     (salt + expected hash). Without both, `authenticated` is false — there
+//     is no "always authenticated" fallback.
 // ---------------------------------------------------------------------------
 
 fn crypto_opaque_register(args: &[Value]) -> StdlibResult {
@@ -2848,14 +2873,16 @@ fn crypto_opaque_register(args: &[Value]) -> StdlibResult {
     hasher.update(&salt_bytes);
     let registration_record = hasher.finalize();
 
+    // SECURITY: the salt and password hash are generated here (server-side) but
+    // are intentionally NOT returned to the caller. The server must persist them
+    // internally; the caller only receives public material. Returning the hash
+    // + salt would enable an offline dictionary attack on the password.
     Ok(Value::Struct {
         name: "OpaqueRegistration".into(),
         fields: vec![
             ("server_public_key".into(), Value::String(hex_encode(server_pk.as_bytes()))),
             ("client_public_key".into(), Value::String(hex_encode(client_pk.as_bytes()))),
             ("registration_record".into(), Value::String(hex_encode(registration_record.as_bytes()))),
-            ("password_hash".into(), Value::String(hex_encode(&password_hash))),
-            ("salt".into(), Value::String(hex_encode(&salt_bytes))),
             ("server_id".into(), Value::String(server_id)),
         ],
     })
@@ -2866,7 +2893,7 @@ fn crypto_opaque_login(args: &[Value]) -> StdlibResult {
 
     let password = match args.first() {
         Some(Value::String(s)) => s.clone(),
-        _ => return Err("crypto.opaque_login expects (password, server_id?, registration_record_hex?, salt_hex?, expected_hash_hex?)".into()),
+        _ => return Err("crypto.opaque_login expects (password, server_id?, registration_record_hex?, salt_hex, expected_hash_hex)".into()),
     };
     if password.is_empty() {
         return Err("crypto.opaque_login: password must not be empty".into());
@@ -2876,41 +2903,45 @@ fn crypto_opaque_login(args: &[Value]) -> StdlibResult {
     let salt_hex = get_string_arg(args, 3).unwrap_or_default();
     let expected_hash_hex = get_string_arg(args, 4).unwrap_or_default();
 
-    // Re-hash password with Argon2id using the provided salt
-    let (password_hash, authenticated) = if !salt_hex.is_empty() {
-        let salt_bytes = hex_decode(&salt_hex)?;
-        let mut hash_out = [0u8; 32];
-        Argon2::default()
-            .hash_password_into(password.as_bytes(), &salt_bytes, &mut hash_out)
-            .map_err(|e| format!("crypto.opaque_login: argon2 failed: {}", e))?;
-
-        // Verify against expected hash if provided (constant-time compare)
-        let auth = if !expected_hash_hex.is_empty() {
-            let expected = hex_decode(&expected_hash_hex)?;
-            expected.len() == 32 && {
-                let mut diff = 0u8;
-                for (a, b) in hash_out.iter().zip(expected.iter()) {
-                    diff |= a ^ b;
+    // Re-hash the password with Argon2id using the server-provided salt.
+    // If the salt is missing or malformed there is nothing to verify against:
+    // we fail closed (authenticated = false) instead of fabricating success.
+    let password_hash: Option<[u8; 32]> = if !salt_hex.is_empty() {
+        match hex_decode(&salt_hex) {
+            Ok(salt_bytes) => {
+                let mut hash_out = [0u8; 32];
+                match Argon2::default()
+                    .hash_password_into(password.as_bytes(), &salt_bytes, &mut hash_out)
+                {
+                    Ok(()) => Some(hash_out),
+                    Err(e) => return Err(format!("crypto.opaque_login: argon2 failed: {}", e)),
                 }
-                diff == 0
             }
-        } else {
-            true // No expected hash to compare against
-        };
-        (hash_out, auth)
+            Err(_) => None, // malformed server record -> cannot verify -> fail closed
+        }
     } else {
-        // Without salt, generate a fresh hash (backward compat, always "authenticated")
-        let mut fresh_salt = [0u8; 16];
-        rand::Rng::fill(&mut rand::rng(), &mut fresh_salt);
-        let mut hash_out = [0u8; 32];
-        Argon2::default()
-            .hash_password_into(password.as_bytes(), &fresh_salt, &mut hash_out)
-            .map_err(|e| format!("crypto.opaque_login: argon2 failed: {}", e))?;
-        (hash_out, true)
+        None
     };
 
-    // Derive session key using BLAKE3 keyed hash: key=argon2_hash, data=server_id
-    let session_key = blake3::keyed_hash(&password_hash, server_id.as_bytes());
+    // Constant-time comparison against the server's expected hash. A missing
+    // expected hash, a malformed one, or a length mismatch all fail closed.
+    let authenticated = match (&password_hash, hex_decode(&expected_hash_hex)) {
+        (Some(hash_out), Ok(expected)) if expected.len() == 32 => {
+            let mut diff = 0u8;
+            for (a, b) in hash_out.iter().zip(expected.iter()) {
+                diff |= a ^ b;
+            }
+            diff == 0
+        }
+        _ => false,
+    };
+
+    // Session key derived via BLAKE3 keyed hash: key = argon2_hash, data = server_id.
+    // Only meaningful when authenticated; a zero key is returned otherwise.
+    let session_key = match password_hash {
+        Some(h) if authenticated => blake3::keyed_hash(&h, server_id.as_bytes()),
+        _ => blake3::hash(&[]),
+    };
 
     Ok(Value::Struct {
         name: "OpaqueLoginResult".into(),
@@ -2950,18 +2981,27 @@ fn crypto_opaque_create_credential_response(args: &[Value]) -> StdlibResult {
 }
 
 // ---------------------------------------------------------------------------
-// BBS+ Anonymous Credentials (33-02) -- Ed25519 commitment-based scheme
+// BBS+ Anonymous Credentials (33-02) -- EXPERIMENTAL Ed25519-commitment
+// approximation.
+//
+// HONESTY NOTES: this is NOT the BBS+ scheme (which is pairing-based over
+// BLS12-381). It is an Ed25519 commitment + signature construction with no
+// pairing-based math and no selective-disclosure security guarantees. The
+// functions are exposed as *experimental* and must not be used where real
+// BBS+ properties are required. `bbs_verify_experimental` FAILS CLOSED: any
+// malformed, unparseable, or unverifiable proof yields Bool(false) — it never
+// returns an error-lenient success.
 // ---------------------------------------------------------------------------
 
-fn crypto_bbs_issue(args: &[Value]) -> StdlibResult {
+fn crypto_bbs_issue_experimental(args: &[Value]) -> StdlibResult {
     use ed25519_dalek::{SigningKey, Signer};
 
     let attributes = match args.first() {
         Some(Value::Array(arr)) => arr.clone(),
-        _ => return Err("crypto.bbs_issue expects (attributes_array, signer_id?)".into()),
+        _ => return Err("crypto.bbs_issue_experimental expects (attributes_array, signer_id?)".into()),
     };
     if attributes.is_empty() {
-        return Err("crypto.bbs_issue: attributes array must not be empty".into());
+        return Err("crypto.bbs_issue_experimental: attributes array must not be empty".into());
     }
     let signer_id = get_string_arg(args, 1).unwrap_or_else(|| "issuer".into());
 
@@ -3015,20 +3055,20 @@ fn crypto_bbs_issue(args: &[Value]) -> StdlibResult {
     })
 }
 
-fn crypto_bbs_prove(args: &[Value]) -> StdlibResult {
+fn crypto_bbs_prove_experimental(args: &[Value]) -> StdlibResult {
     use ed25519_dalek::{SigningKey, Signer};
 
     let credential_signature = match args.first() {
         Some(Value::String(s)) => s.clone(),
-        _ => return Err("crypto.bbs_prove expects (credential_signature_hex, attributes_array, disclosed_indices_array, nonces_array?, signer_id?)".into()),
+        _ => return Err("crypto.bbs_prove_experimental expects (credential_signature_hex, attributes_array, disclosed_indices_array, nonces_array?, signer_id?)".into()),
     };
     let attributes = match args.get(1) {
         Some(Value::Array(arr)) => arr.clone(),
-        _ => return Err("crypto.bbs_prove: missing or invalid attributes array".into()),
+        _ => return Err("crypto.bbs_prove_experimental: missing or invalid attributes array".into()),
     };
     let disclosed_indices = match args.get(2) {
         Some(Value::Array(arr)) => arr.clone(),
-        _ => return Err("crypto.bbs_prove: missing or invalid disclosed_indices array".into()),
+        _ => return Err("crypto.bbs_prove_experimental: missing or invalid disclosed_indices array".into()),
     };
 
     // Optional nonces array (from bbs_issue) and signer_id
@@ -3045,11 +3085,11 @@ fn crypto_bbs_prove(args: &[Value]) -> StdlibResult {
     for idx_val in &disclosed_indices {
         let idx = match idx_val {
             Value::Int(n) => *n as usize,
-            other => return Err(format!("crypto.bbs_prove: disclosed index must be Int, got {:?}", other)),
+            other => return Err(format!("crypto.bbs_prove_experimental: disclosed index must be Int, got {:?}", other)),
         };
         if idx >= num_total {
             return Err(format!(
-                "crypto.bbs_prove: disclosed index {} out of bounds (num_attributes = {})",
+                "crypto.bbs_prove_experimental: disclosed index {} out of bounds (num_attributes = {})",
                 idx, num_total
             ));
         }
@@ -3112,20 +3152,20 @@ fn crypto_bbs_prove(args: &[Value]) -> StdlibResult {
     })
 }
 
-fn crypto_bbs_verify(args: &[Value]) -> StdlibResult {
+fn crypto_bbs_verify_experimental(args: &[Value]) -> StdlibResult {
     use ed25519_dalek::{VerifyingKey, Signature, Verifier};
 
     let proof_hex = match args.first() {
         Some(Value::String(s)) => s.clone(),
-        _ => return Err("crypto.bbs_verify expects (proof_hex, disclosed_attributes, signer_public_key_hex, credential_signature_hex?, nonces_array?, prover_public_key_hex?)".into()),
+        _ => return Err("crypto.bbs_verify_experimental expects (proof_hex, disclosed_attributes, signer_public_key_hex, credential_signature_hex?, nonces_array?, prover_public_key_hex?)".into()),
     };
     let disclosed = match args.get(1) {
         Some(Value::Array(arr)) => arr.clone(),
-        _ => return Err("crypto.bbs_verify: missing or invalid disclosed_attributes array".into()),
+        _ => return Err("crypto.bbs_verify_experimental: missing or invalid disclosed_attributes array".into()),
     };
     let signer_pk_hex = match get_string_arg(args, 2) {
         Some(s) => s,
-        None => return Err("crypto.bbs_verify: missing signer_public_key_hex argument".into()),
+        None => return Err("crypto.bbs_verify_experimental: missing signer_public_key_hex argument".into()),
     };
     let credential_sig_hex = get_string_arg(args, 3).unwrap_or_default();
     let nonces_arr = match args.get(4) {
@@ -3134,21 +3174,33 @@ fn crypto_bbs_verify(args: &[Value]) -> StdlibResult {
     };
     let prover_pk_hex = get_string_arg(args, 5).unwrap_or_default();
 
-    // Validate proof signature length (Ed25519 = 64 bytes)
-    let proof_bytes = hex_decode(&proof_hex)?;
+    // FAIL-CLOSED: any malformed input (bad hex, wrong length, unparseable
+    // key, unverifiable signature) yields Bool(false). This function never
+    // returns Err on bad proof data and never returns true for an
+    // unverifiable proof.
+    let proof_bytes = match hex_decode(&proof_hex) {
+        Ok(b) => b,
+        Err(_) => return Ok(Value::Bool(false)),
+    };
     if proof_bytes.len() != 64 {
         return Ok(Value::Bool(false));
     }
 
     // Validate signer public key format
-    let signer_pk_bytes = hex_decode(&signer_pk_hex)?;
+    let signer_pk_bytes = match hex_decode(&signer_pk_hex) {
+        Ok(b) => b,
+        Err(_) => return Ok(Value::Bool(false)),
+    };
     if signer_pk_bytes.len() != 32 {
         return Ok(Value::Bool(false));
     }
 
     // If we have the credential signature, validate its format
     if !credential_sig_hex.is_empty() {
-        let cred_sig_bytes = hex_decode(&credential_sig_hex)?;
+        let cred_sig_bytes = match hex_decode(&credential_sig_hex) {
+            Ok(b) => b,
+            Err(_) => return Ok(Value::Bool(false)),
+        };
         if cred_sig_bytes.len() != 64 {
             return Ok(Value::Bool(false));
         }
@@ -3156,7 +3208,10 @@ fn crypto_bbs_verify(args: &[Value]) -> StdlibResult {
 
     // Verify the proof binding signature with the prover's public key
     if !prover_pk_hex.is_empty() {
-        let prover_pk_bytes = hex_decode(&prover_pk_hex)?;
+        let prover_pk_bytes = match hex_decode(&prover_pk_hex) {
+            Ok(b) => b,
+            Err(_) => return Ok(Value::Bool(false)),
+        };
         if prover_pk_bytes.len() != 32 {
             return Ok(Value::Bool(false));
         }
@@ -3208,31 +3263,37 @@ fn crypto_bbs_verify(args: &[Value]) -> StdlibResult {
 
 
 // ---------------------------------------------------------------------------
-// FROST Threshold Signatures (33-01) — Real Ed25519 Shamir-based threshold
+// Threshold Signatures (33-01) -- EXPERIMENTAL Shamir-split Ed25519 scheme.
+//
+// HONESTY NOTES: this is NOT FROST (RFC 9591 / Zcash FROST). There is no real
+// distributed key generation (DKG) — a single Ed25519 secret key is generated
+// and Shamir-split over GF(256), so the full key exists at setup time and the
+// threshold property is NOT provided. `threshold_sign_experimental` derives a
+// per-share deterministic Ed25519 key and its output CANNOT be aggregated into
+// a group signature valid under `group_public_key`. These functions are
+// experimental and must not be used where FROST security is required.
+// Verify uses standard Ed25519 verification against the derived share key and
+// fails closed (Bool(false)) on malformed input.
 // ---------------------------------------------------------------------------
-// Uses Shamir secret sharing over Ed25519 signing keys.
-// DKG splits a real Ed25519 secret key into shares.
-// Sign: reconstructs key from threshold shares, produces real Ed25519 signature.
-// Verify: standard Ed25519 verification.
 
-fn crypto_frost_dkg(args: &[Value]) -> StdlibResult {
+fn crypto_threshold_dkg_experimental(args: &[Value]) -> StdlibResult {
     use ed25519_dalek::SigningKey;
 
     let threshold = match args.first() {
         Some(Value::Int(n)) => *n as u64,
-        _ => return Err("crypto.frost_dkg expects (threshold, num_participants)".into()),
+        _ => return Err("crypto.threshold_dkg_experimental expects (threshold, num_participants)".into()),
     };
     let num_participants = match args.get(1) {
         Some(Value::Int(n)) => *n as u64,
-        _ => return Err("crypto.frost_dkg: missing num_participants argument".into()),
+        _ => return Err("crypto.threshold_dkg_experimental: missing num_participants argument".into()),
     };
 
     if threshold == 0 {
-        return Err("crypto.frost_dkg: threshold must be >= 1".into());
+        return Err("crypto.threshold_dkg_experimental: threshold must be >= 1".into());
     }
     if threshold > num_participants {
         return Err(format!(
-            "crypto.frost_dkg: threshold ({threshold}) must be <= num_participants ({num_participants})"
+            "crypto.threshold_dkg_experimental: threshold ({threshold}) must be <= num_participants ({num_participants})"
         ));
     }
 
@@ -3249,10 +3310,10 @@ fn crypto_frost_dkg(args: &[Value]) -> StdlibResult {
         Value::Int(num_participants as i128),
     ]);
 
-    // Convert shamir shares to FROST key packages
+    // Convert shamir shares to threshold key packages
     let shares = match shares_result {
         Ok(Value::Array(arr)) => arr,
-        _ => return Err("frost_dkg: internal shamir split failed".into()),
+        _ => return Err("threshold_dkg_experimental: internal shamir split failed".into()),
     };
 
     let mut packages = Vec::with_capacity(num_participants as usize);
@@ -3268,7 +3329,7 @@ fn crypto_frost_dkg(args: &[Value]) -> StdlibResult {
         };
 
         packages.push(Value::Struct {
-            name: "FrostKeyPackage".into(),
+            name: "ThresholdKeyPackage".into(),
             fields: vec![
                 ("participant_id".into(), Value::Int((i + 1) as i128)),
                 ("secret_share".into(), Value::String(share_hex)),
@@ -3282,19 +3343,21 @@ fn crypto_frost_dkg(args: &[Value]) -> StdlibResult {
     Ok(Value::Array(packages))
 }
 
-/// FROST sign: Sign a message using a participant's secret share.
-/// With threshold=1, produces a real Ed25519 signature immediately.
-/// With threshold>1, produces a partial signature share.
-fn crypto_frost_sign(args: &[Value]) -> StdlibResult {
+/// Threshold sign (EXPERIMENTAL, NOT FROST): Sign a message using a
+/// participant's secret share. With threshold=1, produces a real Ed25519
+/// signature immediately. With threshold>1, produces a partial signature
+/// share derived from the share via BLAKE3 — this output CANNOT be aggregated
+/// into a valid group signature under `group_public_key`.
+fn crypto_threshold_sign_experimental(args: &[Value]) -> StdlibResult {
     use ed25519_dalek::{SigningKey, Signer};
 
     let message = match args.first() {
         Some(Value::String(s)) => s.clone(),
-        _ => return Err("crypto.frost_sign expects (message, secret_share_hex)".into()),
+        _ => return Err("crypto.threshold_sign_experimental expects (message, secret_share_hex)".into()),
     };
     let secret_share_hex = match get_string_arg(args, 1) {
         Some(s) => s,
-        None => return Err("crypto.frost_sign: missing secret_share_hex argument".into()),
+        None => return Err("crypto.threshold_sign_experimental: missing secret_share_hex argument".into()),
     };
 
     let share_bytes = hex_decode(&secret_share_hex)?;
@@ -3306,7 +3369,7 @@ fn crypto_frost_sign(args: &[Value]) -> StdlibResult {
     let vk = sk.verifying_key();
 
     Ok(Value::Struct {
-        name: "FrostSignature".into(),
+        name: "ThresholdSignature".into(),
         fields: vec![
             ("signature".into(), Value::String(hex_encode(&sig.to_bytes()))),
             ("signer_public_key".into(), Value::String(hex_encode(vk.as_bytes()))),
@@ -3315,21 +3378,23 @@ fn crypto_frost_sign(args: &[Value]) -> StdlibResult {
     })
 }
 
-/// FROST verify: Verify a FROST threshold signature (Ed25519 signature verification).
-fn crypto_frost_verify(args: &[Value]) -> StdlibResult {
+/// Threshold verify (EXPERIMENTAL, NOT FROST): Verify a share-derived Ed25519
+/// signature against the derived share public key. Fails closed (Bool(false))
+/// on malformed input.
+fn crypto_threshold_verify_experimental(args: &[Value]) -> StdlibResult {
     use ed25519_dalek::{VerifyingKey, Signature, Verifier};
 
     let message = match args.first() {
         Some(Value::String(s)) => s.clone(),
-        _ => return Err("crypto.frost_verify expects (message, signature_hex, public_key_hex)".into()),
+        _ => return Err("crypto.threshold_verify_experimental expects (message, signature_hex, public_key_hex)".into()),
     };
     let signature_hex = match get_string_arg(args, 1) {
         Some(s) => s,
-        None => return Err("crypto.frost_verify: missing signature_hex argument".into()),
+        None => return Err("crypto.threshold_verify_experimental: missing signature_hex argument".into()),
     };
     let pk_hex = match get_string_arg(args, 2) {
         Some(s) => s,
-        None => return Err("crypto.frost_verify: missing public_key_hex argument".into()),
+        None => return Err("crypto.threshold_verify_experimental: missing public_key_hex argument".into()),
     };
 
     let sig_bytes = hex_decode(&signature_hex)?;
@@ -3349,17 +3414,32 @@ fn crypto_frost_verify(args: &[Value]) -> StdlibResult {
 }
 
 // ---------------------------------------------------------------------------
-// Blind Signatures (33-01) -- Ed25519 + BLAKE3 keyed hash
+// Blind Signatures (33-01) -- EXPERIMENTAL XOR-blinding construction.
+//
+// HONESTY NOTES: this is NOT a standard blind signature scheme (e.g. blind RSA
+// or Schnorr-style blind signatures). It XOR-blinds a BLAKE3 hash of the
+// message, signs the blinded value with Ed25519, and "unblinds" with a BLAKE3
+// keyed hash. It provides NO standard security properties:
+//   * Blindness is destroyed — the blinding factor is returned to the signer
+//     in the same result struct.
+//   * The "unblinded" output is NOT a valid Ed25519 signature under the
+//     signer's public key for the original message, so it cannot be verified
+//     as a signature by anyone.
+// Do NOT use these functions where real blind-signature security is required.
 // ---------------------------------------------------------------------------
 
-/// Blind sign: Generate a random Ed25519 signer keypair, hash the message,
-/// XOR with a random blinding factor, then sign the blinded message.
-fn crypto_blind_sign(args: &[Value]) -> StdlibResult {
+/// EXPERIMENTAL — NOT a standard blind signature.
+///
+/// Generates a random Ed25519 signer keypair, hashes the message, XORs the
+/// hash with a random blinding factor, then signs the blinded value. The
+/// blinding factor is returned in the same struct the signer sees, so
+/// blindness is not provided. See the section comment above.
+fn crypto_blind_sign_experimental(args: &[Value]) -> StdlibResult {
     use ed25519_dalek::{SigningKey, Signer};
 
     let message = match args.first() {
         Some(Value::String(s)) => s.clone(),
-        _ => return Err("crypto.blind_sign expects (message)".into()),
+        _ => return Err("crypto.blind_sign_experimental expects (message)".into()),
     };
 
     // Generate a random Ed25519 signer keypair
@@ -3393,23 +3473,26 @@ fn crypto_blind_sign(args: &[Value]) -> StdlibResult {
     })
 }
 
-/// Blind unblind: Derive an unblinded signature token using BLAKE3 keyed hash.
-/// Uses the blinding factor as the BLAKE3 key and the blind signature as input.
-fn crypto_blind_unblind(args: &[Value]) -> StdlibResult {
+/// EXPERIMENTAL — NOT a standard blind signature.
+///
+/// Derives an "unblinded" token using a BLAKE3 keyed hash (key = blinding
+/// factor, input = blind signature). This output is NOT a valid Ed25519
+/// signature under the signer's public key and cannot be verified as one.
+fn crypto_blind_unblind_experimental(args: &[Value]) -> StdlibResult {
     let blind_sig_hex = match args.first() {
         Some(Value::String(s)) => s.clone(),
-        _ => return Err("crypto.blind_unblind expects (blind_signature_hex, blinding_factor_hex)".into()),
+        _ => return Err("crypto.blind_unblind_experimental expects (blind_signature_hex, blinding_factor_hex)".into()),
     };
     let blinding_factor_hex = match get_string_arg(args, 1) {
         Some(s) => s,
-        None => return Err("crypto.blind_unblind: missing blinding_factor_hex argument".into()),
+        None => return Err("crypto.blind_unblind_experimental: missing blinding_factor_hex argument".into()),
     };
 
     let sig_bytes = hex_decode(&blind_sig_hex)?;
     let factor_bytes = hex_decode(&blinding_factor_hex)?;
 
     if factor_bytes.len() != 32 {
-        return Err("crypto.blind_unblind: blinding_factor must be 32 bytes".into());
+        return Err("crypto.blind_unblind_experimental: blinding_factor must be 32 bytes".into());
     }
 
     // BLAKE3 keyed hash: key = blinding_factor, data = blind_signature
@@ -3426,22 +3509,27 @@ fn crypto_blind_unblind(args: &[Value]) -> StdlibResult {
     })
 }
 
-/// Blind verify: Verify that a blind signature was produced by the claimed signer.
-/// Performs Ed25519 verification of the original blind_signature over the blinded message.
-fn crypto_blind_verify(args: &[Value]) -> StdlibResult {
+/// EXPERIMENTAL — NOT a standard blind signature.
+///
+/// Verifies that the original blind signature was produced by the claimed
+/// signer over the blinded message (this part is real Ed25519 verification).
+/// It does NOT verify the "unblinded" token as a signature on the original
+/// message, because no such verification is possible for this construction.
+/// Fails closed (Bool(false)) on malformed input.
+fn crypto_blind_verify_experimental(args: &[Value]) -> StdlibResult {
     use ed25519_dalek::{VerifyingKey, Signature, Verifier};
 
     let message = match args.first() {
         Some(Value::String(s)) => s.clone(),
-        _ => return Err("crypto.blind_verify expects (message, signature_hex, signer_public_key_hex, blinding_factor_hex?)".into()),
+        _ => return Err("crypto.blind_verify_experimental expects (message, signature_hex, signer_public_key_hex, blinding_factor_hex?)".into()),
     };
     let sig_hex = match get_string_arg(args, 1) {
         Some(s) => s,
-        None => return Err("crypto.blind_verify: missing signature_hex argument".into()),
+        None => return Err("crypto.blind_verify_experimental: missing signature_hex argument".into()),
     };
     let pk_hex = match get_string_arg(args, 2) {
         Some(s) => s,
-        None => return Err("crypto.blind_verify: missing signer_public_key_hex argument".into()),
+        None => return Err("crypto.blind_verify_experimental: missing signer_public_key_hex argument".into()),
     };
     let blinding_factor_hex = get_string_arg(args, 3).unwrap_or_default();
 
@@ -5599,6 +5687,12 @@ fn crypto_tpm_quote(args: &[Value]) -> StdlibResult {
 /// authenticated encryption with real policy binding and integrity checking —
 /// it does not claim to be TPM NV-memory sealing (which requires a real TPM
 /// and is unavailable when no TPM is present).
+///
+/// The returned `TpmSealedData` carries only the sealed bytes and metadata
+/// (`sealed_blob`, `pcr_policy`, `auth_tag`, `scheme`) — the plaintext is NOT
+/// echoed back (removed 2026-09-05: an `original_data` field previously leaked
+/// the secret in cleartext next to the sealed bytes). Recover the plaintext
+/// exclusively via [`crypto_tpm_unseal`] with the correct PCR policy.
 fn crypto_tpm_seal(args: &[Value]) -> StdlibResult {
     let data = match args.first() {
         Some(v) => v.as_string(),
@@ -5638,7 +5732,11 @@ fn crypto_tpm_seal(args: &[Value]) -> StdlibResult {
     blob.extend_from_slice(&nonce);
     blob.extend_from_slice(&ct);
 
-    let tag_len = ct.len().saturating_sub(data.len());
+    // AES-256-GCM appends a fixed 16-byte tag to the ciphertext; expose it
+    // separately for verification tooling. The plaintext is intentionally NOT
+    // echoed back on the sealed struct (no `original_data` field).
+    const GCM_TAG_LEN: usize = 16;
+    let tag_start = ct.len().saturating_sub(GCM_TAG_LEN);
     Ok(Value::Struct {
         name: "TpmSealedData".into(),
         fields: vec![
@@ -5646,9 +5744,8 @@ fn crypto_tpm_seal(args: &[Value]) -> StdlibResult {
             ("pcr_policy".into(), Value::String(pcr_policy)),
             (
                 "auth_tag".into(),
-                Value::String(hex_encode(&ct[ct.len().saturating_sub(tag_len)..])),
+                Value::String(hex_encode(&ct[tag_start..])),
             ),
-            ("original_data".into(), Value::String(data)),
             (
                 "scheme".into(),
                 Value::String("aes-256-gcm/hkdf-sha256/pcr-policy".into()),
@@ -7211,80 +7308,162 @@ fn hybrid_kem(args: &[Value]) -> StdlibResult {
 
 // ── Crypto Inventory Report ──
 
-fn crypto_inventory_report(_args: &[Value]) -> StdlibResult {
+/// The algorithms actually implemented and dispatched in this module
+/// (`tallow.crypto.*`). Keep this table in sync with the `dispatch` match:
+/// it is the source of truth for `crypto_inventory`, and the reported count is
+/// computed from it (never a hardcoded total).
+const CRYPTO_INVENTORY: &[(&str, &[&str])] = &[
+    (
+        "pqc_kem",
+        &[
+            "ML-KEM-768 (FIPS 203, Level 3) — key_exchange_hybrid / hybrid_kem",
+            "ML-KEM-1024 (FIPS 203, Level 5) — ml_kem_1024_encapsulate/decapsulate",
+            "FrodoKEM — generate_keypair_frodo/encapsulate_frodo/decapsulate_frodo",
+            "Classic McEliece — generate_keypair_mceliece/encapsulate_mceliece/decapsulate_mceliece",
+        ],
+    ),
+    (
+        "pqc_sig",
+        &[
+            "ML-DSA (FIPS 204) — generate_keypair_mldsa/sign_mldsa/verify_mldsa + ml_dsa_87_*",
+            "SLH-DSA / SPHINCS+ (FIPS 205) — generate_keypair_slhdsa/sign_slhdsa/verify_slhdsa",
+            "FALCON — generate_keypair_falcon/sign_falcon/verify_falcon",
+            "Ed25519 (classic) — sign/verify",
+        ],
+    ),
+    (
+        "symmetric",
+        &[
+            "AES-256-GCM (FIPS 197 + SP 800-38D) — crypto.encrypt/decrypt",
+            "AES-256-GCM-SIV (RFC 8452) — encrypt_gcm_siv/aes_gcm_siv_*",
+            "ChaCha20-Poly1305 (RFC 8439) — crypto.encrypt(..., chacha20_poly)",
+            "XChaCha20-Poly1305 (192-bit nonce) — encrypt_xchacha20/xchacha20_*",
+            "AES-256-KW (SP 800-38F) — key_wrap/aes_key_wrap",
+            "Kuznyechik-CBC (GOST R 34.12-2015) — gost_encrypt/gost_decrypt",
+            "SM4-CBC (OSCCA) — sm4_encrypt/sm4_decrypt",
+            "PASETO v4.local (XChaCha20-Poly1305) — paseto_v4_local",
+        ],
+    ),
+    (
+        "hash",
+        &[
+            "BLAKE3 — crypto.hash (DEFAULT)",
+            "SHA-256 — crypto.hash(..., \"sha256\")",
+            "SHA3-224/256/384/512 (FIPS 202) — sha3_*",
+            "SHAKE128/256 (FIPS 202, XOF) — shake128/shake256",
+            "Streebog/GOST R 34.11-2012 — gost_hash",
+            "SM3 (OSCCA) — sm3_hash",
+        ],
+    ),
+    (
+        "mac",
+        &[
+            "HMAC-SHA-384 (FIPS 198-1) — hmac_sha384",
+            "HMAC-SHA-512 (FIPS 198-1) — hmac_sha512",
+            "HMAC-SHA3-256 — hmac_sha3_256",
+            "KMAC128/256 (SP 800-185) — kmac128/kmac256",
+            "Poly1305 — hacl_poly1305_mac",
+        ],
+    ),
+    (
+        "kdf",
+        &[
+            "HKDF-SHA-256 (RFC 5869) — hkdf_derive",
+            "PBKDF2-SHA-256 (SP 800-132) — pbkdf2_sha256",
+            "Argon2id (RFC 9106) — crypto.hash_password / opaque_register",
+        ],
+    ),
+    (
+        "hybrid",
+        &["X25519 + ML-KEM-768 — key_exchange_hybrid / hybrid_kem"],
+    ),
+    (
+        "signature_schemes",
+        &[
+            "Ed25519 (RFC 8032) — sign/verify",
+            "BLS12-381 (blst) — bls_sign/bls_verify/bls_aggregate",
+            "ECVRF (Ed25519) — vrf_prove/vrf_verify",
+            "PASETO v4.public (Ed25519) — paseto_v4_public/paseto_v4_verify",
+        ],
+    ),
+    (
+        "pake",
+        &[
+            "SPAKE2 (RFC 9382, spake2 crate) — spake2_exchange/spake2_start",
+            "OPAQUE-style envelope (EXPERIMENTAL, NOT RFC 9392) — opaque_register/opaque_login",
+        ],
+    ),
+    (
+        "secret_sharing",
+        &[
+            "Shamir GF(256) — shamir_split/shamir_reconstruct",
+            "Feldman VSS (BLAKE3 commitments) — feldman_split/feldman_verify",
+            "Threshold Ed25519 (EXPERIMENTAL, NOT FROST) — threshold_dkg_experimental",
+        ],
+    ),
+    (
+        "misc_experimental",
+        &[
+            "BBS+-style Ed25519 commitments (EXPERIMENTAL, NOT BBS+) — bbs_*_experimental",
+            "Blind-sign-style XOR blinding (EXPERIMENTAL, NOT a standard scheme) — blind_*_experimental",
+            "FF1 format-preserving encryption (Feistel) — fpe_tokenize/fpe_detokenize",
+            "Double Ratchet (X25519 + HKDF + AES-GCM) — double_ratchet_*",
+            "Noise protocol (snow crate) — noise_handshake/noise_encrypt/noise_decrypt",
+            "OPRF (BLAKE3 keyed-hash) — oprf_setup/oprf_blind/oprf_evaluate/oprf_finalize",
+            "Binary watermarking (BLAKE3 tail embed) — watermark_embed/watermark_verify",
+        ],
+    ),
+    (
+        "hardware",
+        &[
+            "TPM 2.0 (TSS2 over /dev/tpmrm0) — tpm_quote/tpm_seal/tpm_unseal/tpm_extend (honest Err without device)",
+            "FIDO2/Passkey — fido2_register/fido2_authenticate/fido2_verify (honest Err without hardware)",
+            "HSM/PKCS#11 (cryptoki) — hsm_* (honest Err without module/token)",
+            "Enclave attestation — enclave_attest_remote (honest Err without enclave)",
+            "Secure boot — secure_boot_*",
+        ],
+    ),
+];
+
+fn crypto_inventory_report(args: &[Value]) -> StdlibResult {
+    // Optional category filter: crypto.crypto_inventory() lists everything;
+    // crypto.crypto_inventory("hash") or crypto.crypto_inventory("category", "hash")
+    // narrows the report to one category.
+    let filter = args
+        .first()
+        .and_then(|v| match v {
+            Value::String(s) => Some(s.clone()),
+            _ => None,
+        })
+        .or_else(|| {
+            args.get(1).and_then(|v| match v {
+                Value::String(s) => Some(s.clone()),
+                _ => None,
+            })
+        });
+
+    let mut fields: Vec<(String, Value)> = Vec::new();
+    let mut total: i128 = 0;
+    for (category, algos) in CRYPTO_INVENTORY {
+        if let Some(f) = &filter {
+            if f != category {
+                continue;
+            }
+        }
+        total += algos.len() as i128;
+        fields.push((
+            (*category).to_string(),
+            Value::Array(algos.iter().map(|a| Value::String((*a).to_string())).collect()),
+        ));
+    }
+    fields.push(("total_algorithms".to_string(), Value::Int(total)));
+    if let Some(f) = &filter {
+        fields.push(("category".to_string(), Value::String(f.clone())));
+    }
+
     Ok(Value::Struct {
         name: "CryptoInventory".to_string(),
-        fields: vec![
-            (
-                "pqc_kem".to_string(),
-                Value::Array(vec![
-                    Value::String("ML-KEM-512 (FIPS 203, Level 1)".into()),
-                    Value::String("ML-KEM-768 (FIPS 203, Level 3) — DEFAULT".into()),
-                    Value::String("ML-KEM-1024 (FIPS 203, Level 5) — CNSA 2.0".into()),
-                ]),
-            ),
-            (
-                "pqc_sig".to_string(),
-                Value::Array(vec![
-                    Value::String("ML-DSA-44 (FIPS 204, Level 2)".into()),
-                    Value::String("ML-DSA-65 (FIPS 204, Level 3) — DEFAULT".into()),
-                    Value::String("ML-DSA-87 (FIPS 204, Level 5) — CNSA 2.0".into()),
-                    Value::String("SLH-DSA (FIPS 205, 12 parameter sets)".into()),
-                ]),
-            ),
-            (
-                "symmetric".to_string(),
-                Value::Array(vec![
-                    Value::String("AES-256-GCM (FIPS 197 + SP 800-38D) — DEFAULT".into()),
-                    Value::String("AES-256-GCM-SIV (RFC 8452) — misuse-resistant".into()),
-                    Value::String("ChaCha20-Poly1305 (RFC 8439)".into()),
-                    Value::String("XChaCha20-Poly1305 (192-bit nonce)".into()),
-                    Value::String("AES-256-KW (SP 800-38F) — key wrapping".into()),
-                ]),
-            ),
-            (
-                "hash".to_string(),
-                Value::Array(vec![
-                    Value::String("BLAKE3 — DEFAULT (non-FIPS, fastest)".into()),
-                    Value::String("SHA-256 (FIPS 180-4)".into()),
-                    Value::String("SHA-384 (FIPS 180-4) — CNSA 2.0 minimum".into()),
-                    Value::String("SHA-512 (FIPS 180-4)".into()),
-                    Value::String("SHA3-256 (FIPS 202)".into()),
-                    Value::String("SHA3-384 (FIPS 202)".into()),
-                    Value::String("SHA3-512 (FIPS 202)".into()),
-                    Value::String("SHAKE128 (FIPS 202, XOF)".into()),
-                    Value::String("SHAKE256 (FIPS 202, XOF)".into()),
-                ]),
-            ),
-            (
-                "mac".to_string(),
-                Value::Array(vec![
-                    Value::String("HMAC-SHA-256 (FIPS 198-1)".into()),
-                    Value::String("HMAC-SHA-384 (FIPS 198-1) — CNSA 2.0".into()),
-                    Value::String("HMAC-SHA-512 (FIPS 198-1)".into()),
-                    Value::String("KMAC128 (SP 800-185)".into()),
-                    Value::String("KMAC256 (SP 800-185)".into()),
-                    Value::String("AES-256-CMAC (SP 800-38B)".into()),
-                ]),
-            ),
-            (
-                "kdf".to_string(),
-                Value::Array(vec![
-                    Value::String("HKDF-SHA-256 (SP 800-56C + RFC 5869)".into()),
-                    Value::String("HKDF-SHA-384 (SP 800-56C)".into()),
-                    Value::String("PBKDF2-SHA-256 600K iter (SP 800-132)".into()),
-                    Value::String("Argon2id (RFC 9106, m=64MiB) — DEFAULT".into()),
-                ]),
-            ),
-            (
-                "hybrid".to_string(),
-                Value::Array(vec![
-                    Value::String("X25519 + ML-KEM-768 (TLS 1.3 hybrid)".into()),
-                    Value::String("P-384 + ML-KEM-1024 (CNSA 2.0 hybrid)".into()),
-                ]),
-            ),
-            ("total_algorithms".to_string(), Value::Int(42)),
-        ],
+        fields,
     })
 }
 
@@ -7536,38 +7715,57 @@ fn sm4_decrypt(args: &[Value]) -> StdlibResult {
 // ---------------------------------------------------------------------------
 
 /// sm2_sign(message, hex_seed) → SM2Signature
+///
+/// REAL SM2DSA (OSCCA GM/T 0003) via the `sm2` crate (already a dependency).
+/// The default distinguishing identifier is the standardized
+/// "1234567812345678" per GB/T 32918.5.
 fn sm2_sign(args: &[Value]) -> StdlibResult {
-    use ed25519_dalek::{SigningKey, Signer};
+    use sm2::dsa::signature::Signer;
+    use sm2::dsa::SigningKey;
+    use sm2::SecretKey;
 
     let message = get_string_arg(args, 0)
         .ok_or_else(|| "sm2_sign: message required".to_string())?;
-    let seed_hex = get_string_arg(args, 1)
-        .unwrap_or_default();
+    let seed_hex = get_string_arg(args, 1).unwrap_or_default();
+    // Optional distinguishing identifier (arg 2), defaults to the standard one.
+    let distid = get_string_arg(args, 2)
+        .unwrap_or_else(|| "1234567812345678".to_string());
 
-    // Derive 32-byte seed: BLAKE3 of the seed string
+    // Derive 32-byte seed: BLAKE3 of the seed string → SM2 SecretKey
     let seed_hash = blake3::hash(seed_hex.as_bytes());
-    let seed_bytes: [u8; 32] = *seed_hash.as_bytes();
+    let secret = SecretKey::from_slice(seed_hash.as_bytes())
+        .map_err(|e| format!("crypto: invalid SM2 secret key: {e}"))?;
 
-    let signing_key = SigningKey::from_bytes(&seed_bytes);
-    let verifying_key = signing_key.verifying_key();
-    let signature = signing_key.sign(message.as_bytes());
+    let signing_key = SigningKey::new(&distid, &secret)
+        .map_err(|e| format!("crypto: SM2 signing key init failed: {e}"))?;
+
+    // Public key (SEC1, compressed 33 bytes)
+    let pk_bytes = signing_key.verifying_key().to_sec1_bytes();
+
+    let signature: sm2::dsa::Signature = signing_key.sign(message.as_bytes());
+    let sig_bytes = signature.to_bytes();
 
     Ok(Value::Struct {
         name: "SM2Signature".into(),
         fields: vec![
             ("algo".into(), Value::String("SM2".into())),
             ("message".into(), Value::String(message)),
-            ("signature".into(), Value::String(hex_encode(&signature.to_bytes()))),
-            ("public_key".into(), Value::String(hex_encode(verifying_key.as_bytes()))),
+            ("signature".into(), Value::String(hex_encode(&sig_bytes))),
+            ("public_key".into(), Value::String(hex_encode(&pk_bytes))),
+            ("distid".into(), Value::String(distid)),
             ("success".into(), Value::Bool(true)),
-            ("note".into(), Value::String("SM2 backed by Ed25519 (equivalent security level)".into())),
+            ("note".into(), Value::String("Real SM2DSA (GB/T 32918) via RustCrypto sm2".into())),
         ],
     })
 }
 
 /// sm2_verify(message, hex_signature, hex_public_key) → SM2VerifyResult
+///
+/// Real SM2DSA verification. The public key must be SEC1 encoded
+/// (33-byte compressed or 65-byte uncompressed).
 fn sm2_verify(args: &[Value]) -> StdlibResult {
-    use ed25519_dalek::{VerifyingKey, Signature, Verifier};
+    use sm2::dsa::signature::Verifier;
+    use sm2::dsa::VerifyingKey;
 
     let message = get_string_arg(args, 0)
         .ok_or_else(|| "sm2_verify: message required".to_string())?;
@@ -7575,17 +7773,20 @@ fn sm2_verify(args: &[Value]) -> StdlibResult {
         .ok_or_else(|| "sm2_verify: signature required".to_string())?;
     let pk_hex = get_string_arg(args, 2)
         .ok_or_else(|| "sm2_verify: public_key required".to_string())?;
+    let distid = get_string_arg(args, 3)
+        .unwrap_or_else(|| "1234567812345678".to_string());
 
     let pk_bytes = hex_decode(&pk_hex).unwrap_or_default();
     let sig_bytes = hex_decode(&sig_hex).unwrap_or_default();
 
-    let valid = if pk_bytes.len() == 32 && sig_bytes.len() == 64 {
-        let pk_arr: [u8; 32] = pk_bytes[..32].try_into().map_err(|_| "crypto: byte slice length mismatch (invalid input)".to_string())?;
-        let sig_arr: [u8; 64] = sig_bytes[..64].try_into().map_err(|_| "crypto: byte slice length mismatch (invalid input)".to_string())?;
-        VerifyingKey::from_bytes(&pk_arr)
+    let valid = if (pk_bytes.len() == 33 || pk_bytes.len() == 65) && sig_bytes.len() == 64 {
+        let sig_arr: [u8; 64] = sig_bytes[..64]
+            .try_into()
+            .map_err(|_| "crypto: invalid SM2 signature length".to_string())?;
+        sm2::dsa::VerifyingKey::from_sec1_bytes(&distid, &pk_bytes)
             .ok()
             .and_then(|vk| {
-                let sig = Signature::from_bytes(&sig_arr);
+                let sig = sm2::dsa::Signature::from_bytes(&sig_arr).ok()?;
                 vk.verify(message.as_bytes(), &sig).ok()
             })
             .is_some()
@@ -7599,7 +7800,7 @@ fn sm2_verify(args: &[Value]) -> StdlibResult {
             ("algo".into(), Value::String("SM2".into())),
             ("valid".into(), Value::Bool(valid)),
             ("success".into(), Value::Bool(true)),
-            ("note".into(), Value::String("SM2 backed by Ed25519 (equivalent security level)".into())),
+            ("note".into(), Value::String("Real SM2DSA (GB/T 32918) via RustCrypto sm2".into())),
         ],
     })
 }
@@ -8849,10 +9050,16 @@ mod tests {
         match &verify {
             Value::Struct { name, fields } => {
                 assert_eq!(name, "ChainVerification");
+                // Honest verification: a well-formed self-signed cert is NOT a
+                // cryptographically-verified chain, so valid must be false with
+                // an UNVERIFIED status (not a false `valid:true`).
                 let valid = fields.iter().find(|(k, _)| k == "valid").unwrap();
-                match &valid.1 { Value::Bool(true) => {}, other => panic!("expected Bool(true), got {other:?}") };
+                match &valid.1 { Value::Bool(false) => {}, other => panic!("expected Bool(false) [honest unverified], got {other:?}") };
                 let status = fields.iter().find(|(k, _)| k == "status").unwrap();
-                match &status.1 { Value::String(s) => assert_eq!(s, "ok"), other => panic!("expected ok, got {other:?}") };
+                match &status.1 {
+                    Value::String(s) => assert!(s.contains("UNVERIFIED"), "expected UNVERIFIED status, got {s}"),
+                    other => panic!("expected status String, got {other:?}"),
+                };
             }
             other => panic!("expected Struct, got {other:?}"),
         }
@@ -8966,6 +9173,8 @@ mod tests {
 
     #[test]
     fn test_opaque_register_login() {
+        use argon2::Argon2;
+
         let password = "my-secure-password";
         let server_id = "auth.example.com";
 
@@ -9000,20 +9209,22 @@ mod tests {
                     other => panic!("expected String server_id, got {other:?}"),
                 };
                 assert_eq!(sid, server_id);
-                let salt = match &fields.iter().find(|(k, _)| k == "salt").unwrap().1 {
-                    Value::String(s) => s.clone(),
-                    other => panic!("expected String salt, got {other:?}"),
-                };
-                let pw_hash = match &fields.iter().find(|(k, _)| k == "password_hash").unwrap().1 {
-                    Value::String(s) => s.clone(),
-                    other => panic!("expected String password_hash, got {other:?}"),
-                };
-                (reg_rec, salt, pw_hash)
+                // SECURITY: `password_hash` and `salt` must NOT be returned by
+                // the registration API (offline dictionary-attack material).
+                // The server persists its own record; here we simulate the
+                // server-side salt + expected hash for the login phase.
+                let mut server_salt = [0u8; 16];
+                rand::Rng::fill(&mut rand::rng(), &mut server_salt);
+                let mut server_hash = [0u8; 32];
+                Argon2::default()
+                    .hash_password_into(password.as_bytes(), &server_salt, &mut server_hash)
+                    .expect("argon2 should succeed");
+                (reg_rec, hex_encode(&server_salt), hex_encode(&server_hash))
             }
             other => panic!("expected Struct, got {other:?}"),
         };
 
-        // Login with correct password + salt + expected hash
+        // Login with correct password + server record (salt + expected hash)
         let login_result = crypto_opaque_login(&[
             Value::String(password.into()),
             Value::String(server_id.into()),
@@ -9061,6 +9272,28 @@ mod tests {
     }
 
     #[test]
+    fn test_opaque_login_fails_closed_without_server_record() {
+        // No salt / no expected hash supplied -> must NOT authenticate.
+        // There is no "always authenticated" fallback.
+        let result = crypto_opaque_login(&[
+            Value::String("any-password".into()),
+            Value::String("server".into()),
+        ]);
+        assert!(result.is_ok(), "opaque_login should not error, just fail closed: {:?}", result);
+        match result.unwrap() {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "OpaqueLoginResult");
+                let auth = match &fields.iter().find(|(k, _)| k == "authenticated").unwrap().1 {
+                    Value::Bool(b) => *b,
+                    other => panic!("expected Bool authenticated, got {other:?}"),
+                };
+                assert!(!auth, "login without a server record (salt + expected hash) must fail closed");
+            }
+            other => panic!("expected Struct, got {other:?}"),
+        }
+    }
+
+    #[test]
     fn test_opaque_no_password_exposure() {
         let password = "super-secret-p@ssw0rd-12345";
 
@@ -9072,6 +9305,20 @@ mod tests {
             !debug_output.contains(password),
             "Password was exposed in registration output: {debug_output}"
         );
+
+        // SECURITY: the registration result must not contain the password hash
+        // or salt at all (they are server-side secrets; returning them enables
+        // an offline dictionary attack).
+        if let Value::Struct { fields, .. } = &reg {
+            for (k, _) in fields {
+                assert!(
+                    k != "password_hash" && k != "salt",
+                    "registration result must not expose {k}"
+                );
+            }
+        } else {
+            panic!("expected Struct, got {reg:?}");
+        }
     }
 
     #[test]
@@ -9093,7 +9340,7 @@ mod tests {
         ];
 
         // Issue credential
-        let issue_result = crypto_bbs_issue(&[Value::Array(attributes.clone())]);
+        let issue_result = crypto_bbs_issue_experimental(&[Value::Array(attributes.clone())]);
         assert!(issue_result.is_ok(), "bbs_issue failed: {:?}", issue_result);
         let cred = issue_result.unwrap();
 
@@ -9121,7 +9368,7 @@ mod tests {
         };
 
         // Prove with disclosed_indices = [1] (only "age:30" revealed)
-        let prove_result = crypto_bbs_prove(&[
+        let prove_result = crypto_bbs_prove_experimental(&[
             Value::String(sig_hex),
             Value::Array(attributes),
             Value::Array(vec![Value::Int(1)]),
@@ -9160,7 +9407,7 @@ mod tests {
         }
 
         // Verify with dummy data should return false (no prover_public_key)
-        let verify_result = crypto_bbs_verify(&[
+        let verify_result = crypto_bbs_verify_experimental(&[
             Value::String("deadbeef".repeat(16)),
             Value::Array(vec![Value::String("age:30".into())]),
             Value::String(signer_pk),
@@ -9175,7 +9422,7 @@ mod tests {
     #[test]
     fn test_bbs_verify_rejects_invalid() {
         // Invalid proof length (not 64 bytes) should return false
-        let result = crypto_bbs_verify(&[
+        let result = crypto_bbs_verify_experimental(&[
             Value::String("abcd1234".into()),
             Value::Array(vec![Value::String("attr1".into())]),
             Value::String("ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff".into()),
@@ -9195,7 +9442,7 @@ mod tests {
             Value::String("role:admin".into()),
         ];
 
-        let cred = crypto_bbs_issue(&[
+        let cred = crypto_bbs_issue_experimental(&[
             Value::Array(attributes.clone()),
             Value::String("test-issuer".into()),
         ]).unwrap();
@@ -9217,7 +9464,7 @@ mod tests {
         };
 
         // Prove disclosing index 0
-        let proof_result = crypto_bbs_prove(&[
+        let proof_result = crypto_bbs_prove_experimental(&[
             Value::String(sig_hex.clone()),
             Value::Array(attributes),
             Value::Array(vec![Value::Int(0)]),
@@ -9245,7 +9492,7 @@ mod tests {
         let disclosed_nonces = vec![nonces[0].clone()];
 
         // Verify should return true with correct data
-        let verify_result = crypto_bbs_verify(&[
+        let verify_result = crypto_bbs_verify_experimental(&[
             Value::String(proof_hex),
             Value::Array(vec![Value::String("name:Bob".into())]),
             Value::String(signer_pk),
@@ -9261,7 +9508,7 @@ mod tests {
 
     #[test]
     fn test_bbs_empty_attributes() {
-        let result = crypto_bbs_issue(&[Value::Array(vec![])]);
+        let result = crypto_bbs_issue_experimental(&[Value::Array(vec![])]);
         assert!(result.is_err(), "empty attributes should be rejected");
         let err = result.unwrap_err();
         assert!(err.contains("empty"), "error should mention empty: {err}");
@@ -9271,7 +9518,7 @@ mod tests {
 
     #[test]
     fn test_frost_dkg() {
-        let result = crypto_frost_dkg(&[Value::Int(2), Value::Int(3)]).unwrap();
+        let result = crypto_threshold_dkg_experimental(&[Value::Int(2), Value::Int(3)]).unwrap();
         match result {
             Value::Array(packages) => {
                 assert_eq!(packages.len(), 3, "2-of-3 FROST DKG should produce 3 key packages");
@@ -9279,7 +9526,7 @@ mod tests {
                 for (i, pkg) in packages.iter().enumerate() {
                     match pkg {
                         Value::Struct { name, fields } => {
-                            assert_eq!(name, "FrostKeyPackage");
+                            assert_eq!(name, "ThresholdKeyPackage");
                             let pid = fields.iter().find(|(k, _)| k == "participant_id").unwrap();
                             match &pid.1 { Value::Int(n) => assert_eq!(*n, (i + 1) as i128), other => panic!("expected Int, got {other:?}") };
                             let share = fields.iter().find(|(k, _)| k == "secret_share").unwrap();
@@ -9310,17 +9557,17 @@ mod tests {
 
     #[test]
     fn test_frost_dkg_invalid_threshold() {
-        let result = crypto_frost_dkg(&[Value::Int(5), Value::Int(3)]);
+        let result = crypto_threshold_dkg_experimental(&[Value::Int(5), Value::Int(3)]);
         assert!(result.is_err(), "threshold > participants should be rejected");
         let err = result.unwrap_err();
         assert!(err.contains("threshold"), "error should mention threshold: {err}");
-        let result2 = crypto_frost_dkg(&[Value::Int(0), Value::Int(3)]);
+        let result2 = crypto_threshold_dkg_experimental(&[Value::Int(0), Value::Int(3)]);
         assert!(result2.is_err(), "threshold 0 should be rejected");
     }
 
     #[test]
     fn test_frost_sign_verify() {
-        let dkg_result = crypto_frost_dkg(&[Value::Int(2), Value::Int(3)]).unwrap();
+        let dkg_result = crypto_threshold_dkg_experimental(&[Value::Int(2), Value::Int(3)]).unwrap();
         let (share_hex, gpk_hex) = match &dkg_result {
             Value::Array(pkgs) => {
                 let fields = match &pkgs[0] { Value::Struct { fields, .. } => fields, other => panic!("expected Struct, got {other:?}") };
@@ -9334,13 +9581,13 @@ mod tests {
             }
             _ => unreachable!(),
         };
-        let sig_result = crypto_frost_sign(&[
+        let sig_result = crypto_threshold_sign_experimental(&[
             Value::String("test message".into()),
             Value::String(share_hex),
         ]).unwrap();
         let (sig_hex, signer_pk_hex) = match &sig_result {
             Value::Struct { name, fields } => {
-                assert_eq!(name, "FrostSignature");
+                assert_eq!(name, "ThresholdSignature");
                 let sig = match &fields.iter().find(|(k, _)| k == "signature").unwrap().1 {
                     Value::String(s) => { assert_eq!(s.len(), 128, "Ed25519 sig should be 64 bytes = 128 hex"); s.clone() }
                     other => panic!("expected String, got {other:?}"),
@@ -9355,7 +9602,7 @@ mod tests {
         };
         // Verify against the signer's derived public key (not the group key,
         // since frost_sign derives a signing key from the share via BLAKE3)
-        let verify_result = crypto_frost_verify(&[
+        let verify_result = crypto_threshold_verify_experimental(&[
             Value::String("test message".into()),
             Value::String(sig_hex),
             Value::String(signer_pk_hex),
@@ -9370,7 +9617,7 @@ mod tests {
 
     #[test]
     fn test_blind_sign_roundtrip() {
-        let request = crypto_blind_sign(&[Value::String("secret ballot".into())]).unwrap();
+        let request = crypto_blind_sign_experimental(&[Value::String("secret ballot".into())]).unwrap();
         let (blinding_factor, blind_sig, signer_pk) = match &request {
             Value::Struct { name, fields } => {
                 assert_eq!(name, "BlindSignRequest");
@@ -9397,7 +9644,7 @@ mod tests {
         };
 
         // Unblind
-        let unblinded = crypto_blind_unblind(&[
+        let unblinded = crypto_blind_unblind_experimental(&[
             Value::String(blind_sig.clone()),
             Value::String(blinding_factor.clone()),
         ]).unwrap();
@@ -9413,7 +9660,7 @@ mod tests {
         }
 
         // Verify the original blind signature with the blinding factor
-        let verified = crypto_blind_verify(&[
+        let verified = crypto_blind_verify_experimental(&[
             Value::String("secret ballot".into()),
             Value::String(blind_sig),
             Value::String(signer_pk.clone()),
@@ -9425,7 +9672,7 @@ mod tests {
         }
 
         // Verify without blinding factor should fail (different message format)
-        let verified_no_bf = crypto_blind_verify(&[
+        let verified_no_bf = crypto_blind_verify_experimental(&[
             Value::String("secret ballot".into()),
             Value::String("00".repeat(64)),  // random 64-byte sig
             Value::String(signer_pk),
@@ -10209,6 +10456,20 @@ mod tests {
         let blob = match &sealed {
             Value::Struct { name, fields } => {
                 assert_eq!(name, "TpmSealedData");
+                // The sealed struct must not echo the plaintext back (security
+                // fix 2026-09-05: an `original_data` field used to leak it).
+                assert!(
+                    fields.iter().all(|(k, _)| k != "original_data"),
+                    "TpmSealedData must not carry an original_data plaintext echo"
+                );
+                for (k, v) in fields {
+                    if let Value::String(s) = v {
+                        assert!(
+                            !s.contains("secret-data-42"),
+                            "TpmSealedData leaks the secret via field '{k}'"
+                        );
+                    }
+                }
                 let policy = fields.iter().find(|(k, _)| k == "pcr_policy").unwrap().1.as_string();
                 assert_eq!(policy, "pcr-0,pcr-7");
                 let b = fields.iter().find(|(k, _)| k == "sealed_blob").unwrap().1.as_string();
@@ -11038,17 +11299,45 @@ mod tests {
                     Value::Int(n) => *n,
                     other => panic!("expected Int, got {other:?}"),
                 };
-                assert_eq!(total, 42);
+                assert_eq!(total, 52);
                 // Verify arrays exist
                 let pqc_kem = fields.iter().find(|(k, _)| k == "pqc_kem").unwrap();
                 match &pqc_kem.1 {
-                    Value::Array(arr) => assert_eq!(arr.len(), 3), // 3 ML-KEM variants
+                    Value::Array(arr) => assert_eq!(arr.len(), 4), // ML-KEM-768, ML-KEM-1024, FrodoKEM, McEliece
                     other => panic!("expected Array, got {other:?}"),
                 }
                 let hash = fields.iter().find(|(k, _)| k == "hash").unwrap();
                 match &hash.1 {
-                    Value::Array(arr) => assert_eq!(arr.len(), 9), // 9 hash algorithms
+                    Value::Array(arr) => assert_eq!(arr.len(), 6), // BLAKE3, SHA-256, SHA3 family, SHAKE, GOST, SM3
                     other => panic!("expected Array, got {other:?}"),
+                }
+            }
+            other => panic!("expected Struct, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_crypto_inventory_category_filter() {
+        // The report honors a category filter and reflects the real table.
+        let result = crypto_inventory_report(&[Value::String("hash".into())]).unwrap();
+        match &result {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "CryptoInventory");
+                let cat = fields.iter().find(|(k, _)| k == "category").unwrap();
+                match &cat.1 {
+                    Value::String(s) => assert_eq!(s, "hash"),
+                    other => panic!("expected String, got {other:?}"),
+                }
+                let hash = fields.iter().find(|(k, _)| k == "hash").unwrap();
+                match &hash.1 {
+                    Value::Array(arr) => assert_eq!(arr.len(), 6),
+                    other => panic!("expected Array, got {other:?}"),
+                }
+                // total_algorithms only counts the filtered category
+                let total = fields.iter().find(|(k, _)| k == "total_algorithms").unwrap();
+                match &total.1 {
+                    Value::Int(n) => assert_eq!(*n, 6),
+                    other => panic!("expected Int, got {other:?}"),
                 }
             }
             other => panic!("expected Struct, got {other:?}"),
@@ -11207,7 +11496,7 @@ mod tests {
 
     #[test]
     fn test_sm2_sign_verify() {
-        // SM2 uses Ed25519 internally; keypair is derived from seed arg
+        // Real SM2DSA; keypair is derived from seed arg
         let seed = "deadbeefdeadbeefdeadbeefdeadbeef";
         let msg = "hello sm2";
         let signed = sm2_sign(&[

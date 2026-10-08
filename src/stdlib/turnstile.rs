@@ -84,6 +84,7 @@ fn build_solution(solved: bool, method: &str, token: Option<String>, cookies: Op
 }
 
 /// Extract the security origin from a URL.
+#[allow(dead_code)] // kept for future security-origin validation
 fn extract_security_origin(url: &str) -> String {
     if let Some(rest) = url.strip_prefix("https://") {
         let host = rest.split('/').next().unwrap_or(rest);

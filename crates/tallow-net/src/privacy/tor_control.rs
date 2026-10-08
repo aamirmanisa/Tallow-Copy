@@ -94,6 +94,78 @@ pub enum AuthMethod {
     AutoDetect,
 }
 
+/// Ordered candidate control-auth cookie paths probed by
+/// [`AuthMethod::AutoDetect`]:
+///
+/// 1. system Tor conventions (`/var/run/tor`, `/run/tor`, `/var/lib/tor`)
+/// 2. the `/tmp/tor_data` manual-daemon layout used by Tallow ops
+/// 3. Tallow managed-instance data dirs (`<data_dir>/instance_*/control_auth_cookie`)
+///    — a daemon spawned by `TorManager::start` writes its cookie here, and
+///    without this candidate every manager-spawned daemon fails control-port
+///    auth with a 515 (audit finding B2).
+///
+/// Pure (no filesystem probing) so it is unit-testable without a daemon.
+pub fn autodetect_cookie_candidates() -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = vec![
+        "/var/run/tor/control.authcookie".into(),
+        "/run/tor/control.authcookie".into(),
+        "/var/lib/tor/control_auth_cookie".into(),
+        "/tmp/tor_data/control_auth_cookie".into(),
+    ];
+    if let Some(base) = tallow_tor_base_dir() {
+        // An external daemon run with the data dir as its DataDirectory.
+        out.push(base.join("control_auth_cookie"));
+        // Managed instances: `instance_0`, `instance_1`, ...
+        if let Ok(entries) = std::fs::read_dir(&base) {
+            let mut instances: Vec<_> = entries
+                .flatten()
+                .filter(|e| {
+                    e.file_name()
+                        .to_string_lossy()
+                        .starts_with("instance_")
+                })
+                .collect();
+            instances.sort_by_key(|e| e.file_name());
+            for entry in instances {
+                out.push(entry.path().join("control_auth_cookie"));
+            }
+        }
+    }
+    out
+}
+
+/// Tallow's managed-Tor data-dir root for the current platform
+/// (`~/.local/share/tallow/tor` on Linux, the macOS Application Support
+/// equivalent, or `%LOCALAPPDATA%\tallow\tor` on Windows).
+fn tallow_tor_base_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var("LOCALAPPDATA")
+            .ok()
+            .map(|d| PathBuf::from(d).join("tallow").join("tor"))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::env::var("HOME").ok().map(|h| {
+            PathBuf::from(h)
+                .join("Library")
+                .join("Application Support")
+                .join("tallow")
+                .join("tor")
+        })
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        std::env::var("HOME").ok().map(|h| {
+            PathBuf::from(h)
+                .join(".local")
+                .join("share")
+                .join("tallow")
+                .join("tor")
+        })
+    }
+}
+
 /// Information about a single Tor circuit.
 #[derive(Debug, Clone)]
 pub struct CircuitInfo {
@@ -146,13 +218,15 @@ impl TorControlPort {
         // async recursion (which requires boxing).
         let resolved = match method {
             AuthMethod::AutoDetect => {
-                let cookie_paths: &[&str] = &[
-                    "/var/run/tor/control.authcookie",
-                    "/var/lib/tor/control_auth_cookie",
-                ];
+                // Probe well-known cookie locations, the `/tmp/tor_data`
+                // manual-daemon layout used by Tallow ops, and Tallow's own
+                // managed-instance data dirs (`~/.local/share/tallow/tor/
+                // instance_*/control_auth_cookie`, etc.). A daemon spawned by
+                // `TorManager::start` writes its cookie into its instance
+                // data dir — without these candidates every manager-spawned
+                // daemon fails control-port auth with a 515 (audit finding B2).
                 let mut found = None;
-                for p in cookie_paths {
-                    let path = PathBuf::from(p);
+                for path in autodetect_cookie_candidates() {
                     if tokio::fs::metadata(&path).await.is_ok() {
                         found = Some(AuthMethod::Cookie(path));
                         break;
@@ -256,6 +330,19 @@ impl TorControlPort {
         })
     }
 
+    /// Resolve a hostname through the Tor network via the control-port
+    /// `RESOLVE` command — DNS happens at the exit, so there is no local DNS
+    /// leak. Returns the first resolved address.
+    ///
+    /// This is the real, daemon-backed primitive behind the stdlib
+    /// `net.tor_resolve` facade (one documented API for .tl callers).
+    pub async fn resolve(&mut self, hostname: &str) -> Result<IpAddr, TorError> {
+        validate_resolve_hostname(hostname)?;
+        self.send_command(&format!("RESOLVE {hostname}\r\n")).await?;
+        let response = self.read_response().await?;
+        parse_resolve_response(&response)
+    }
+
     // ------------------------------------------------------------------
     // Private helpers
     // ------------------------------------------------------------------
@@ -328,6 +415,56 @@ impl TorControlPort {
     }
 }
 
+/// Reject hostnames that would break out of the single-line `RESOLVE`
+/// command (whitespace / CR / LF would let a caller inject extra
+/// control-port commands).
+fn validate_resolve_hostname(hostname: &str) -> Result<(), TorError> {
+    if hostname.is_empty()
+        || hostname
+            .chars()
+            .any(|c| c.is_whitespace() || c == '\r' || c == '\n')
+    {
+        return Err(TorError::Protocol(format!(
+            "invalid hostname for RESOLVE: {hostname:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Parse a control-port `RESOLVE` reply into the first resolved address.
+///
+/// Successful replies look like (final line is `250 OK`, data lines carry
+/// `hostname=ip`; a one-line reply is `250 hostname=ip`). Any non-250 status
+/// (e.g. `511` — resolution failed at the exit) is an honest error.
+fn parse_resolve_response(response: &[String]) -> Result<IpAddr, TorError> {
+    let last = response
+        .last()
+        .ok_or_else(|| TorError::Protocol("empty RESOLVE response".into()))?;
+    if !last.starts_with("250") {
+        return Err(TorError::Protocol(format!(
+            "RESOLVE failed at the exit: {last}"
+        )));
+    }
+    for line in response {
+        let rest = line
+            .strip_prefix("250-")
+            .or_else(|| line.strip_prefix("250+"))
+            .or_else(|| line.strip_prefix("250 "));
+        if let Some(rest) = rest {
+            // Data line is "hostname=1.2.3.4" (possibly "ip1,ip2" answers).
+            if let Some((_host, v)) = rest.split_once('=') {
+                let first = v.split(',').next().unwrap_or(v).trim();
+                if let Ok(ip) = first.parse::<IpAddr>() {
+                    return Ok(ip);
+                }
+            }
+        }
+    }
+    Err(TorError::Protocol(format!(
+        "no address in RESOLVE response: {response:?}"
+    )))
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -395,5 +532,82 @@ mod tests {
         assert_eq!(ci.status, "BUILT");
         assert_eq!(ci.path.len(), 3);
         assert_eq!(ci.path[2], "exit3");
+    }
+
+    #[test]
+    fn autodetect_candidates_cover_system_tmp_and_tallow_layouts() {
+        let candidates = autodetect_cookie_candidates();
+        let strs: Vec<String> =
+            candidates.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+        // System Tor conventions (Debian /var/run, Arch /run, /var/lib).
+        assert!(strs.iter().any(|s| s == "/var/run/tor/control.authcookie"));
+        assert!(strs.iter().any(|s| s == "/run/tor/control.authcookie"));
+        assert!(strs.iter().any(|s| s == "/var/lib/tor/control_auth_cookie"));
+        // The /tmp/tor_data manual-daemon layout used by Tallow ops.
+        assert!(
+            strs.iter().any(|s| s == "/tmp/tor_data/control_auth_cookie"),
+            "AutoDetect must probe /tmp/tor_data/control_auth_cookie, got: {strs:?}"
+        );
+        // Tallow managed-instance data dir candidates (B2: manager-spawned
+        // daemons write their cookie into instance_* dirs, never the
+        // /var/run|/var/lib paths the old AutoDetect probed).
+        assert!(
+            strs.iter().any(|s| s.contains("instance_") && s.ends_with("control_auth_cookie")),
+            "AutoDetect must include instance_* cookie paths, got: {strs:?}"
+        );
+        // Base data dir itself (external daemon run with DataDirectory there).
+        assert!(
+            strs.iter().any(|s| s.ends_with("/tallow/tor/control_auth_cookie")),
+            "AutoDetect must include the tallow base data-dir cookie, got: {strs:?}"
+        );
+    }
+
+    #[test]
+    fn parse_resolve_response_extracts_address() {
+        // Multi-line reply: data lines prefixed "250-", final "250 OK".
+        let multi = vec![
+            "250-example.com=93.184.216.34".to_string(),
+            "250 OK".to_string(),
+        ];
+        let ip = parse_resolve_response(&multi).unwrap();
+        assert_eq!(ip.to_string(), "93.184.216.34");
+
+        // One-line reply: "250 hostname=ip".
+        let single = vec!["250 example.com=93.184.216.34".to_string()];
+        let ip = parse_resolve_response(&single).unwrap();
+        assert_eq!(ip.to_string(), "93.184.216.34");
+
+        // Multiple answers, comma separated — first wins.
+        let multi_ip = vec![
+            "250 example.com=93.184.216.34,2606:2800:220:1:248:1893:25c8:1946"
+                .to_string(),
+        ];
+        let ip = parse_resolve_response(&multi_ip).unwrap();
+        assert_eq!(ip.to_string(), "93.184.216.34");
+    }
+
+    #[test]
+    fn parse_resolve_response_fails_honestly() {
+        // Exit refused to resolve (511) — must not fabricate an address.
+        let refused =
+            vec!["511 DNS resolution failed for example.invalid".to_string()];
+        let err = parse_resolve_response(&refused).unwrap_err();
+        assert!(err.to_string().contains("RESOLVE failed"));
+
+        // No address lines at all.
+        let empty = vec!["250 OK".to_string()];
+        let err = parse_resolve_response(&empty).unwrap_err();
+        assert!(err.to_string().contains("no address"));
+    }
+
+    #[test]
+    fn resolve_rejects_unsafe_hostnames() {
+        // A hostname with CR/LF would be a control-port injection vector —
+        // the guard must reject it before any bytes hit the wire.
+        assert!(validate_resolve_hostname("").is_err());
+        assert!(validate_resolve_hostname("example.com\r\nSIGNAL NEWNYM").is_err());
+        assert!(validate_resolve_hostname("example.com\nSIGNAL NEWNYM").is_err());
+        assert!(validate_resolve_hostname("exa mple.com").is_err());
+        assert!(validate_resolve_hostname("example.com").is_ok());
     }
 }

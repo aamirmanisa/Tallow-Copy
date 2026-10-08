@@ -34,27 +34,90 @@ pub extern "C" fn tallow_fetch(url: *const c_char) -> *mut c_void {
     };
 
     match ureq::get(url_str).call() {
-        Ok(response) => {
-            let status = response.status().as_u16();
-            let body = match response.into_body().read_to_string() {
-                Ok(s) => s,
-                Err(e) => {
-                    set_last_error(format!("fetch: failed to read body: {e}"));
-                    return std::ptr::null_mut();
-                }
-            };
-            let resp = Box::new(FetchResponse {
-                status,
-                body,
-                url: url_str.to_string(),
-            });
-            Box::into_raw(resp) as *mut c_void
-        }
+        Ok(response) => response_to_handle(response, url_str),
         Err(e) => {
             set_last_error(format!("fetch: {e}"));
             std::ptr::null_mut()
         }
     }
+}
+
+/// Perform an HTTP request with an explicit method and body.
+/// Returns an opaque response handle, or null on error.
+///
+/// - `url`: null-terminated URL string.
+/// - `method`: null-terminated method name (case-insensitive; a leading `.`
+///   such as `.POST` from Tallow's DotIdent literals is tolerated).
+/// - `body`: request body bytes, or null for an empty body.
+/// - `body_len`: number of valid bytes in `body` (ignored when body is null).
+///
+/// The caller must free the handle with tallow_response_free().
+#[unsafe(no_mangle)]
+pub extern "C" fn tallow_fetch_method(
+    url: *const c_char,
+    method: *const c_char,
+    body: *const c_char,
+    body_len: i64,
+) -> *mut c_void {
+    let url_str = match unsafe { cstr_to_str(url) } {
+        Some(s) => s,
+        None => {
+            set_last_error("fetch_method: null or invalid URL".to_string());
+            return std::ptr::null_mut();
+        }
+    };
+    // Normalize the method: tolerate ".POST" (Tallow DotIdent) and lowercase.
+    let method_str = unsafe { cstr_to_str(method) }
+        .unwrap_or("GET")
+        .trim_start_matches('.')
+        .to_uppercase();
+    let body_bytes: Vec<u8> = if body.is_null() || body_len <= 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(body as *const u8, body_len as usize) }.to_vec()
+    };
+
+    let result = match method_str.as_str() {
+        "GET" => ureq::get(url_str).call(),
+        "POST" => ureq::post(url_str).send(body_bytes),
+        "PUT" => ureq::put(url_str).send(body_bytes),
+        "PATCH" => ureq::patch(url_str).send(body_bytes),
+        "DELETE" => ureq::delete(url_str).call(),
+        "HEAD" => ureq::head(url_str).call(),
+        "OPTIONS" => ureq::options(url_str).call(),
+        other => {
+            set_last_error(format!(
+                "fetch_method: unsupported HTTP method '{other}' (supported: GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS)"
+            ));
+            return std::ptr::null_mut();
+        }
+    };
+
+    match result {
+        Ok(response) => response_to_handle(response, url_str),
+        Err(e) => {
+            set_last_error(format!("fetch_method({method_str}): {e}"));
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// Shared response-handle construction for both fetch entry points.
+fn response_to_handle(response: ureq::http::Response<ureq::Body>, url: &str) -> *mut c_void {
+    let status = response.status().as_u16();
+    let body = match response.into_body().read_to_string() {
+        Ok(s) => s,
+        Err(e) => {
+            set_last_error(format!("fetch: failed to read body: {e}"));
+            return std::ptr::null_mut();
+        }
+    };
+    let resp = Box::new(FetchResponse {
+        status,
+        body,
+        url: url.to_string(),
+    });
+    Box::into_raw(resp) as *mut c_void
 }
 
 /// Get the HTTP status code from a response handle.

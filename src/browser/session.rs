@@ -1,7 +1,7 @@
 //! Browser session persistence for Tallow.
 //!
 //! Provides cookie import/export via CDP, localStorage/sessionStorage access
-//! via the DOMStorage domain, and PQC-encrypted SQLite save/restore of
+//! via the DOMStorage domain, and AEAD-encrypted (AES-256-GCM) SQLite save/restore of
 //! complete session state.
 
 use std::collections::HashMap;
@@ -413,7 +413,7 @@ impl BrowserSession {
     /// Identity-neutral builder: composes with [`BrowserSession::with_campaign`]
     /// and [`BrowserSession::with_context`]. When the session is later persisted
     /// via [`save_session`] the full coherence binding is written with it (the
-    /// PQC-encrypted JSON blob already carries every `BrowserSession` field) and
+    /// AEAD-encrypted JSON blob already carries every `BrowserSession` field) and
     /// restored by [`load_session`], so loading by the stable `id` lookup key
     /// re-binds the same seeded behavior. All bindings are optional — `None`
     /// leaves a plain (coherence-free) session, keeping old records backward
@@ -433,138 +433,113 @@ impl BrowserSession {
     }
 }
 
-// ── PQC-encrypted SQLite persistence (BRSS-02, BRSS-03) ─────────────
+// ── AEAD-encrypted SQLite persistence (BRSS-02, BRSS-03) ─────────────
 
-/// Derive a 256-bit key from a shared secret using SHA-256.
-fn derive_key(shared_secret: &[u8]) -> [u8; 32] {
-    use sha2::{Digest, Sha256};
-    let mut hasher = Sha256::new();
-    hasher.update(shared_secret);
-    let result = hasher.finalize();
+/// HKDF info string for session-key derivation (domain separation).
+const SESSION_KDF_INFO: &[u8] = b"tallow-browser-session-aead-v1";
+
+/// Derive a 256-bit AEAD key from a shared secret using HKDF-SHA256 with a
+/// random per-record salt.
+///
+/// The salt is stored alongside the ciphertext so every record derives an
+/// independent key (no KDF re-use across records, no fixed salt).
+fn derive_key(
+    shared_secret: &[u8],
+    salt: &[u8],
+) -> Result<[u8; 32], BrowserError> {
+    use hkdf::Hkdf;
+    use sha2::Sha256;
+
+    let hk = Hkdf::<Sha256>::new(Some(salt), shared_secret);
     let mut key = [0u8; 32];
-    key.copy_from_slice(&result);
-    key
+    hk.expand(SESSION_KDF_INFO, &mut key).map_err(|e| {
+        BrowserError::EncryptionError(format!("session key derivation failed: {e}"))
+    })?;
+    Ok(key)
 }
 
-/// Generate a keystream block: SHA256(key || nonce || counter).
-fn keystream_block(key: &[u8; 32], nonce: &[u8; 12], counter: u64) -> [u8; 32] {
-    use sha2::{Digest, Sha256};
-    let mut hasher = Sha256::new();
-    hasher.update(key);
-    hasher.update(nonce);
-    hasher.update(counter.to_le_bytes());
-    let result = hasher.finalize();
-    let mut block = [0u8; 32];
-    block.copy_from_slice(&result);
-    block
-}
-
-/// Encrypt session data with PQC-derived key.
+/// Encrypt session data with AES-256-GCM (a real AEAD).
 ///
-/// Format: nonce (12 bytes) || ciphertext || MAC tag (32 bytes)
+/// Format: salt (16 bytes, random) || nonce (12 bytes, random) || ciphertext + 16-byte tag.
 ///
-/// Uses CTR-like mode with SHA-256 derived keystream blocks and
-/// SHA-256 HMAC-like MAC for authentication.
+/// This is a standard symmetric AEAD — NOT post-quantum encryption. Older
+/// comments called this path "PQC"; it is not. The key is derived from the
+/// shared secret via HKDF-SHA256 with a fresh random salt per record, and
+/// AES-GCM provides authenticated encryption (confidentiality + integrity)
+/// in one pass, replacing the previous homebrew SHA-256-CTR stream cipher
+/// with a raw-hash MAC (which was length-extension susceptible and had no
+/// KDF salt).
+///
+/// BREAKING: the on-disk format changed (old: nonce||ct||sha256-mac;
+/// new: salt||nonce||ct+tag). Records written by the old cipher can no
+/// longer be decrypted and will fail with `MAC verification failed` —
+/// they must be re-saved.
 fn encrypt_session_data(
     plaintext: &[u8],
     shared_secret: &[u8],
 ) -> Result<Vec<u8>, BrowserError> {
+    use aes_gcm::aead::{Aead, KeyInit};
+    use aes_gcm::{Aes256Gcm, Nonce};
     use rand::Rng;
-    use sha2::{Digest, Sha256};
 
-    let key = derive_key(shared_secret);
+    // Random salt for HKDF + random 96-bit nonce for AES-GCM.
+    let mut salt = [0u8; 16];
+    rand::rng().fill(&mut salt);
+    let key = derive_key(shared_secret, &salt)?;
 
-    // Generate random 12-byte nonce
+    let cipher = Aes256Gcm::new_from_slice(&key).map_err(|e| {
+        BrowserError::EncryptionError(format!("failed to init AES-256-GCM: {e}"))
+    })?;
+
     let mut nonce = [0u8; 12];
     rand::rng().fill(&mut nonce);
+    let ciphertext = cipher
+        .encrypt(Nonce::from_slice(&nonce), plaintext)
+        .map_err(|_| BrowserError::EncryptionError("AES-256-GCM encryption failed".to_string()))?;
 
-    // Encrypt: XOR with keystream
-    let mut ciphertext = Vec::with_capacity(plaintext.len());
-    let mut counter = 0u64;
-    let mut offset = 0;
-    while offset < plaintext.len() {
-        let block = keystream_block(&key, &nonce, counter);
-        let chunk_len = (plaintext.len() - offset).min(32);
-        for i in 0..chunk_len {
-            ciphertext.push(plaintext[offset + i] ^ block[i]);
-        }
-        offset += chunk_len;
-        counter += 1;
-    }
-
-    // Compute MAC: SHA256(key || nonce || ciphertext)
-    let mut mac_hasher = Sha256::new();
-    mac_hasher.update(&key);
-    mac_hasher.update(&nonce);
-    mac_hasher.update(&ciphertext);
-    let mac: [u8; 32] = mac_hasher.finalize().into();
-
-    // Output: nonce || ciphertext || mac
-    let mut output = Vec::with_capacity(12 + ciphertext.len() + 32);
+    let mut output = Vec::with_capacity(salt.len() + nonce.len() + ciphertext.len());
+    output.extend_from_slice(&salt);
     output.extend_from_slice(&nonce);
     output.extend_from_slice(&ciphertext);
-    output.extend_from_slice(&mac);
-
     Ok(output)
 }
 
-/// Decrypt session data with PQC-derived key.
+/// Decrypt session data encrypted by [`encrypt_session_data`].
 ///
-/// Extracts nonce (first 12 bytes), verifies MAC tag (last 32 bytes),
-/// then decrypts the ciphertext.
+/// Extracts the salt (first 16 bytes) and nonce (next 12 bytes), re-derives
+/// the key, and lets AES-GCM authenticate-and-decrypt. The 16-byte tag is
+/// verified internally (constant-time) — any corruption, truncation, or
+/// wrong key fails here.
 fn decrypt_session_data(
     data: &[u8],
     shared_secret: &[u8],
 ) -> Result<Vec<u8>, BrowserError> {
-    use sha2::{Digest, Sha256};
+    use aes_gcm::aead::{Aead, KeyInit};
+    use aes_gcm::{Aes256Gcm, Nonce};
 
-    // Minimum: 12 (nonce) + 0 (ciphertext) + 32 (mac) = 44 bytes
+    // Minimum: 16 (salt) + 12 (nonce) + 16 (tag) = 44 bytes.
     if data.len() < 44 {
         return Err(BrowserError::EncryptionError(
             "encrypted data too short".to_string(),
         ));
     }
 
-    let key = derive_key(shared_secret);
+    let salt = &data[..16];
+    let nonce = &data[16..28];
+    let ciphertext = &data[28..];
 
-    let nonce: [u8; 12] = data[..12].try_into().unwrap();
-    let mac_start = data.len() - 32;
-    let stored_mac = &data[mac_start..];
-    let ciphertext = &data[12..mac_start];
+    let key = derive_key(shared_secret, salt)?;
+    let cipher = Aes256Gcm::new_from_slice(&key).map_err(|e| {
+        BrowserError::EncryptionError(format!("failed to init AES-256-GCM: {e}"))
+    })?;
 
-    // Verify MAC
-    let mut mac_hasher = Sha256::new();
-    mac_hasher.update(&key);
-    mac_hasher.update(&nonce);
-    mac_hasher.update(ciphertext);
-    let computed_mac: [u8; 32] = mac_hasher.finalize().into();
-
-    // Constant-time comparison
-    let mut diff = 0u8;
-    for (a, b) in stored_mac.iter().zip(computed_mac.iter()) {
-        diff |= a ^ b;
-    }
-    if diff != 0 {
-        return Err(BrowserError::EncryptionError(
-            "MAC verification failed: wrong key or corrupted data".to_string(),
-        ));
-    }
-
-    // Decrypt: XOR with keystream
-    let mut plaintext = Vec::with_capacity(ciphertext.len());
-    let mut counter = 0u64;
-    let mut offset = 0;
-    while offset < ciphertext.len() {
-        let block = keystream_block(&key, &nonce, counter);
-        let chunk_len = (ciphertext.len() - offset).min(32);
-        for i in 0..chunk_len {
-            plaintext.push(ciphertext[offset + i] ^ block[i]);
-        }
-        offset += chunk_len;
-        counter += 1;
-    }
-
-    Ok(plaintext)
+    cipher
+        .decrypt(Nonce::from_slice(nonce), ciphertext)
+        .map_err(|_| {
+            BrowserError::EncryptionError(
+                "MAC verification failed: wrong key or corrupted data".to_string(),
+            )
+        })
 }
 
 /// Initialize (or open) the session SQLite database.
@@ -591,7 +566,7 @@ pub fn init_session_db(
     Ok(conn)
 }
 
-/// Save a browser session to the database with PQC-derived encryption.
+/// Save a browser session to the database with AEAD (AES-256-GCM) encryption.
 pub fn save_session(
     conn: &rusqlite::Connection,
     session: &BrowserSession,
@@ -894,8 +869,8 @@ mod tests {
         let secret = b"shared-secret-from-mlkem-768";
 
         let encrypted = encrypt_session_data(plaintext, secret).unwrap();
-        // Must be: 12 nonce + plaintext.len() ciphertext + 32 mac
-        assert_eq!(encrypted.len(), 12 + plaintext.len() + 32);
+        // Must be: 16 salt + 12 nonce + plaintext.len() ciphertext + 16 tag
+        assert_eq!(encrypted.len(), 44 + plaintext.len());
 
         let decrypted = decrypt_session_data(&encrypted, secret).unwrap();
         assert_eq!(decrypted, plaintext);
@@ -907,7 +882,7 @@ mod tests {
         let secret = b"key";
 
         let encrypted = encrypt_session_data(plaintext, secret).unwrap();
-        assert_eq!(encrypted.len(), 12 + 0 + 32);
+        assert_eq!(encrypted.len(), 44);
 
         let decrypted = decrypt_session_data(&encrypted, secret).unwrap();
         assert_eq!(decrypted, plaintext.to_vec());
@@ -1051,7 +1026,7 @@ mod tests {
     fn test_save_load_roundtrip_coherence() {
         // Durable session-store persistence of the coherence binding: a session
         // carrying persona_seed/fingerprint_id/proxy_geo/timezone must survive a
-        // PQC-encrypted save -> load round-trip, keyed by the stable `id`.
+        // AEAD-encrypted save -> load round-trip, keyed by the stable `id`.
         let dir = std::env::temp_dir().join("tallow_test_session_coherence");
         let _ = std::fs::create_dir_all(&dir);
         let db_path = dir.join("sessions.db");

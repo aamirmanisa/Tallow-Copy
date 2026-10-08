@@ -140,6 +140,7 @@ pub fn backtest(prices: &[f64], signals: &[f64]) -> Value {
     let mut position = 0.0;
     let mut trade_count = 0;
 
+    if n >= 2 {
     for i in 0..n - 1 {
         let signal = signals.get(i).copied().unwrap_or(0.0);
         let prev_pos = position;
@@ -148,6 +149,7 @@ pub fn backtest(prices: &[f64], signals: &[f64]) -> Value {
         let ret = position * (prices[i + 1] / prices[i] - 1.0);
         returns.push(ret);
         equity.push(equity.last().unwrap() * (1.0 + ret));
+    }
     }
 
     let ret_slice: Vec<f64> = returns.clone();
@@ -207,6 +209,12 @@ fn parse_prices(value: &Value) -> Vec<f64> {
 // ── Dispatch ──
 
 pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
+    // Dispatch must never ICE on argument shape: every algos handler needs at
+    // least one input argument, and a zero-arg call (e.g. a capability probe)
+    // must produce an honest Err instead of an index-out-of-bounds panic.
+    if args.is_empty() {
+        return Some(Err("algos: requires input".to_string()));
+    }
     match function {
         "avellaneda_stoikov" => Some(algo_as(args)),
         "pairs_trading" => Some(algo_pairs(args)),
@@ -234,20 +242,20 @@ fn algo_as(args: Vec<Value>) -> StdlibResult {
 }
 
 fn algo_pairs(args: Vec<Value>) -> StdlibResult {
-    let spread = parse_prices(&args[0]);
+    let spread = parse_prices(first_arg(&args, "pairs_trading")?);
     let entry = get_f64(&args, 1)?;
     let exit = get_f64(&args, 2)?;
     Ok(pairs_signal(&spread, entry, exit))
 }
 
 fn algo_momentum(args: Vec<Value>) -> StdlibResult {
-    let prices = parse_prices(&args[0]);
+    let prices = parse_prices(first_arg(&args, "momentum")?);
     let lookback = args.get(1).and_then(|v| if let Value::Int(i) = v { Some(*i as usize) } else { None }).unwrap_or(252);
     Ok(Value::Array(momentum_signal(&prices, lookback)))
 }
 
 fn algo_cs(args: Vec<Value>) -> StdlibResult {
-    let returns = match &args[0] {
+    let returns = match first_arg(&args, "cross_sectional")? {
         Value::Array(rows) => {
             let mut mat = Vec::new();
             for row in rows {
@@ -270,16 +278,23 @@ fn algo_twap(args: Vec<Value>) -> StdlibResult {
 }
 
 fn algo_vwap(args: Vec<Value>) -> StdlibResult {
-    let vol = parse_prices(&args[0]);
+    let vol = parse_prices(first_arg(&args, "vwap_profile")?);
     let profile = vwap_profile(&vol);
     Ok(Value::Array(profile.iter().map(|&x| Value::Float(x)).collect()))
 }
 
 fn algo_bt(args: Vec<Value>) -> StdlibResult {
-    let prices = parse_prices(&args[0]);
-    let signals = parse_signals(&args[1]);
+    let prices = parse_prices(first_arg(&args, "backtest")?);
+    let signals = parse_signals(args.get(1).ok_or("algos.backtest: requires input (signals)")?);
     let signal_vals: Vec<f64> = signals.iter().copied().collect();
     Ok(backtest(&prices, &signal_vals))
+}
+
+/// First positional argument with an honest Err instead of a panic when the
+/// argument list is empty — dispatch must never ICE on argument shape.
+fn first_arg<'a>(args: &'a [Value], what: &str) -> Result<&'a Value, String> {
+    args.first()
+        .ok_or_else(|| format!("algos.{what}: requires input"))
 }
 
 fn get_f64(args: &[Value], idx: usize) -> Result<f64, String> {
@@ -287,5 +302,76 @@ fn get_f64(args: &[Value], idx: usize) -> Result<f64, String> {
         Some(Value::Float(f)) => Ok(*f),
         Some(Value::Int(i)) => Ok(*i as f64),
         _ => Err(format!("Expected number at {}", idx)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backtest_empty_prices_does_not_panic() {
+        let r = backtest(&[], &[]);
+        if let Value::Struct { fields, .. } = r {
+            assert_eq!(fields[0].0, "total_return");
+            if let Value::Float(t) = fields[0].1 {
+                assert_eq!(t, 0.0);
+            } else {
+                panic!("expected float total_return");
+            }
+        } else {
+            panic!("expected BacktestResult struct");
+        }
+    }
+
+    #[test]
+    fn backtest_single_price_does_not_panic() {
+        let r = backtest(&[100.0], &[]);
+        assert!(matches!(r, Value::Struct { .. }));
+    }
+
+    #[test]
+    fn parse_prices_delegates_to_parse_signals() {
+        let v = Value::Array(vec![
+            Value::Int(10),
+            Value::Float(2.5),
+            Value::Nil,
+            Value::String("skip".into()),
+        ]);
+        let p = parse_prices(&v);
+        assert_eq!(p, vec![10.0, 2.5, 0.0]);
+        assert!(parse_prices(&Value::Nil).is_empty());
+    }
+
+    // Every algos dispatch handler requires >=1 input argument. A zero-arg
+    // call (e.g. a capability probe) must return an honest Err — never panic
+    // with an index-out-of-bounds ICE.
+    #[test]
+    fn dispatch_zero_arg_returns_honest_err_not_panic() {
+        let names = [
+            "avellaneda_stoikov",
+            "pairs_trading",
+            "momentum",
+            "cross_sectional",
+            "twap",
+            "vwap_profile",
+            "backtest",
+        ];
+        for name in names {
+            let r = dispatch(name, Vec::new());
+            match r {
+                Some(Err(msg)) => assert!(
+                    msg.contains("requires input"),
+                    "{name}: expected 'requires input' Err, got: {msg}"
+                ),
+                other => panic!("{name}: zero-arg dispatch must Err, got {other:?}"),
+            }
+        }
+        // Sanity: the same handler still works with real input.
+        let ok = dispatch(
+            "momentum",
+            vec![Value::Array(vec![Value::Float(1.0), Value::Float(2.0)])],
+        );
+        assert!(matches!(ok, Some(Ok(Value::Array(_)))));
     }
 }

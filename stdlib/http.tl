@@ -1,6 +1,9 @@
 // tallow.http — HTTP client/server
 // This is a stub — will be implemented as a native module in the compiler runtime.
 
+/// Fetch many URLs in one call. Returns [Response] (per-URL Err entries on failure).
+native fn batch(urls: [String], concurrency: Int) -> [Response]
+
 struct Response {
     status:  u16,
     body:    Bytes,

@@ -1,0 +1,7 @@
+# Project-scoped Codex defaults for the Nixe workspace.
+
+personality = "pragmatic"
+model_reasoning_effort = "high"
+model_verbosity = "medium"
+project_doc_max_bytes = 65536
+project_root_markers = [".git", "AGENTS.md", "Cargo.toml", "package.json", "pnpm-workspace.yaml"]

@@ -103,6 +103,12 @@ pub struct ScheduledJob {
     /// unchanged URLs. Default `false` = full crawl (backward compatible).
     #[serde(default)]
     pub delta: bool,
+    /// Per-job cap on concurrent `jobs.run_now` subprocess instances of this
+    /// job (stdlib `jobs` API, roadmap #3 stage 1). `None` = no per-job limit
+    /// beyond the store-wide cap. The daemon's own overlap prevention uses
+    /// `running`/`allow_overlap`; this field is read by the jobs module only.
+    #[serde(default)]
+    pub max_parallel: Option<u32>,
 }
 
 impl ScheduledJob {
@@ -137,6 +143,7 @@ impl ScheduledJob {
             work_dir: None,
             env_vars: Vec::new(),
             delta: false,
+            max_parallel: None,
         };
         job.next_run = Some(job.calculate_next_run(now));
         job
@@ -456,11 +463,21 @@ pub fn describe_plan(plan: &IncrementalPlan) -> String {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ScheduleStore {
     pub jobs: Vec<ScheduledJob>,
+    /// Persisted store-wide cap on concurrent subprocess runs (stdlib `jobs`
+    /// module's `set_max_concurrent`, roadmap #3 stage 1). `None` falls back
+    /// to the `TALLOW_MAX_CONCURRENT` env var, then the daemon default (40).
+    /// Honored by `jobs.run_now`'s in-process run registry; the daemon
+    /// applies its own construction-time cap (`SchedulerDaemon::new`).
+    #[serde(default)]
+    pub max_concurrent: Option<usize>,
 }
 
 impl ScheduleStore {
     pub fn new() -> Self {
-        Self { jobs: Vec::new() }
+        Self {
+            jobs: Vec::new(),
+            max_concurrent: None,
+        }
     }
 
     /// Load from disk (or create empty if missing).
@@ -597,6 +614,33 @@ impl ScheduleStore {
             println!("  [catch-up] {} missed jobs will run now", names_to_run.len());
         }
     }
+
+    /// Crash recovery sweep, run once at daemon startup.
+    ///
+    /// Any job persisted with `running = true` was mid-run when the previous
+    /// daemon died (the flag is written before the worker thread finishes, and
+    /// is only cleared by `mark_ran` in the completion path). With no startup
+    /// sweep those jobs would stay `running` forever and `is_due` would skip
+    /// them — the "stuck job after crash" bug. This resets the flag, records
+    /// the interruption, and requeues the job so it becomes due again
+    /// immediately. Returns the number of recovered jobs.
+    pub fn recover_stale_running(&mut self, now: u64) -> usize {
+        let mut recovered = 0;
+        for job in &mut self.jobs {
+            if job.running {
+                job.running = false;
+                job.last_status = Some("interrupted".to_string());
+                // Requeue: due immediately so the job re-runs after restart.
+                job.next_run = Some(now);
+                recovered += 1;
+                println!(
+                    "  [recover] '{}' was running at shutdown — marked interrupted, requeued",
+                    job.name
+                );
+            }
+        }
+        recovered
+    }
 }
 
 // ── Scheduler Daemon ────────────────────────────────────────────────
@@ -611,11 +655,19 @@ pub struct SchedulerDaemon {
 
 impl SchedulerDaemon {
     pub fn new(store_path: PathBuf, poll_interval: Duration) -> Self {
+        // Parallelism lever for the 1000x upgrade: default 40 concurrent jobs
+        // (was a hardcoded 4). Override with TALLOW_MAX_CONCURRENT (clamped
+        // 1..256) or `with_max_concurrent`.
+        let max_concurrent = std::env::var("TALLOW_MAX_CONCURRENT")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(40)
+            .clamp(1, 256);
         Self {
             store_path,
             poll_interval,
             running: Arc::new(AtomicBool::new(false)),
-            max_concurrent: 4,
+            max_concurrent,
         }
     }
 
@@ -656,6 +708,18 @@ impl SchedulerDaemon {
             let now = epoch_secs();
             store.catch_up_missed(now);
             let _ = store.save(&store_path);
+        }
+
+        // Crash recovery: reset stale running=true jobs (the previous daemon
+        // died mid-run). Without this sweep, `is_due` would skip them forever.
+        {
+            let mut store = ScheduleStore::load(&store_path);
+            let now = epoch_secs();
+            let recovered = store.recover_stale_running(now);
+            if recovered > 0 {
+                println!("  [recover] reset {recovered} stale running job(s)");
+                let _ = store.save(&store_path);
+            }
         }
 
         let mut active_jobs: Vec<std::thread::JoinHandle<(String, String, u64)>> = Vec::new();
@@ -720,10 +784,20 @@ impl SchedulerDaemon {
                         job.frequency_display()
                     );
 
-                    let handle = std::thread::spawn(move || {
-                        run_job_with_retry(&job_clone, &log_dir_clone)
-                    });
-                    active_jobs.push(handle);
+                    // `running` is only persisted (store.save below) for jobs
+                    // whose worker thread actually spawned. If the OS refuses
+                    // the spawn, reset the flag so the job is not stuck
+                    // `running=true` on disk with no live worker.
+                    let spawned = std::thread::Builder::new()
+                        .name(format!("tallow-job-{name}"))
+                        .spawn(move || run_job_with_retry(&job_clone, &log_dir_clone));
+                    match spawned {
+                        Ok(handle) => active_jobs.push(handle),
+                        Err(e) => {
+                            job.running = false;
+                            eprintln!("  [warn] failed to spawn job '{}': {e}", name);
+                        }
+                    }
                 }
             }
 
@@ -840,10 +914,22 @@ fn execute_scheduled_script(
     if let Some(ref proxy) = job.proxy {
         cmd.env("TALLOW_PROXY", proxy);
     }
-    // Delta / incremental crawl: signal the runtime so the script only
-    // re-fetches URLs whose stored content-hash / ETag changed.
+
+    // Per-job run-log directory (also hosts the delta crawl cache below).
+    let job_log_dir = log_dir.join(&job.name);
+
+    // Delta / incremental crawl: signal the runtime so the crawl path only
+    // re-fetches URLs whose stored content-hash / ETag changed. The per-job
+    // crawl-queue checkpoint (`TALLOW_DELTA_QUEUE`) and per-run delta stats
+    // file (`TALLOW_DELTA_STATS`) are handed to the subprocess so
+    // `CrawlPipeline`'s HTTP-cache middleware persists content hashes across
+    // scheduled runs (hash compare on the next run skips unchanged URLs) and
+    // the run log below records this run's delta stats.
     if job.delta {
         cmd.env("TALLOW_DELTA_CRAWL", "1");
+        let _ = fs::create_dir_all(&job_log_dir);
+        cmd.env("TALLOW_DELTA_QUEUE", job_log_dir.join("delta-cache.json"));
+        cmd.env("TALLOW_DELTA_STATS", job_log_dir.join("delta-run-stats.json"));
     }
 
     // Set working directory
@@ -852,7 +938,6 @@ fn execute_scheduled_script(
     }
 
     // Create log file for this run
-    let job_log_dir = log_dir.join(&job.name);
     let _ = fs::create_dir_all(&job_log_dir);
     let timestamp = epoch_secs();
     let log_file = job_log_dir.join(format!("run_{}.log", timestamp));
@@ -899,6 +984,23 @@ fn execute_scheduled_script(
                     stdout_buf,
                     stderr_buf,
                 );
+
+                // Delta runs: append the crawl path's per-run delta stats
+                // (written by CrawlPipeline's HTTP-cache middleware to
+                // TALLOW_DELTA_STATS) so the run log records how many URLs
+                // were skipped as unchanged vs re-fetched.
+                let log_content = if job.delta {
+                    let stats_path = job_log_dir.join("delta-run-stats.json");
+                    match fs::read_to_string(&stats_path) {
+                        Ok(stats_json) => format!(
+                            "{log_content}--- DELTA STATS ---\n{}\n",
+                            stats_json.trim()
+                        ),
+                        Err(_) => format!("{log_content}--- DELTA STATS ---\n(unavailable)\n"),
+                    }
+                } else {
+                    log_content
+                };
                 let _ = fs::write(&log_file, &log_content);
 
                 // Print stdout lines
@@ -1449,6 +1551,32 @@ mod tests {
         assert!(!store.get("p1").unwrap().enabled);
         store.resume("p1").unwrap();
         assert!(store.get("p1").unwrap().enabled);
+    }
+
+    #[test]
+    fn test_recover_stale_running_resets_and_requeues() {
+        // Simulate a crash: a job persisted with running=true, next_run in the
+        // past → is_due() would skip it (stuck job). The startup sweep must
+        // reset it, mark it interrupted, and make it due again.
+        let mut store = ScheduleStore::new();
+        let mut job = ScheduledJob::new("crashy", "b.tl", Frequency::Interval(300));
+        job.running = true; // daemon died mid-run
+        job.next_run = Some(1_000_000); // long past due
+        store.add(job).unwrap();
+
+        let now = 2_000_000u64;
+        assert!(!store.get("crashy").unwrap().is_due(now), "stuck: running job never due");
+
+        let recovered = store.recover_stale_running(now);
+        assert_eq!(recovered, 1);
+        let job = store.get("crashy").unwrap();
+        assert!(!job.running, "flag must be reset");
+        assert_eq!(job.last_status.as_deref(), Some("interrupted"));
+        assert_eq!(job.next_run, Some(now));
+        assert!(store.get("crashy").unwrap().is_due(now), "requeued job is due again");
+
+        // Idempotent: a second sweep recovers nothing.
+        assert_eq!(store.recover_stale_running(now), 0);
     }
 
     #[test]

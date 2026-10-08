@@ -18,7 +18,6 @@ use crate::error::Diagnostics;
 // ── Known PEC functions ─────────────────────────────────────────────────────
 
 /// Functions that ARE valid PEC contexts (can receive MetaPrivate values).
-#[allow(dead_code)]
 const PEC_FUNCTIONS: &[&str] = &[
     "ZkCircuit.prove",
     "ZkCircuit.verify",
@@ -144,18 +143,33 @@ impl<'a> PecPass<'a> {
                 // Check if any MetaPrivate var is passed to a non-PEC sink
                 if let Some(ref name) = fn_name {
                     let is_non_pec = NON_PEC_SINKS.iter().any(|s| name.contains(s));
+                    let is_pec_context = PEC_FUNCTIONS.iter().any(|p| name.contains(p));
+                    let meta_private_args: Vec<_> = args
+                        .iter()
+                        .filter(|a| self.expr_is_meta_private(&a.value))
+                        .collect();
                     if is_non_pec {
-                        for arg in args {
-                            if self.expr_is_meta_private(&arg.value) {
-                                self.diags.error(
-                                    "E2800",
-                                    format!(
-                                        "MetaPrivate value passed to non-PEC sink `{name}` — use ZkCircuit, MpcSession, or FheKey instead"
-                                    ),
-                                    expr.span,
-                                );
-                            }
+                        if !meta_private_args.is_empty() {
+                            self.diags.error(
+                                "E2800",
+                                format!(
+                                    "MetaPrivate value passed to non-PEC sink `{name}` — use ZkCircuit, MpcSession, or FheKey instead"
+                                ),
+                                expr.span,
+                            );
                         }
+                    } else if !is_pec_context && !meta_private_args.is_empty() {
+                        // W2800: MetaPrivate flows into a callee that is
+                        // neither a documented PEC primitive nor a known
+                        // non-PEC sink — the computation happens outside a
+                        // declared PEC context.
+                        self.diags.warning(
+                            "W2800",
+                            format!(
+                                "MetaPrivate value passed to `{name}` outside a documented PEC context — wrap the computation in ZkCircuit, MpcSession, or FheKey"
+                            ),
+                            expr.span,
+                        );
                     }
                 }
                 for arg in args {
@@ -167,6 +181,7 @@ impl<'a> PecPass<'a> {
                 let full_name = format!("{}.{method}", self.expr_name(object));
                 let is_non_pec = NON_PEC_SINKS.iter().any(|s| full_name.contains(s))
                     || method == "to_string";
+                let is_pec_context = PEC_FUNCTIONS.iter().any(|p| full_name.contains(p));
                 if is_non_pec {
                     // Check if the receiver is MetaPrivate (e.g., data.to_string())
                     if self.expr_is_meta_private(object) {
@@ -190,6 +205,19 @@ impl<'a> PecPass<'a> {
                             );
                         }
                     }
+                } else if !is_pec_context
+                    && (self.expr_is_meta_private(object)
+                        || args.iter().any(|a| self.expr_is_meta_private(&a.value)))
+                {
+                    // W2800: method call on/with MetaPrivate outside a
+                    // documented PEC context.
+                    self.diags.warning(
+                        "W2800",
+                        format!(
+                            "MetaPrivate value used in `{full_name}` outside a documented PEC context — use ZkCircuit, MpcSession, or FheKey instead"
+                        ),
+                        expr.span,
+                    );
                 }
                 self.check_expr(object);
                 for arg in args {
@@ -331,6 +359,64 @@ fn main() {}
         assert!(
             diags.items.is_empty(),
             "no PEC errors expected for non-MetaPrivate types"
+        );
+    }
+
+    #[test]
+    fn test_pec_pass_w2800_outside_pec_context() {
+        use crate::lexer;
+        use crate::parser::Parser;
+
+        // `transform` is neither a documented PEC primitive nor a non-PEC
+        // sink — MetaPrivate flowing into it should produce the W2800
+        // advisory ("computation outside a documented PEC context").
+        let source = r#"
+fn process(data: MetaPrivate) {
+    transform(data)
+}
+fn transform(x: MetaPrivate) -> MetaPrivate { x }
+fn main() {}
+"#;
+        let (tokens, lex_errors) = lexer::tokenize(source);
+        assert!(lex_errors.is_empty());
+        let program = Parser::parse(tokens).unwrap();
+
+        let pass = PecPass::new(&program);
+        let diags = pass.check();
+        let warnings: Vec<_> = diags
+            .items
+            .iter()
+            .filter(|d| d.code == "W2800")
+            .collect();
+        assert!(
+            !warnings.is_empty(),
+            "expected W2800 for MetaPrivate passed outside a PEC context, got: {:?}",
+            diags.items
+        );
+    }
+
+    #[test]
+    fn test_pec_pass_no_warning_for_pec_context() {
+        use crate::lexer;
+        use crate::parser::Parser;
+
+        // ZkCircuit.prove IS a valid PEC context — no diagnostics expected.
+        let source = r#"
+fn prove_secret(data: MetaPrivate) {
+    ZkCircuit.prove(data)
+}
+fn main() {}
+"#;
+        let (tokens, lex_errors) = lexer::tokenize(source);
+        assert!(lex_errors.is_empty());
+        let program = Parser::parse(tokens).unwrap();
+
+        let pass = PecPass::new(&program);
+        let diags = pass.check();
+        assert!(
+            diags.items.is_empty(),
+            "no PEC diagnostics expected inside ZkCircuit.prove, got: {:?}",
+            diags.items
         );
     }
 }

@@ -7,6 +7,7 @@
 //! These scripts supplement the V1 evasions in `stealth.rs` — they are
 //! injected AFTER V1 scripts to patch remaining gaps.
 
+use super::config::stealth_conf::StealthEvasions;
 use super::stealth::StealthProfile;
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -318,7 +319,7 @@ pub fn client_hints_script(profile: &StealthProfile) -> String {
         .split("Chrome/")
         .nth(1)
         .and_then(|s| s.split('.').next())
-        .unwrap_or("132");
+        .unwrap_or("151");
 
     let platform = if profile.platform.contains("Mac") {
         "macOS"
@@ -761,54 +762,85 @@ pub fn font_enumeration_evasion_script(profile: &StealthProfile) -> String {
 
 /// Generate the combined V2 stealth script for a given profile.
 /// Should be injected AFTER V1 stealth scripts.
-pub fn stealth_v2_script(profile: &StealthProfile) -> String {
+///
+/// When `evasions` is `Some`, each vector section is gated by the matching
+/// `StealthEvasions` toggle. `None` (or an all-default config) includes every
+/// vector — the historical behavior.
+pub fn stealth_v2_script(
+    profile: &StealthProfile,
+    evasions: Option<&StealthEvasions>,
+) -> String {
     let is_ff = profile.is_firefox_profile;
+    // Per-vector gates; default = every vector enabled.
+    let ev = evasions.cloned().unwrap_or_default();
     let mut script = String::with_capacity(16384);
     script.push_str("// ═══ Tallow Stealth V2 — Anti-Detection Engine ═══\n");
     script.push_str("(function() { 'use strict';\n");
 
     // 1. navigator.connection — Chrome-only API (Firefox does not expose it)
-    if !is_ff {
+    if !is_ff && ev.connection {
         script.push_str(CONNECTION_EVASION);
     }
     // 2. Screen dimensions + outerWidth/Height (shared)
-    script.push_str(&screen_dimensions_script(profile));
+    if ev.screen_dimensions {
+        script.push_str(&screen_dimensions_script(profile));
+    }
     // 3. performance.memory — Chrome-only API (Firefox never has it)
-    if !is_ff {
+    if !is_ff && ev.performance_memory {
         script.push_str(PERFORMANCE_MEMORY_EVASION);
     }
     // 4. performance.now() timing noise (shared)
-    script.push_str(PERFORMANCE_TIMING_EVASION);
+    if ev.performance_timing {
+        script.push_str(PERFORMANCE_TIMING_EVASION);
+    }
     // 5. chrome.app + chrome.webstore — Chrome only (window.chrome absent in Firefox)
-    if !is_ff {
+    if !is_ff && ev.chrome_extended {
         script.push_str(CHROME_EXTENDED_EVASION);
     }
     // 6. Permissions API full coverage (shared)
-    script.push_str(PERMISSIONS_FULL_EVASION);
+    if ev.permissions {
+        script.push_str(PERMISSIONS_FULL_EVASION);
+    }
     // 7. speechSynthesis voices (shared)
-    script.push_str(SPEECH_SYNTHESIS_EVASION);
+    if ev.speech_synthesis {
+        script.push_str(SPEECH_SYNTHESIS_EVASION);
+    }
     // 8. MediaDevices (shared)
-    script.push_str(MEDIA_DEVICES_EVASION);
+    if ev.media_devices {
+        script.push_str(MEDIA_DEVICES_EVASION);
+    }
     // 9. WebRTC leak prevention (shared — critical for Tor)
-    script.push_str(WEBRTC_LEAK_PREVENTION);
+    if ev.webrtc {
+        script.push_str(WEBRTC_LEAK_PREVENTION);
+    }
     // 10. Battery API spoof (shared)
-    script.push_str(BATTERY_SPOOF_EVASION);
+    if ev.battery {
+        script.push_str(BATTERY_SPOOF_EVASION);
+    }
     // 11. Iframe contentWindow — Chrome only (injects window.chrome into iframes)
-    if !is_ff {
+    if !is_ff && ev.iframe {
         script.push_str(IFRAME_EVASION);
     }
     // 12. Client Hints (Sec-CH-UA) — Chrome only (Firefox does not support CH)
-    if !is_ff {
+    if !is_ff && ev.client_hints {
         script.push_str(&client_hints_script(profile));
     }
     // 13. Timezone consistency (shared)
-    script.push_str(&timezone_consistency_script(profile));
+    if ev.timezone {
+        script.push_str(&timezone_consistency_script(profile));
+    }
     // 14. AudioContext fingerprint spoofing (shared)
-    script.push_str(&audio_context_evasion_script(profile));
+    if ev.audio_context {
+        script.push_str(&audio_context_evasion_script(profile));
+    }
     // 15. WebGPU fingerprint spoofing (shared — guards on navigator.gpu existence)
-    script.push_str(&webgpu_evasion_script(profile));
+    if ev.webgpu {
+        script.push_str(&webgpu_evasion_script(profile));
+    }
     // 16. Font enumeration fingerprint spoofing (shared)
-    script.push_str(&font_enumeration_evasion_script(profile));
+    if ev.fonts {
+        script.push_str(&font_enumeration_evasion_script(profile));
+    }
 
     script.push_str("})();\n");
     script
@@ -825,7 +857,7 @@ mod tests {
     #[test]
     fn stealth_v2_contains_all_evasions() {
         let p = StealthProfile::chrome_windows();
-        let script = stealth_v2_script(&p);
+        let script = stealth_v2_script(&p, None);
         assert!(script.contains("navigator.connection"));
         assert!(script.contains("outerWidth"));
         assert!(script.contains("outerHeight"));
@@ -852,6 +884,64 @@ mod tests {
     }
 
     #[test]
+    fn stealth_v2_evasions_gate_respected() {
+        use super::super::config::stealth_conf::StealthEvasions;
+        let p = StealthProfile::chrome_windows();
+
+        // All disabled → no vector sections present (just the wrapper).
+        let mut all_off = StealthEvasions::default();
+        all_off.webdriver = false;
+        all_off.chrome_runtime = false;
+        all_off.plugins_spoof = false;
+        all_off.languages = false;
+        all_off.canvas = false;
+        all_off.webgl = false;
+        all_off.navigator = false;
+        all_off.connection = false;
+        all_off.screen_dimensions = false;
+        all_off.performance_memory = false;
+        all_off.performance_timing = false;
+        all_off.chrome_extended = false;
+        all_off.permissions = false;
+        all_off.speech_synthesis = false;
+        all_off.media_devices = false;
+        all_off.webrtc = false;
+        all_off.battery = false;
+        all_off.iframe = false;
+        all_off.client_hints = false;
+        all_off.timezone = false;
+        all_off.audio_context = false;
+        all_off.webgpu = false;
+        all_off.fonts = false;
+        let empty_script = stealth_v2_script(&p, Some(&all_off));
+        assert!(!empty_script.contains("navigator.connection"));
+        assert!(!empty_script.contains("outerWidth"));
+        assert!(!empty_script.contains("performance.memory"));
+        assert!(!empty_script.contains("RTCPeerConnection"));
+        assert!(!empty_script.contains("getBattery"));
+        assert!(!empty_script.contains("OfflineAudioContext"));
+        assert!(!empty_script.contains("navigator.gpu"));
+        assert!(!empty_script.contains("document.fonts"));
+
+        // Selectively disable one vector → only that section disappears.
+        let mut no_webrtc = StealthEvasions::default();
+        no_webrtc.webrtc = false;
+        let script = stealth_v2_script(&p, Some(&no_webrtc));
+        assert!(!script.contains("RTCPeerConnection"), "webrtc=off must drop WebRTC patch");
+        assert!(script.contains("navigator.connection"), "other vectors stay");
+        assert!(script.contains("getBattery"), "other vectors stay");
+    }
+
+    #[test]
+    fn stealth_v2_default_config_matches_none() {
+        let p = StealthProfile::chrome_windows();
+        let default_evasions = StealthEvasions::default();
+        let with_default = stealth_v2_script(&p, Some(&default_evasions));
+        let with_none = stealth_v2_script(&p, None);
+        assert_eq!(with_default, with_none);
+    }
+
+    #[test]
     fn screen_dimensions_match_viewport() {
         let p = StealthProfile::chrome_windows();
         let script = screen_dimensions_script(&p);
@@ -864,7 +954,7 @@ mod tests {
     fn client_hints_extracts_chrome_version() {
         let p = StealthProfile::chrome_windows();
         let script = client_hints_script(&p);
-        assert!(script.contains("132")); // Chrome version from UA
+        assert!(script.contains("151")); // Chrome version from UA (FIX11 updated profiles to Chrome 151)
         assert!(script.contains("Windows")); // Platform
     }
 
@@ -1044,7 +1134,7 @@ mod tests {
     fn firefox_profile_skips_chrome_evasions() {
         let p = crate::browser::tor_stealth::tor_browser_profile();
         assert!(p.is_firefox_profile);
-        let script = stealth_v2_script(&p);
+        let script = stealth_v2_script(&p, None);
         // Chrome-only evasions should be absent
         assert!(!script.contains("chrome.app"), "Firefox profile must not inject chrome.app");
         assert!(!script.contains("chrome.webstore"), "Firefox profile must not inject chrome.webstore");

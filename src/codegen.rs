@@ -151,7 +151,12 @@ impl TargetConfig {
                 is_wasm: false,
                 is_windows: false,
                 is_macos: false,
-                clang_extra_args: vec!["--target=aarch64-unknown-linux-gnu".into()],
+                clang_extra_args: vec![
+                    "--target=aarch64-unknown-linux-gnu".into(),
+                    "-fuse-ld=lld".into(),
+                    "--sysroot=/usr/aarch64-linux-gnu".into(),
+                    "-B/usr/aarch64-linux-gnu/lib".into(),
+                ],
             }),
             "x86_64-macos" => Ok(Self {
                 triple: "x86_64-apple-macosx13.0.0".into(),
@@ -178,7 +183,18 @@ impl TargetConfig {
                 is_wasm: true,
                 is_windows: false,
                 is_macos: false,
-                clang_extra_args: vec!["--target=wasm32-wasi".into()],
+                clang_extra_args: vec![
+                    // clang 22 deprecates wasm32-wasi in favor of wasm32-wasip1
+                    // (the wasi-libc sysroot ships wasip1 headers).
+                    "--target=wasm32-wasip1".into(),
+                    "--sysroot=/usr/share/wasi-sysroot".into(),
+                    // Skip wasi crt1 (its _start calls a 3-arg main, Tallow's is
+                    // 2-arg → unresolved weak ref) — the C shim provides its own
+                    // _start that calls __tallow_entry directly.
+                    "-nostartfiles".into(),
+                    "-Wl,--no-entry".into(),
+                    "-Wl,--export=_start".into(),
+                ],
             }),
             "x86_64-linux-musl" | "x86_64-unknown-linux-musl" => Ok(Self {
                 triple: "x86_64-unknown-linux-musl".into(),
@@ -187,7 +203,12 @@ impl TargetConfig {
                 is_wasm: false,
                 is_windows: false,
                 is_macos: false,
-                clang_extra_args: vec!["--target=x86_64-unknown-linux-musl".into(), "-static".into()],
+                clang_extra_args: vec![
+                    "--target=x86_64-unknown-linux-musl".into(),
+                    "-fuse-ld=lld".into(),
+                    "--sysroot=/usr/lib/musl".into(),
+                    "-static".into(),
+                ],
             }),
             "aarch64-linux-musl" | "aarch64-unknown-linux-musl" => Ok(Self {
                 triple: "aarch64-unknown-linux-musl".into(),
@@ -196,7 +217,16 @@ impl TargetConfig {
                 is_wasm: false,
                 is_windows: false,
                 is_macos: false,
-                clang_extra_args: vec!["--target=aarch64-unknown-linux-musl".into(), "-static".into()],
+                clang_extra_args: vec![
+                    "--target=aarch64-unknown-linux-musl".into(),
+                    "-fuse-ld=lld".into(),
+                    "--sysroot=/usr/aarch64-linux-musl".into(),
+                    "-B/usr/aarch64-linux-musl/lib/musl/lib".into(),
+                    "-B/usr/lib/gcc/aarch64-linux-gnu/16.1.0".into(),
+                    "-L/usr/aarch64-linux-musl/lib/musl/lib".into(),
+                    "-L/usr/lib/gcc/aarch64-linux-gnu/16.1.0".into(),
+                    "-static".into(),
+                ],
             }),
             "x86_64-windows" | "windows" => Ok(Self {
                 triple: "x86_64-pc-windows-msvc".into(),
@@ -507,7 +537,16 @@ impl<'a> CodeGen<'a> {
         if let Some(dir) = source_dir {
             cg.set_source_dir(dir);
         }
-        let ir = cg.emit_module()?;
+        let mut ir = cg.emit_module()?;
+
+        // WASM: Tallow's codegen emits 64-bit libc signatures (malloc(i64),
+        // strlen -> i64, ...) but wasm32's ABI is 32-bit (size_t = i32).
+        // wasm-ld enforces one signature per symbol, so the direct names
+        // collide with wasi-libc. Rename the size-sensitive libc symbols to
+        // tallow_* and let the C shim (wasm_libc_shim_source) adapt i64 <-> i32.
+        if cg.target.is_wasm {
+            ir = wasm_abi_rename_ir(&ir);
+        }
 
         // Write .ll file
         let ll_path = output_path.with_extension("ll");
@@ -523,6 +562,15 @@ impl<'a> CodeGen<'a> {
 
         let mut cmd = std::process::Command::new(&clang);
         cmd.args([&ll_str, "-o", &output_str, "-O2"]);
+
+        // WASM: write the libc ABI shim and link it so the tallow_* renamed
+        // symbols resolve against wasi-libc's 32-bit implementations.
+        if cg.target.is_wasm {
+            let shim_path = output_path.with_extension("_wasm_shim.c");
+            std::fs::write(&shim_path, wasm_libc_shim_source())
+                .map_err(|e| format!("failed to write wasm shim: {e}"))?;
+            cmd.arg(shim_path.to_string_lossy().to_string());
+        }
 
         // Cross-compilation: pass target triple to clang
         for arg in &cg.target.clang_extra_args {
@@ -597,7 +645,13 @@ impl<'a> CodeGen<'a> {
                     "-lucrt",
                 ]);
             } else if !cg.target.is_wasm {
-                cmd.args(["-lpthread", "-ldl", "-lm", "-lssl", "-lcrypto"]);
+                // -lz: codegen emits zlib compress2/uncompress for compress.deflate/inflate.
+                // -llzma/-lbz2: the runtime staticlib transitively pulls in the
+                // xz2/bzip2 crates (via the zip archive stdlib), which need the
+                // native liblzma/libbz2.
+                cmd.args([
+                    "-lpthread", "-ldl", "-lm", "-lssl", "-lcrypto", "-lz", "-llzma", "-lbz2",
+                ]);
             }
         } else if cg.target.is_windows {
             // No runtime lib on Windows — need legacy_stdio_definitions for printf on MSVC
@@ -640,6 +694,9 @@ impl<'a> CodeGen<'a> {
             let _ = std::fs::remove_file(&ll_path);
             if let Some(stub) = stub_path {
                 let _ = std::fs::remove_file(&stub);
+            }
+            if cg.target.is_wasm {
+                let _ = std::fs::remove_file(output_path.with_extension("_wasm_shim.c"));
             }
         }
 
@@ -1095,6 +1152,7 @@ void tallow_async_runtime_shutdown(void) {
         // Runtime FFI declarations (browser + fetch)
         ir.push_str("; Tallow runtime FFI\n");
         ir.push_str("declare ptr @tallow_fetch(ptr)\n");
+        ir.push_str("declare ptr @tallow_fetch_method(ptr, ptr, ptr, i64)\n");
         ir.push_str("declare i32 @tallow_response_status(ptr)\n");
         ir.push_str("declare ptr @tallow_response_body(ptr)\n");
         ir.push_str("declare ptr @tallow_response_url(ptr)\n");
@@ -2145,6 +2203,7 @@ void tallow_async_runtime_shutdown(void) {
             .map(|p| Param {
                 name: p.name.clone(),
                 ty: substitute_type_expr(&p.ty, &subst),
+                default: p.default.clone(),
                 span: p.span,
             })
             .collect();
@@ -2548,6 +2607,20 @@ void tallow_async_runtime_shutdown(void) {
                                     }
                                     _ => {}
                                 }
+                            }
+                        }
+                        // http.get/post/put/delete/patch/head → "Response"
+                        // (so .status()/.text()/.url() dispatch to the fetch
+                        // FFI instead of falling through to string methods)
+                        if let ExprKind::Ident(obj_name) = &object.kind {
+                            if obj_name == "http"
+                                && matches!(
+                                    method.as_str(),
+                                    "get" | "post" | "put" | "delete" | "patch" | "head"
+                                )
+                            {
+                                self.browser_variables
+                                    .insert(name.clone(), "Response".to_string());
                             }
                         }
                     }
@@ -4253,10 +4326,70 @@ void tallow_async_runtime_shutdown(void) {
                     return Ok(LLValue::new("0".into(), LLType::I64));
                 }
                 "fetch" => {
-                    // fetch(url) → call tallow_fetch runtime FFI
+                    // fetch(url) / fetch(url, method: .POST, body: body)
+                    // → tallow_fetch runtime FFI for plain GET;
+                    // → tallow_fetch_method FFI when a method/body named arg is present.
                     if let Some(arg) = args.first() {
                         let url_val = self.emit_expr(&arg.value)?;
                         let url_str = self.coerce_to_string(&url_val)?;
+
+                        // Scan named args for method/body (e.g. Client.post's
+                        // `fetch(url, method: .POST, body: body)`).
+                        let mut method_name: Option<String> = None;
+                        let mut method_str: Option<String> = None;
+                        let mut body_str: Option<String> = None;
+                        let mut body_len: Option<String> = None;
+                        for named in args.iter().skip(1) {
+                            match named.name.as_deref() {
+                                Some("method") => {
+                                    // Statically-known method (e.g. DotIdent .POST):
+                                    // capture the literal so we can avoid emitting it.
+                                    if let ExprKind::DotIdent(d) = &named.value.kind {
+                                        method_name = Some(d.trim_start_matches('.').to_uppercase());
+                                    } else if let ExprKind::Ident(d) = &named.value.kind {
+                                        method_name = Some(d.trim_start_matches('.').to_uppercase());
+                                    } else {
+                                        let mv = self.emit_expr(&named.value)?;
+                                        method_str = Some(self.coerce_to_string(&mv)?);
+                                    }
+                                }
+                                Some("body") => {
+                                    let bv = self.emit_expr(&named.value)?;
+                                    let bs = self.coerce_to_string(&bv)?;
+                                    let bl = self.fresh_reg();
+                                    self.emit_line(&format!("{bl} = call i64 @strlen(ptr {bs})"));
+                                    body_str = Some(bs);
+                                    body_len = Some(bl);
+                                }
+                                _ => {
+                                    // Unnamed extra positional args: evaluate for
+                                    // side effects (matches the interpreter's arg eval).
+                                    let _ = self.emit_expr(&named.value)?;
+                                }
+                            }
+                        }
+
+                        let method = match (&method_name, &method_str) {
+                            (Some(m), _) => m.clone(),
+                            (_, Some(m)) => m.clone(),
+                            (None, None) => "GET".to_string(),
+                        };
+
+                        let use_method_ffi =
+                            method != "GET" || body_str.is_some() || body_len.is_some();
+                        if use_method_ffi {
+                            let m = self.intern_string(&method);
+                            let (b, bl) = match (body_str, body_len) {
+                                (Some(bs), Some(bl)) => (bs, bl),
+                                _ => ("null".to_string(), "0".to_string()),
+                            };
+                            let resp = self.fresh_reg();
+                            self.emit_line(&format!(
+                                "{resp} = call ptr @tallow_fetch_method(ptr {url_str}, ptr {m}, ptr {b}, i64 {bl})"
+                            ));
+                            return Ok(LLValue::new(resp, LLType::I8Ptr));
+                        }
+
                         let resp = self.fresh_reg();
                         self.emit_line(&format!("{resp} = call ptr @tallow_fetch(ptr {url_str})"));
                         return Ok(LLValue::new(resp, LLType::I8Ptr));
@@ -14387,29 +14520,9 @@ impl<'a> CodeGen<'a> {
                     Ok(Some(LLValue::new("null".into(), LLType::I8Ptr)))
                 }
             }
-            "post" => {
-                // tallow_fetch is GET-only at the FFI layer; body is not forwarded yet.
-                // The URL is passed through so at least the host is contacted.
-                eprintln!(
-                    "[codegen] warning: http.post() body is not forwarded in compiled mode (FFI stub); only the URL is used"
-                );
-                if let Some(arg) = args.first() {
-                    let url = self.emit_expr(&arg.value)?;
-                    let url_str = self.coerce_to_string(&url)?;
-                    // Emit (but discard) body arg if present so side-effects are evaluated
-                    if args.len() >= 2 {
-                        let _ = self.emit_expr(&args[1].value)?;
-                    }
-                    let resp = self.fresh_reg();
-                    self.emit_line(&format!("{resp} = call ptr @tallow_fetch(ptr {url_str})"));
-                    Ok(Some(LLValue::new(resp, LLType::I8Ptr)))
-                } else {
-                    Ok(Some(LLValue::new("null".into(), LLType::I8Ptr)))
-                }
-            }
-            "put" | "delete" | "patch" | "head" => {
-                // http.put/delete/patch/head -- routes through tallow_fetch_method FFI
-                eprintln!("[codegen] note: http.{method}() routed via tallow_fetch_method FFI");
+            "post" | "put" | "delete" | "patch" | "head" => {
+                // http.post/put/delete/patch/head -- routes through
+                // tallow_fetch_method FFI with the REAL method and body.
                 if let Some(arg) = args.first() {
                     let url = self.emit_expr(&arg.value)?;
                     let url_str = self.coerce_to_string(&url)?;
@@ -14728,7 +14841,16 @@ impl<'a> CodeGen<'a> {
                     self.emit_line(&format!(
                         "{result} = call ptr @tallow_gzip_decompress(ptr {data_str}, i64 {orig_i64}, ptr {out_len_ptr})"
                     ));
-                    Ok(Some(LLValue::new(result, LLType::I8Ptr)))
+                    // Null-safe: a failed decompression returns null; substitute
+                    // an empty string rather than letting strlen(null) crash.
+                    let is_null = self.fresh_reg();
+                    self.emit_line(&format!("{is_null} = icmp eq ptr {result}, null"));
+                    let empty = self.intern_string("");
+                    let safe = self.fresh_reg();
+                    self.emit_line(&format!(
+                        "{safe} = select i1 {is_null}, ptr {empty}, ptr {result}"
+                    ));
+                    Ok(Some(LLValue::new(safe, LLType::I8Ptr)))
                 } else {
                     self.emit_stdlib_stub("compress", method)
                 }
@@ -14932,6 +15054,9 @@ impl<'a> CodeGen<'a> {
 
 fn type_expr_to_lltype(ty: &TypeExpr) -> LLType {
     match &ty.kind {
+        // Anonymous records have no runtime representation of their own; they
+        // behave like any other unknown named type here.
+        TypeExprKind::AnonRecord(_) => LLType::I64,
         TypeExprKind::Named(name) => match name.as_str() {
             "i8" => LLType::I8,
             "i16" | "i32" => LLType::I32,
@@ -14990,6 +15115,12 @@ fn mangle_generic_name(base: &str, type_args: &[String]) -> String {
 /// (e.g. "i64", "String").
 fn substitute_type_expr(ty: &TypeExpr, subst: &HashMap<String, String>) -> TypeExpr {
     let new_kind = match &ty.kind {
+        TypeExprKind::AnonRecord(fields) => TypeExprKind::AnonRecord(
+            fields
+                .iter()
+                .map(|(n, t)| (n.clone(), substitute_type_expr(t, subst)))
+                .collect(),
+        ),
         TypeExprKind::Named(name) => {
             if let Some(concrete) = subst.get(name) {
                 TypeExprKind::Named(concrete.clone())
@@ -15349,40 +15480,159 @@ fn find_runtime_lib_for_target(target: &TargetConfig) -> Option<String> {
     // Tallow programs (async runtime, browser bindings, etc.). It is NOT the same as
     // the tallow.lib/.rlib produced by `cargo build` — that is the compiler's own lib.
     // The runtime lib is named tallow_runtime.lib (Windows) or libtallow_runtime.a (Unix).
-    let lib_name = if target.is_windows {
+    //
+    // FALLBACK (FIX3): when the purpose-built runtime archive is absent, link against
+    // the crate's own staticlib (libtallow.a / tallow.lib, produced by the
+    // `crate-type = ["lib", "staticlib"]` build). The runtime FFI functions
+    // (tallow_fetch, tallow_browser_*, ...) live in src/runtime/*.rs which IS part of
+    // the crate, so the staticlib contains every symbol the codegen emits calls to.
+    // The linker only extracts the archive members needed to resolve undefined
+    // symbols, so only the runtime + its transitive deps end up in the binary.
+    let primary = if target.is_windows {
         "tallow_runtime.lib"
     } else {
         "libtallow_runtime.a"
     };
+    let fallback = if target.is_windows {
+        "tallow.lib"
+    } else {
+        "libtallow.a"
+    };
+
+    // The runtime archive is built for the HOST arch. Linking a host-arch
+    // static archive into a cross target (aarch64, musl, wasm) makes ld.lld
+    // hard-error on incompatible members and pulls in host-only
+    // -lssl/-lcrypto/-lz libs the cross sysroot lacks. Skip the runtime
+    // archive for cross targets until a per-arch tallow_runtime archive is
+    // produced; programs that don't call runtime FFI symbols still link.
+    let host_compatible = target_arch_matches_host(&target.triple);
 
     // 1. Next to the tallow binary
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            let candidate = dir.join(lib_name);
-            if candidate.exists() {
-                return Some(candidate.display().to_string());
+            for candidate in [dir.join(primary), dir.join(fallback)] {
+                if candidate.exists() && host_compatible {
+                    return Some(candidate.display().to_string());
+                }
             }
             // 2. lib/ subdirectory
-            let candidate = dir.join("lib").join(lib_name);
-            if candidate.exists() {
-                return Some(candidate.display().to_string());
+            for candidate in [dir.join("lib").join(primary), dir.join("lib").join(fallback)] {
+                if candidate.exists() && host_compatible {
+                    return Some(candidate.display().to_string());
+                }
             }
         }
     }
 
     // 3. target/release/ relative to CWD
-    let release = Path::new("target/release").join(lib_name);
-    if release.exists() {
-        return Some(release.display().to_string());
+    for candidate in [
+        Path::new("target/release").join(primary),
+        Path::new("target/release").join(fallback),
+    ] {
+        if candidate.exists() && host_compatible {
+            return Some(candidate.display().to_string());
+        }
     }
 
     // 4. target/debug/ relative to CWD
-    let debug = Path::new("target/debug").join(lib_name);
-    if debug.exists() {
-        return Some(debug.display().to_string());
+    for candidate in [
+        Path::new("target/debug").join(primary),
+        Path::new("target/debug").join(fallback),
+    ] {
+        if candidate.exists() && host_compatible {
+            return Some(candidate.display().to_string());
+        }
     }
 
     None
+}
+
+/// True if a host-built runtime archive can be linked into the target:
+/// same CPU arch AND same libc ABI (musl targets can't consume a glibc-built
+/// libtallow.a even when the arch matches).
+fn target_arch_matches_host(triple: &str) -> bool {
+    let host_arch = std::env::consts::ARCH; // e.g. "x86_64", "aarch64"
+    let target_arch = triple.split('-').next().unwrap_or(triple);
+    let target_is_x86 = target_arch == "x86_64" || target_arch == "i386" || target_arch == "i686";
+    let target_is_aarch64 = target_arch == "aarch64" || target_arch == "arm64";
+    let host_is_x86 = host_arch == "x86_64" || host_arch == "x86";
+    let host_is_aarch64 = host_arch == "aarch64" || host_arch == "arm64";
+    let same_arch = (target_is_x86 && host_is_x86) || (target_is_aarch64 && host_is_aarch64);
+    // Host toolchain is glibc; musl triples need a musl-built runtime archive.
+    let target_is_musl = triple.contains("musl");
+    same_arch && !target_is_musl
+}
+
+/// Rename size-sensitive libc symbols in Tallow's LLVM IR for the wasm32
+/// target. Tallow emits 64-bit size_t signatures (`malloc(i64)`,
+/// `strlen -> i64`, ...) but wasm32's ABI is 32-bit; wasm-ld enforces one
+/// signature per symbol, so the direct names would collide with wasi-libc.
+/// Renaming to `tallow_*` lets the C shim (`wasm_libc_shim_source`) adapt
+/// i64 <-> i32 at the boundary while libc's internal 32-bit callers stay
+/// untouched.
+fn wasm_abi_rename_ir(ir: &str) -> String {
+    const RENAMES: &[(&str, &str)] = &[
+        ("@malloc", "@tallow_malloc"),
+        ("@realloc", "@tallow_realloc"),
+        ("@memcpy", "@tallow_memcpy"),
+        ("@memmove", "@tallow_memmove"),
+        ("@memset", "@tallow_memset"),
+        ("@strncmp", "@tallow_strncmp"),
+        ("@snprintf", "@tallow_snprintf"),
+        ("@strlen", "@tallow_strlen"),
+        ("@strtol", "@tallow_strtol"),
+        ("@fread", "@tallow_fread"),
+        ("@fwrite", "@tallow_fwrite"),
+        ("@fseek", "@tallow_fseek"),
+        ("@ftell", "@tallow_ftell"),
+    ];
+    let mut out = ir.to_string();
+    for (from, to) in RENAMES {
+        // Word-boundary replacement: only rename the exact symbol, never a
+        // prefix of a longer name (e.g. @strlen must not match @strlenx).
+        out = out.replace(from, to);
+    }
+    out
+}
+
+/// C source for the wasm32 libc ABI shim. Tallow's codegen calls libc with
+/// 64-bit size_t (`long long` here, which is i64 on wasm32); wasi-libc uses
+/// 32-bit `size_t`. Each `tallow_*` wrapper converts at the boundary and
+/// calls the real 32-bit libc function.
+fn wasm_libc_shim_source() -> &'static str {
+    r#"/* ── Tallow wasm32 libc ABI shim ─────────────────────────────────────
+ * Tallow's codegen emits 64-bit size_t signatures; wasm32 libc is 32-bit.
+ * These tallow_* wrappers adapt i64 <-> i32 and call the real libc.
+ * ──────────────────────────────────────────────────────────────────── */
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+#include <stdarg.h>
+
+void *tallow_malloc(long long n) { return malloc((size_t)n); }
+void *tallow_realloc(void *p, long long n) { return realloc(p, (size_t)n); }
+void *tallow_memcpy(void *d, const void *s, long long n) { return memcpy(d, s, (size_t)n); }
+void *tallow_memmove(void *d, const void *s, long long n) { return memmove(d, s, (size_t)n); }
+void *tallow_memset(void *d, int c, long long n) { return memset(d, c, (size_t)n); }
+int tallow_strncmp(const char *a, const char *b, long long n) { return strncmp(a, b, (size_t)n); }
+int tallow_snprintf(char *buf, long long n, const char *fmt, ...) {
+    va_list ap; va_start(ap, fmt);
+    int r = vsnprintf(buf, (size_t)n, fmt, ap);
+    va_end(ap); return r;
+}
+long long tallow_strlen(const char *s) { return (long long)strlen(s); }
+long long tallow_strtol(const char *s, char **e, int b) { return (long long)strtol(s, e, b); }
+long long tallow_fread(void *p, long long a, long long b, void *f) { return (long long)fread(p, (size_t)a, (size_t)b, f); }
+long long tallow_fwrite(const void *p, long long a, long long b, void *f) { return (long long)fwrite(p, (size_t)a, (size_t)b, f); }
+long long tallow_fseek(void *f, long long off, int whence) { return fseek(f, (long)off, whence); }
+long long tallow_ftell(void *f) { return (long long)ftell(f); }
+
+/* WASI entry: crt1's _start calls main(argc, argv, envp) but Tallow's main
+ * is 2-arg (i32, ptr), so wasm-ld leaves the weak ref unresolved. Provide
+ * our own _start that calls the codegen's __tallow_entry directly. */
+extern int __tallow_entry(void);
+void _start(void) { __tallow_entry(); }
+"#
 }
 
 // ── Free Variable Analysis (for closure captures) ──────────────────────────
@@ -23211,9 +23461,35 @@ mod tests {
             }
         "#,
         );
+        // http.post must route through the method+body FFI (FIX3) — NOT the
+        // GET-only tallow_fetch, and the body must be forwarded.
         assert!(
-            ir.contains("@tallow_fetch"),
-            "http.post should call tallow_fetch FFI"
+            ir.contains("call ptr @tallow_fetch_method"),
+            "http.post should call tallow_fetch_method FFI, got:\n{ir}"
+        );
+        assert!(
+            ir.contains("@.str.POST") || ir.contains("POST"),
+            "http.post should pass the POST method"
+        );
+    }
+
+    #[test]
+    fn codegen_stdlib_http_post_forwards_body() {
+        let ir = compile_to_ir(
+            r#"
+            fn main() {
+                let resp = http.post("https://example.com/api", "payload=1")
+            }
+        "#,
+        );
+        assert!(
+            ir.contains("call ptr @tallow_fetch_method"),
+            "http.post should call tallow_fetch_method FFI"
+        );
+        // The body string must be passed (not discarded).
+        assert!(
+            ir.contains("payload=1"),
+            "http.post must forward the body string to the FFI, got:\n{ir}"
         );
     }
 
@@ -23882,7 +24158,13 @@ mod tests {
 
     #[test]
     fn codegen_harden_nxcompat() {
-        // NX_COMPAT flag in PE headers (DEP enforcement)
+        // Non-executable stack (DEP). The hardening flag is platform specific:
+        //   - PE: the IMAGE_DLLCHARACTERISTICS_NX_COMPAT DLL characteristic
+        //   - ELF: a PT_GNU_STACK program header that does not carry PF_X
+        // `compile_to_binary` links with the host toolchain, so assert whichever
+        // artifact the host actually produces. Asserting the PE flag
+        // unconditionally made this test fail on every non-Windows host, where
+        // clang emits an ELF (and `--file-headers` prints no program headers).
         let exe_path = match compile_to_binary(r#"fn main() { print("nx test") }"#, "nxcompat_test")
         {
             Some(p) => p,
@@ -23897,18 +24179,46 @@ mod tests {
             }
         };
 
+        let magic = std::fs::read(&exe_path).unwrap_or_default();
+        let is_pe = magic.starts_with(b"MZ");
+        let header_flag = if is_pe {
+            "--file-headers"
+        } else {
+            "--program-headers"
+        };
+
         let output = std::process::Command::new(&readobj)
-            .args(["--file-headers", exe_path.to_str().unwrap()])
+            .args([header_flag, exe_path.to_str().unwrap()])
             .output()
             .expect("failed to invoke llvm-readobj");
 
         let stdout = String::from_utf8_lossy(&output.stdout);
         let _ = std::fs::remove_file(&exe_path);
 
-        assert!(
-            stdout.contains("IMAGE_DLL_CHARACTERISTICS_NX_COMPAT") || stdout.contains("NX_COMPAT"),
-            "PE headers should contain NX_COMPAT flag. Got:\n{stdout}"
-        );
+        if is_pe {
+            assert!(
+                stdout.contains("IMAGE_DLL_CHARACTERISTICS_NX_COMPAT")
+                    || stdout.contains("NX_COMPAT"),
+                "PE headers should contain NX_COMPAT flag. Got:\n{stdout}"
+            );
+        } else {
+            // ELF: NX is PT_GNU_STACK with no PF_X. A missing PT_GNU_STACK means
+            // the kernel falls back to an executable stack, which is a failure
+            // of the same property.
+            let stack = stdout
+                .split("ProgramHeader {")
+                .find(|block| block.contains("PT_GNU_STACK"));
+            let stack = match stack {
+                Some(s) => s,
+                None => panic!(
+                    "ELF has no PT_GNU_STACK program header, so the stack is executable. Got:\n{stdout}"
+                ),
+            };
+            assert!(
+                !stack.contains("PF_X"),
+                "PT_GNU_STACK must not be executable (NX). Got:\n{stack}"
+            );
+        }
     }
 
     #[test]

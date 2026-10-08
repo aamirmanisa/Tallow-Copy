@@ -26,6 +26,7 @@ pub mod error;
 pub mod error_recovery;
 pub mod fmt;
 pub mod he_pass;
+pub mod hot_reload;
 pub mod hw_safety_pass;
 pub mod identity_pass;
 pub mod interp;

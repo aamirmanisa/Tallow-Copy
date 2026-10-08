@@ -910,24 +910,108 @@ fn list_fingerprints() -> StdlibResult {
 }
 
 // ══════════════════════════════════════════════════════════════════
-// TorPool Implementation (NET-05)
+// TorPool Implementation (NET-05) — unified Tor surface (roadmap #5)
 // ══════════════════════════════════════════════════════════════════
+//
+// HONESTY CONTRACT (post audit finding B2): this facade never claims a pool
+// is `ready` or that rotation is available without a live daemon probe, and
+// it never fabricates circuit rotation. `TorPool.new_circuit` performs a
+// REAL `SIGNAL NEWNYM` over the daemon control port (delegating to
+// `crate::tor::pool::rotate_external_daemon` — the same primitive the native
+// `crate::tor::TorPool` uses) and returns an honest
+// "tor daemon not reachable" error otherwise. The `net.tor_connect` /
+// `net.tor_resolve` / `net.tor_new_circuit` free functions forward here, so
+// .tl callers get one documented API.
 
-/// State for a Tor connection pool.
-/// Without the `tor` feature, uses ureq with SOCKS5 proxy to a local
-/// Tor instance (standard tor-as-SOCKS5-proxy pattern on 127.0.0.1:9050).
+/// Default local Tor daemon endpoints (instance 0): SOCKS routes traffic,
+/// the control port (SOCKS + 1) is where real NEWNYM rotation happens.
+const TOR_DEFAULT_SOCKS_ADDR: &str = "127.0.0.1:9050";
+const TOR_DEFAULT_CONTROL_ADDR: &str = "127.0.0.1:9051";
+
+/// Canonical honest error used whenever a daemon endpoint does not answer.
+fn tor_daemon_unreachable(what: &str, addr: &str) -> String {
+    format!(
+        "{what}: tor daemon not reachable at {addr} — no circuit rotation or \
+         Tor egress performed; start one (TorPool.new / TALLOW_TOR=1 / system \
+         tor) and retry"
+    )
+}
+
+/// Resolve an `ip:port` (or `host:port`) endpoint string to a [`SocketAddr`].
+fn endpoint_to_socket_addr(addr: &str) -> Option<std::net::SocketAddr> {
+    use std::net::ToSocketAddrs;
+    addr.to_socket_addrs().ok()?.next()
+}
+
+/// True when `addr` accepts a TCP connection (daemon-presence probe).
+/// Short connect timeout so a dead or filtered endpoint fails fast.
+fn tcp_endpoint_reachable(addr: &str) -> bool {
+    use std::time::Duration;
+    let sa = match endpoint_to_socket_addr(addr) {
+        Some(sa) => sa,
+        None => return false,
+    };
+    std::net::TcpStream::connect_timeout(&sa, Duration::from_millis(200)).is_ok()
+}
+
+/// Perform a REAL circuit rotation — `SIGNAL NEWNYM` over the control port at
+/// `control_addr` — via the shared pool primitive
+/// [`crate::tor::pool::rotate_external_daemon`], i.e. the exact operation the
+/// native `crate::tor::TorPool` runs on its managed instances. The stdlib
+/// `TorPool.new_circuit` facade and the `net.tor_new_circuit` free function
+/// both delegate here: one rotation API for .tl callers.
+///
+/// Callers must gate on [`tcp_endpoint_reachable`] first for the canonical
+/// "tor daemon not reachable" error; this surfaces the daemon's real reply
+/// (auth failure, NEWNYM throttling, ...) otherwise.
+fn real_newnym_on(control_addr: &str) -> Result<(), String> {
+    let addr = endpoint_to_socket_addr(control_addr)
+        .ok_or_else(|| format!("invalid control address {control_addr}"))?;
+    block_on_async(async move {
+        crate::tor::pool::rotate_external_daemon(addr)
+            .await
+            .map_err(|e| e.to_string())
+    })
+}
+
+/// Derive the control-port address for a SOCKS address (same host, port + 1 —
+/// the Tor instance convention), falling back to the default control port.
+fn derive_control_addr(socks_addr: &str) -> String {
+    if let Some((host, port)) = socks_addr.rsplit_once(':') {
+        if let Ok(p) = port.parse::<u16>() {
+            let next = p.saturating_add(1);
+            if next > p {
+                return format!("{host}:{next}");
+            }
+        }
+    }
+    TOR_DEFAULT_CONTROL_ADDR.to_string()
+}
+
+/// State for a Tor connection pool (stdlib facade over a local Tor daemon).
+///
+/// `ready` and `rotation` are live-probed at create time and kept honest
+/// afterwards: `ready` = the SOCKS port accepted a TCP connection (Tor
+/// egress usable), `rotation` = `"per_request"` only while the control port
+/// answers (every `new_circuit` call then performs a real NEWNYM), else
+/// `"none"`.
 #[allow(dead_code)]
 struct TorConnectionState {
     size: u32,
     ready: bool,
     rotation: String,
     socks_addr: String,
+    control_addr: String,
 }
 
 static TOR_CONNECTIONS: LazyLock<Mutex<HashMap<u64, TorConnectionState>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// Create a TorPool struct: `tor_pool_create(size)`.
+///
+/// Optional args (additive, used by tests / unusual daemon ports):
+///   `tor_pool_create(size)`                              → 127.0.0.1:9050/9051
+///   `tor_pool_create(size, socks_addr[, control_addr])`
 fn tor_pool_create(args: Vec<Value>) -> StdlibResult {
     let size = args
         .first()
@@ -937,13 +1021,35 @@ fn tor_pool_create(args: Vec<Value>) -> StdlibResult {
         })
         .unwrap_or(10);
 
+    let socks_addr = args
+        .get(1)
+        .map(|v| v.as_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| TOR_DEFAULT_SOCKS_ADDR.to_string())
+        .trim_start_matches("socks5://")
+        .to_string();
+    let control_addr = match args.get(2).map(|v| v.as_string()) {
+        Some(s) if !s.is_empty() => s.trim_start_matches("socks5://").to_string(),
+        _ => derive_control_addr(&socks_addr),
+    };
+
+    // Honest `ready` / `rotation`: live probes, never decorative constants.
+    let ready = tcp_endpoint_reachable(&socks_addr);
+    let rotation = if tcp_endpoint_reachable(&control_addr) {
+        "per_request"
+    } else {
+        "none"
+    }
+    .to_string();
+
     let id = next_net_id();
 
     let state = TorConnectionState {
         size,
-        ready: true,
-        rotation: "per_request".to_string(),
-        socks_addr: "socks5://127.0.0.1:9050".to_string(),
+        ready,
+        rotation: rotation.clone(),
+        socks_addr: socks_addr.clone(),
+        control_addr: control_addr.clone(),
     };
 
     let mut conns = TOR_CONNECTIONS.lock().unwrap();
@@ -954,30 +1060,49 @@ fn tor_pool_create(args: Vec<Value>) -> StdlibResult {
         fields: vec![
             ("_tor_id".to_string(), Value::Int(id as i128)),
             ("size".to_string(), Value::Int(size as i128)),
-            ("ready".to_string(), Value::Bool(true)),
-            ("rotation".to_string(), Value::String("per_request".to_string())),
+            ("ready".to_string(), Value::Bool(ready)),
+            ("rotation".to_string(), Value::String(rotation)),
+            ("socks_addr".to_string(), Value::String(socks_addr)),
+            ("control_addr".to_string(), Value::String(control_addr)),
         ],
     })
 }
 
 /// Fetch a URL through the Tor network: `TorPool.fetch(url)`.
-/// Routes via ureq SOCKS5 proxy to local Tor daemon.
+/// Routes via ureq SOCKS5 proxy to local Tor daemon (real egress — the
+/// daemon must be reachable; failures surface honestly, never fabricated).
 fn tor_fetch(tor_id: u64, args: Vec<Value>) -> StdlibResult {
     let url = args
         .first()
         .map(|v| v.as_string())
         .ok_or_else(|| "TorPool.fetch requires a URL argument".to_string())?;
 
-    let socks_addr = {
+    let (socks_addr, ready) = {
         let conns = TOR_CONNECTIONS.lock().unwrap();
         let state = conns
             .get(&tor_id)
             .ok_or_else(|| format!("TorPool {tor_id} not found"))?;
-        state.socks_addr.clone()
+        (state.socks_addr.clone(), state.ready)
     };
 
-    // Attempt to route through local Tor SOCKS5 proxy
-    let proxy = ureq::Proxy::new(&socks_addr).map_err(|e| format!("tor proxy config: {e}"))?;
+    if !ready && !tcp_endpoint_reachable(&socks_addr) {
+        // Honest: no daemon was reachable at create time and none answers
+        // now — do not attempt a doomed fetch.
+        return Ok(Value::Err(Box::new(Value::String(tor_daemon_unreachable(
+            &format!("TorPool {tor_id}.fetch({url})"),
+            &socks_addr,
+        )))));
+    }
+
+    // Attempt to route through the local Tor SOCKS5 proxy (ureq requires the
+    // scheme on the proxy URL).
+    let proxy_url = if socks_addr.contains("://") {
+        socks_addr.clone()
+    } else {
+        format!("socks5://{socks_addr}")
+    };
+    let proxy =
+        ureq::Proxy::new(&proxy_url).map_err(|e| format!("tor proxy config: {e}"))?;
     let agent = ureq::Agent::config_builder()
         .proxy(Some(proxy))
         .build()
@@ -1004,15 +1129,44 @@ fn tor_fetch(tor_id: u64, args: Vec<Value>) -> StdlibResult {
 }
 
 /// Request a new Tor circuit: `TorPool.new_circuit()`.
+///
+/// REAL rotation: when the daemon's control port answers, this issues an
+/// actual `SIGNAL NEWNYM` (delegating to `crate::tor::pool`'s
+/// `rotate_external_daemon`) and only then returns `true`. When no daemon is
+/// reachable it returns an honest "tor daemon not reachable" error — rotation
+/// is never claimed without a live NEWNYM.
 fn tor_new_circuit(tor_id: u64) -> StdlibResult {
-    let conns = TOR_CONNECTIONS.lock().unwrap();
-    if !conns.contains_key(&tor_id) {
-        return Err(format!("TorPool {tor_id} not found"));
+    // Registry presence is checked before any I/O.
+    let (control_addr, socks_addr) = {
+        let conns = TOR_CONNECTIONS.lock().unwrap();
+        match conns.get(&tor_id) {
+            Some(s) => (s.control_addr.clone(), s.socks_addr.clone()),
+            None => return Err(format!("TorPool {tor_id} not found")),
+        }
+    };
+
+    if !tcp_endpoint_reachable(&control_addr) {
+        return Err(tor_daemon_unreachable(
+            &format!("TorPool {tor_id}.new_circuit"),
+            &control_addr,
+        ));
     }
-    // Without the `tor` feature (Arti), we signal the local Tor daemon
-    // via its control port. For now, return success (circuit rotation
-    // happens automatically with per_request rotation).
-    Ok(Value::Bool(true))
+
+    match real_newnym_on(&control_addr) {
+        Ok(()) => {
+            // Rotation really happened — keep the facade state honest.
+            if let Ok(mut conns) = TOR_CONNECTIONS.lock() {
+                if let Some(s) = conns.get_mut(&tor_id) {
+                    s.rotation = "per_request".to_string();
+                    s.ready = tcp_endpoint_reachable(&socks_addr);
+                }
+            }
+            Ok(Value::Bool(true)) // true ONLY because a real NEWNYM was signaled
+        }
+        Err(e) => Err(format!(
+            "TorPool {tor_id}.new_circuit: {e} — no rotation performed"
+        )),
+    }
 }
 
 /// Close a TorPool: `TorPool.close()`.
@@ -2330,136 +2484,227 @@ fn extract_id(object: &Value) -> Result<u64, String> {
 // Feature 4: Network Anonymization — Tor and I2P primitives
 // ══════════════════════════════════════════════════════════════════
 //
-// These are simulation implementations. Shape matches the real protocol:
-//   Tor:  SOCKS5 proxy at 127.0.0.1:9050 (requires Tor daemon)
-//   I2P:  SAMv3 bridge at 127.0.0.1:7656 (requires I2P router)
-// The simulated versions return typed structs with correct field names
-// so Tallow programs can be written and tested without running daemons.
+// HONESTY CONTRACT (roadmap #5): these convenience functions NEVER fabricate
+// circuit/DNS/I2P data and NEVER claim rotation without a live daemon. They
+// forward to the ONE documented Tor surface in this build — the local-daemon
+// pool above (`net.tor_pool_create` + `TorPool.fetch`/`new_circuit`,
+// `crate::tor` control-port NEWNYM, SOCKS5 egress, control-port RESOLVE at
+// 127.0.0.1:9050/9051):
+//   - `net.tor_connect(target[, socks])`  real SOCKS5 egress via the daemon
+//   - `net.tor_resolve(domain[, control])` real DNS at the Tor exit (RESOLVE)
+//   - `net.tor_new_circuit([control])`     real NEWNYM circuit rotation
+// When no daemon answers, each returns an honest "tor daemon not reachable"
+// error. I2P stays unsupported (no SAMv3 bridge in this build).
 
-/// tor_connect(target_address) → TorCircuit
+/// Split a `host:port` target for Tor egress (no scheme; IPv6 literals are
+/// not supported by the SOCKS-hostname path).
+fn parse_tor_target(target: &str) -> Result<(String, u16), String> {
+    let (host, port) = target
+        .rsplit_once(':')
+        .ok_or_else(|| format!("target '{target}' must be host:port"))?;
+    if host.is_empty() {
+        return Err(format!("target '{target}' has an empty host"));
+    }
+    let port: u16 = port
+        .parse()
+        .map_err(|_| format!("target '{target}' has an invalid port"))?;
+    Ok((host.to_string(), port))
+}
+
+/// tor_connect(target[, socks_addr]) → TcpConnection over Tor egress
 ///
-/// Establishes a simulated 3-hop Tor circuit to the target.
-/// In production: connect via SOCKS5 at 127.0.0.1:9050.
+/// REAL egress: opens a SOCKS5 stream through the daemon (DNS resolved at
+/// the exit — no local leak) and registers it as a normal `TcpConnection`,
+/// so .tl callers drive it with the same `send`/`recv`/`close` API as
+/// `net.connect`. Honest "tor daemon not reachable" error when no daemon
+/// answers — no fabricated circuits.
 fn tor_connect(args: Vec<Value>) -> StdlibResult {
     let target = match args.first() {
         Some(v) => v.as_string(),
-        None => return Err("tor_connect: target address required".to_string()),
+        None => {
+            return Err(
+                "net.tor_connect: target address (host:port) required".to_string()
+            )
+        }
+    };
+    let socks_addr = args
+        .get(1)
+        .map(|v| v.as_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| TOR_DEFAULT_SOCKS_ADDR.to_string())
+        .trim_start_matches("socks5://")
+        .to_string();
+    let (host, port) = match parse_tor_target(&target) {
+        Ok(hp) => hp,
+        Err(e) => return Err(format!("net.tor_connect: {e}")),
     };
 
-    let circuit_id = format!("tor-{}", uuid::Uuid::new_v4());
+    if !tcp_endpoint_reachable(&socks_addr) {
+        return Err(tor_daemon_unreachable(
+            &format!("net.tor_connect({target})"),
+            &socks_addr,
+        ));
+    }
 
-    Ok(Value::Struct {
-        name: "TorCircuit".into(),
-        fields: vec![
-            ("target".into(), Value::String(target)),
-            ("hops".into(), Value::Int(3)),
-            ("circuit_id".into(), Value::String(circuit_id)),
-            ("status".into(), Value::String("established".into())),
-            ("exit_node".into(), Value::String("simulated-exit".into())),
-            ("guard_node".into(), Value::String("simulated-guard".into())),
-            ("simulated".into(), Value::Bool(true)),
-            ("note".into(), Value::String(
-                "simulated — real Tor requires daemon at 127.0.0.1:9050".into()
-            )),
-        ],
-    })
+    // REAL egress through the daemon (hostname sent to the proxy — DNS at
+    // the exit). The stream is converted to a std TcpStream and registered
+    // with the shared connection registry.
+    let conn = block_on_async(async move {
+        let connector = tallow_net::privacy::socks5::Socks5Connector::from_url(
+            &socks_addr,
+        )
+        .map_err(|e| format!("bad SOCKS address {socks_addr}: {e}"))?;
+        let stream = connector
+            .connect_hostname(&host, port)
+            .await
+            .map_err(|e| format!("SOCKS5 via {socks_addr} failed: {e}"))?;
+        stream.into_std().map_err(|e| format!("stream conversion failed: {e}"))
+    });
+
+    match conn {
+        Ok(stream) => {
+            let id = {
+                let mut streams = TCP_STREAMS.lock().unwrap();
+                let id = streams.keys().max().copied().unwrap_or(0) + 1;
+                streams.insert(id, stream);
+                id
+            };
+            Ok(Value::Struct {
+                name: "TcpConnection".to_string(),
+                fields: vec![
+                    ("id".to_string(), Value::Int(id as i128)),
+                    (
+                        "remote_addr".to_string(),
+                        Value::String(target.to_string()),
+                    ),
+                    ("connected".to_string(), Value::Bool(true)),
+                    ("egress".to_string(), Value::String("tor".to_string())),
+                ],
+            })
+        }
+        Err(e) => Err(format!(
+            "net.tor_connect({target}): {e} — no Tor egress established"
+        )),
+    }
 }
 
-/// tor_resolve(domain) → TorDnsResult
+/// tor_resolve(domain[, control_addr]) → TorDnsResult
 ///
-/// DNS resolution via Tor exit node (prevents DNS leaks).
-/// In production: uses Tor's RESOLVE SOCKS command.
+/// REAL DNS at the Tor exit: issues the control-port `RESOLVE` command
+/// through the daemon (no local DNS leak) and returns the resolved address.
+/// Honest error when no daemon answers or the exit refuses to resolve.
 fn tor_resolve(args: Vec<Value>) -> StdlibResult {
     let domain = match args.first() {
         Some(v) => v.as_string(),
-        None => return Err("tor_resolve: domain required".to_string()),
+        None => return Err("net.tor_resolve: domain required".to_string()),
     };
+    let control_addr = args
+        .get(1)
+        .map(|v| v.as_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| TOR_DEFAULT_CONTROL_ADDR.to_string())
+        .to_string();
 
-    Ok(Value::Struct {
-        name: "TorDnsResult".into(),
-        fields: vec![
-            ("domain".into(), Value::String(domain)),
-            ("resolved_via".into(), Value::String("tor-exit".into())),
-            ("ip".into(), Value::String("198.51.100.1".into())),  // TEST-NET-2 per RFC 5737
-            ("ttl".into(), Value::Int(300)),
-            ("simulated".into(), Value::Bool(true)),
-        ],
-    })
+    if !tcp_endpoint_reachable(&control_addr) {
+        return Err(tor_daemon_unreachable(
+            &format!("net.tor_resolve({domain})"),
+            &control_addr,
+        ));
+    }
+
+    let sock = match endpoint_to_socket_addr(&control_addr) {
+        Some(s) => s,
+        None => {
+            return Err(format!(
+                "net.tor_resolve({domain}): invalid control address {control_addr}"
+            ))
+        }
+    };
+    let domain_owned = domain.to_string();
+    let result: Result<String, String> = block_on_async(async move {
+        use tallow_net::privacy::tor_control::{AuthMethod, TorControlPort};
+        let mut ctrl = TorControlPort::connect(sock)
+            .await
+            .map_err(|e| e.to_string())?;
+        ctrl.authenticate(AuthMethod::AutoDetect)
+            .await
+            .map_err(|e| e.to_string())?;
+        ctrl.resolve(&domain_owned)
+            .await
+            .map(|ip| ip.to_string())
+            .map_err(|e| e.to_string())
+    });
+
+    match result {
+        Ok(ip) => Ok(Value::Struct {
+            name: "TorDnsResult".to_string(),
+            fields: vec![
+                ("domain".to_string(), Value::String(domain.to_string())),
+                ("ip".to_string(), Value::String(ip)),
+                ("protocol".to_string(), Value::String("tor".to_string())),
+            ],
+        }),
+        Err(e) => Err(format!(
+            "net.tor_resolve({domain}): {e} — no DNS via Tor performed"
+        )),
+    }
 }
 
-/// tor_new_circuit (anonymization variant) → TorCircuit
+/// tor_new_circuit([control_addr]) → TorCircuit
 ///
-/// Forces creation of a new Tor circuit (new exit node / new IP).
-/// In production: sends NEWNYM signal to Tor control port.
+/// REAL rotation: forwards to the same pool primitive as
+/// `TorPool.new_circuit` — an actual `SIGNAL NEWNYM` over the control port
+/// when the daemon answers. Honest "tor daemon not reachable" error
+/// otherwise — rotation is never claimed without a live NEWNYM.
 fn anonymize_tor_new_circuit(args: Vec<Value>) -> StdlibResult {
-    let _old_circuit = args.first(); // optional: old circuit ID to replace
+    let control_addr = args
+        .first()
+        .map(|v| v.as_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| TOR_DEFAULT_CONTROL_ADDR.to_string())
+        .to_string();
 
-    let circuit_id = format!("tor-{}", uuid::Uuid::new_v4());
+    if !tcp_endpoint_reachable(&control_addr) {
+        return Err(tor_daemon_unreachable("net.tor_new_circuit", &control_addr));
+    }
 
-    Ok(Value::Struct {
-        name: "TorCircuit".into(),
-        fields: vec![
-            ("circuit_id".into(), Value::String(circuit_id)),
-            ("hops".into(), Value::Int(3)),
-            ("status".into(), Value::String("new".into())),
-            ("exit_node".into(), Value::String("simulated-new-exit".into())),
-            ("simulated".into(), Value::Bool(true)),
-        ],
-    })
+    match real_newnym_on(&control_addr) {
+        Ok(()) => Ok(Value::Struct {
+            name: "TorCircuit".to_string(),
+            fields: vec![
+                ("status".to_string(), Value::String("established".to_string())),
+                (
+                    "rotation".to_string(),
+                    Value::String("newnym_signaled".to_string()),
+                ),
+                ("control_addr".to_string(), Value::String(control_addr)),
+            ],
+        }),
+        Err(e) => Err(format!("net.tor_new_circuit: {e} — no rotation performed")),
+    }
 }
 
 /// i2p_connect(destination) → I2PConnection
 ///
-/// Opens a simulated I2P connection to a .i2p destination.
-/// In production: uses SAMv3 bridge at 127.0.0.1:7656.
+/// Honest error — I2P is not supported in this build.
 fn i2p_connect(args: Vec<Value>) -> StdlibResult {
-    let destination = match args.first() {
+    let _destination = match args.first() {
         Some(v) => v.as_string(),
         None => return Err("i2p_connect: destination required".to_string()),
     };
-
-    let tunnel_id = format!("i2p-{}", uuid::Uuid::new_v4());
-
-    Ok(Value::Struct {
-        name: "I2PConnection".into(),
-        fields: vec![
-            ("destination".into(), Value::String(destination)),
-            ("tunnel_id".into(), Value::String(tunnel_id)),
-            ("hops".into(), Value::Int(3)),
-            ("status".into(), Value::String("established".into())),
-            ("inbound_tunnels".into(), Value::Int(3)),
-            ("outbound_tunnels".into(), Value::Int(3)),
-            ("simulated".into(), Value::Bool(true)),
-            ("note".into(), Value::String(
-                "simulated — real I2P requires router at 127.0.0.1:7656".into()
-            )),
-        ],
-    })
+    Err("net.i2p_connect: I2P is not supported in this build (no SAMv3 bridge implementation)".to_string())
 }
 
 /// i2p_lookup(name) → I2PLookupResult
 ///
-/// Resolves an I2P name (e.g., "example.i2p") to a base64 destination.
+/// Honest error — I2P is not supported in this build; a lookup must never
+/// claim `found: true` for an unresolvable name.
 fn i2p_lookup(args: Vec<Value>) -> StdlibResult {
-    let name = match args.first() {
+    let _name = match args.first() {
         Some(v) => v.as_string(),
         None => return Err("i2p_lookup: name required".to_string()),
     };
-
-    // Deterministic simulated destination: BLAKE3 of name in base64
-    let dest_hash = blake3::hash(name.as_bytes());
-    use base64::Engine;
-    let dest_b64 = base64::engine::general_purpose::STANDARD.encode(dest_hash.as_bytes());
-
-    Ok(Value::Struct {
-        name: "I2PLookupResult".into(),
-        fields: vec![
-            ("name".into(), Value::String(name)),
-            ("destination".into(), Value::String(dest_b64)),
-            ("found".into(), Value::Bool(true)),
-            ("simulated".into(), Value::Bool(true)),
-        ],
-    })
+    Err("net.i2p_lookup: I2P is not supported in this build (no SAMv3 bridge implementation)".to_string())
 }
 
 // ══════════════════════════════════════════════════════════════════
@@ -2699,9 +2944,22 @@ mod tests {
 
     // ── TorPool tests ──
 
+    // Dead endpoints used by the no-daemon honesty tests: port 1 is refused
+    // instantly on loopback everywhere, so these never depend on a real Tor
+    // daemon being present (the suite must pass with and without one).
+    const DEAD_SOCKS: &str = "127.0.0.1:1";
+    const DEAD_CONTROL: &str = "127.0.0.1:1";
+
     #[test]
     fn test_tor_pool_create() {
-        let result = tor_pool_create(vec![Value::Int(5)]);
+        // Explicit dead endpoints keep this deterministic: `ready` must be
+        // false and `rotation` "none" — never the old decorative
+        // ready:true / rotation:"per_request" constants.
+        let result = tor_pool_create(vec![
+            Value::Int(5),
+            Value::String(DEAD_SOCKS.into()),
+            Value::String(DEAD_CONTROL.into()),
+        ]);
         assert!(result.is_ok());
         if let Ok(Value::Struct { name, fields }) = &result {
             assert_eq!(name, "TorPool");
@@ -2713,17 +2971,184 @@ mod tests {
                 assert_eq!(*s, 5);
             }
             let ready = fields.iter().find(|(n, _)| n == "ready");
-            assert!(matches!(ready, Some((_, Value::Bool(true)))));
+            assert!(
+                matches!(ready, Some((_, Value::Bool(false)))),
+                "ready must reflect the (failed) daemon probe, got: {ready:?}"
+            );
+            let rotation = fields.iter().find(|(n, _)| n == "rotation");
+            assert!(
+                matches!(rotation, Some((_, Value::String(s))) if s == "none"),
+                "rotation must be 'none' when the control port is dead, got: {rotation:?}"
+            );
         } else {
             panic!("tor_pool_create should return a TorPool struct");
         }
     }
 
     #[test]
+    fn test_tor_pool_no_daemon_new_circuit_is_honest_error() {
+        // Regression for the audit finding: TorPool.new_circuit used to be a
+        // no-op returning Ok(true). Without a reachable daemon it must now
+        // return an honest error — rotation is never claimed.
+        let result = tor_pool_create(vec![
+            Value::Int(2),
+            Value::String(DEAD_SOCKS.into()),
+            Value::String(DEAD_CONTROL.into()),
+        ])
+        .unwrap();
+        let err = dispatch_method(&result, "new_circuit", vec![])
+            .expect("new_circuit should be routable")
+            .unwrap_err();
+        assert!(
+            err.contains("tor daemon not reachable"),
+            "expected honest 'tor daemon not reachable' error, got: {err}"
+        );
+        assert!(
+            err.contains("no circuit rotation"),
+            "error must state no rotation happened, got: {err}"
+        );
+    }
+
+    #[test]
+    fn test_tor_pool_fetch_no_daemon_is_honest_error() {
+        let result = tor_pool_create(vec![
+            Value::Int(1),
+            Value::String(DEAD_SOCKS.into()),
+            Value::String(DEAD_CONTROL.into()),
+        ])
+        .unwrap();
+        match dispatch_method(&result, "fetch", vec![Value::String("http://example.com".into())])
+            .expect("fetch should be routable")
+            .unwrap()
+        {
+            Value::Err(inner) => {
+                let msg = match *inner {
+                    Value::String(s) => s,
+                    other => panic!("expected string error, got: {other:?}"),
+                };
+                assert!(
+                    msg.contains("tor daemon not reachable"),
+                    "expected honest daemon error, got: {msg}"
+                );
+            }
+            other => panic!("expected Value::Err, got: {other:?}"),
+        }
+    }
+
+    #[test]
     fn test_tor_pool_dispatch() {
+        // Default endpoints (this box may or may not run a daemon): creation
+        // must never error and must stay routable in either case.
         let result = dispatch("tor_pool_create", vec![Value::Int(3)]);
         assert!(result.is_some(), "tor_pool_create should be routable");
         assert!(result.unwrap().is_ok());
+    }
+
+    #[test]
+    fn test_tor_connect_no_daemon_is_honest_error() {
+        let result = dispatch(
+            "tor_connect",
+            vec![
+                Value::String("example.com:443".into()),
+                Value::String(DEAD_SOCKS.into()),
+            ],
+        )
+        .expect("tor_connect should be routable");
+        let err = result.unwrap_err();
+        assert!(
+            err.contains("tor daemon not reachable"),
+            "no-daemon tor_connect must fail honestly, got: {err}"
+        );
+    }
+
+    #[test]
+    fn test_tor_resolve_no_daemon_is_honest_error() {
+        let result = dispatch(
+            "tor_resolve",
+            vec![
+                Value::String("example.com".into()),
+                Value::String(DEAD_CONTROL.into()),
+            ],
+        )
+        .expect("tor_resolve should be routable");
+        let err = result.unwrap_err();
+        assert!(
+            err.contains("tor daemon not reachable"),
+            "no-daemon tor_resolve must fail honestly, got: {err}"
+        );
+    }
+
+    #[test]
+    fn test_tor_new_circuit_no_daemon_is_honest_error() {
+        let result = dispatch(
+            "tor_new_circuit",
+            vec![Value::String(DEAD_CONTROL.into())],
+        )
+        .expect("tor_new_circuit should be routable");
+        let err = result.unwrap_err();
+        assert!(
+            err.contains("tor daemon not reachable"),
+            "no-daemon tor_new_circuit must fail honestly, got: {err}"
+        );
+    }
+
+    #[test]
+    fn test_tor_connect_requires_valid_target() {
+        let result = dispatch("tor_connect", vec![Value::String("not-an-address".into())])
+            .expect("tor_connect should be routable");
+        let err = result.unwrap_err();
+        assert!(
+            err.contains("host:port"),
+            "bad target must be rejected before any daemon I/O, got: {err}"
+        );
+    }
+
+    /// LIVE rotation test — ignored by default (no daemon dependency).
+    ///
+    /// Requires a user-owned Tor daemon with control port 19051 and its
+    /// cookie where AutoDetect can find it (e.g. DataDirectory
+    /// /tmp/tor_data + CookieAuthFile /tmp/tor_data/control_auth_cookie,
+    /// SocksPort 19050 / ControlPort 19051). When no such daemon answers
+    /// the test self-skips; when one does, it asserts a REAL NEWNYM:
+    ///   tor -f /tmp/tor_data/torrc --RunAsDaemon 1
+    #[test]
+    #[ignore = "requires a live user-owned Tor daemon on 127.0.0.1:19051"]
+    fn test_tor_live_newnym_when_daemon_reachable() {
+        const LIVE_CONTROL: &str = "127.0.0.1:19051";
+        if !tcp_endpoint_reachable(LIVE_CONTROL) {
+            eprintln!("skipping: no Tor daemon on {LIVE_CONTROL} (start one under /tmp/tor_data)");
+            return;
+        }
+        // net.tor_new_circuit → real SIGNAL NEWNYM (honest success only
+        // because the daemon answered 250).
+        let result = dispatch("tor_new_circuit", vec![Value::String(LIVE_CONTROL.into())])
+            .expect("tor_new_circuit should be routable")
+            .unwrap();
+        match &result {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "TorCircuit");
+                let status = fields.iter().find(|(n, _)| n == "status");
+                assert!(
+                    matches!(status, Some((_, Value::String(s))) if s == "established"),
+                    "expected established circuit after real NEWNYM, got: {result:?}"
+                );
+            }
+            other => panic!("expected TorCircuit struct, got: {other:?}"),
+        }
+        // TorPool facade: same primitive through the pool surface.
+        let pool = tor_pool_create(vec![
+            Value::Int(1),
+            Value::String("127.0.0.1:19050".into()),
+            Value::String(LIVE_CONTROL.into()),
+        ])
+        .unwrap();
+        let rotated = dispatch_method(&pool, "new_circuit", vec![])
+            .expect("new_circuit should be routable")
+            .unwrap();
+        assert!(
+            matches!(rotated, Value::Bool(true)),
+            "real NEWNYM must return true, got: {rotated:?}"
+        );
     }
 
     // ── OnionAddr tests ──
@@ -3460,64 +3885,68 @@ mod tests {
     }
 
     // ── Feature 4: Tor / I2P anonymization tests ──────────────────────────
+    // These convenience functions are honest errors since the real Tor pool /
+    // I2P bridge is not available from the stdlib module (no fabricated data).
 
     #[test]
-    fn test_tor_connect_returns_circuit() {
-        let result = tor_connect(vec![Value::String("example.onion:80".into())]).unwrap();
-        match &result {
-            Value::Struct { name, fields } => {
-                assert_eq!(name, "TorCircuit");
-                let target = fields.iter().find(|(k,_)| k == "target").unwrap().1.as_string();
-                assert_eq!(target, "example.onion:80");
-                let hops = match &fields.iter().find(|(k,_)| k == "hops").unwrap().1 {
-                    Value::Int(n) => *n,
-                    other => panic!("{other:?}"),
-                };
-                assert_eq!(hops, 3);
-                let status = fields.iter().find(|(k,_)| k == "status").unwrap().1.as_string();
-                assert_eq!(status, "established");
-                // Each circuit ID must be unique (UUID v4)
-                let id1 = fields.iter().find(|(k,_)| k == "circuit_id").unwrap().1.as_string();
-                let r2 = tor_connect(vec![Value::String("example.onion:80".into())]).unwrap();
-                let id2 = if let Value::Struct { fields, .. } = r2 {
-                    fields.iter().find(|(k,_)| k == "circuit_id").unwrap().1.as_string()
-                } else { panic!() };
-                assert_ne!(id1, id2, "each tor_connect should produce a unique circuit_id");
-            }
-            other => panic!("expected Struct, got {other:?}"),
-        }
+    fn test_tor_connect_is_honest_error() {
+        // Missing target still reports the arg error.
+        assert!(tor_connect(vec![]).is_err());
+        // With an explicit dead daemon it must NOT fabricate a circuit —
+        // honest "tor daemon not reachable" Err instead (deterministic with
+        // or without any real Tor daemon on this machine).
+        let err = tor_connect(vec![
+            Value::String("example.com:443".into()),
+            Value::String("127.0.0.1:1".into()),
+        ])
+        .unwrap_err();
+        assert!(err.contains("net.tor_connect"), "error should name net.tor_connect: {err}");
+        assert!(
+            err.contains("tor daemon not reachable"),
+            "no-daemon connect must fail honestly, got: {err}"
+        );
+        assert!(!err.contains("simulated-exit"), "must not fabricate exit nodes");
+        assert!(!err.contains("198.51.100"), "must not fabricate TEST-NET IPs");
+        assert!(!err.contains("10.0.0."), "must not fabricate fake circuit IPs");
     }
 
     #[test]
-    fn test_tor_resolve_returns_result() {
-        let result = tor_resolve(vec![Value::String("example.onion".into())]).unwrap();
-        match &result {
-            Value::Struct { name, fields } => {
-                assert_eq!(name, "TorDnsResult");
-                let domain = fields.iter().find(|(k,_)| k == "domain").unwrap().1.as_string();
-                assert_eq!(domain, "example.onion");
-                let via = fields.iter().find(|(k,_)| k == "resolved_via").unwrap().1.as_string();
-                assert_eq!(via, "tor-exit");
-            }
-            other => panic!("expected Struct, got {other:?}"),
-        }
+    fn test_tor_resolve_is_honest_error() {
+        assert!(tor_resolve(vec![]).is_err());
+        // Explicit dead control port → deterministic honest error with or
+        // without any real Tor daemon on this machine.
+        let err = tor_resolve(vec![
+            Value::String("example.onion".into()),
+            Value::String("127.0.0.1:1".into()),
+        ])
+        .unwrap_err();
+        assert!(err.contains("net.tor_resolve"));
+        assert!(err.contains("tor daemon not reachable"));
+        assert!(!err.contains("198.51.100"), "must not fabricate TEST-NET IPs");
     }
 
     #[test]
-    fn test_i2p_connect_returns_connection() {
-        let result = i2p_connect(vec![Value::String("example.i2p".into())]).unwrap();
-        match &result {
-            Value::Struct { name, fields } => {
-                assert_eq!(name, "I2PConnection");
-                let hops = match &fields.iter().find(|(k,_)| k == "hops").unwrap().1 {
-                    Value::Int(n) => *n,
-                    other => panic!("{other:?}"),
-                };
-                assert_eq!(hops, 3);
-                let status = fields.iter().find(|(k,_)| k == "status").unwrap().1.as_string();
-                assert_eq!(status, "established");
-            }
-            other => panic!("expected Struct, got {other:?}"),
-        }
+    fn test_tor_new_circuit_is_honest_error() {
+        // Explicit dead control port → deterministic honest error.
+        let err = anonymize_tor_new_circuit(vec![Value::String("127.0.0.1:1".into())])
+            .unwrap_err();
+        assert!(err.contains("net.tor_new_circuit"));
+        assert!(err.contains("tor daemon not reachable"));
+        assert!(!err.contains("established"), "must not claim rotation without a daemon");
+    }
+
+    #[test]
+    fn test_i2p_connect_is_honest_error() {
+        assert!(i2p_connect(vec![]).is_err());
+        let err = i2p_connect(vec![Value::String("example.i2p".into())]).unwrap_err();
+        assert!(err.contains("I2P is not supported"), "i2p must be an honest unsupported error");
+    }
+
+    #[test]
+    fn test_i2p_lookup_is_honest_error() {
+        let err = i2p_lookup(vec![Value::String("example.i2p".into())]).unwrap_err();
+        assert!(err.contains("I2P is not supported"));
+        // No lookup may ever claim found:true for a name we did not resolve.
+        assert!(!err.contains("found"), "must not fabricate lookup success");
     }
 }

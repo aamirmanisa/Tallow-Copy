@@ -147,6 +147,52 @@ impl KernelTuner {
     }
 }
 
+// ── FFI Wrappers ────────────────────────────────────────────────────────────
+//
+// `extern "C"` entry points matching the declarations the LLVM codegen emits
+// in its preamble (src/codegen.rs: `declare i32 @tallow_kernel_tune_apply()`
+// and `declare void @tallow_kernel_tune_rollback(ptr)`). The tuner instance is
+// kept alive in a process-global slot so `rollback` always has a target.
+
+use std::ffi::c_void;
+use std::sync::Mutex;
+
+/// The most recently applied tuner (if any), kept for rollback.
+static ACTIVE_TUNER: Mutex<Option<KernelTuner>> = Mutex::new(None);
+
+/// Apply the high-scale kernel parameter set. Returns 0 on success, -1 on
+/// error (check `tallow_last_error`).
+#[unsafe(no_mangle)]
+pub extern "C" fn tallow_kernel_tune_apply() -> i32 {
+    match KernelTuner::apply_high_scale() {
+        Ok(tuner) => {
+            if let Ok(mut guard) = ACTIVE_TUNER.lock() {
+                *guard = Some(tuner);
+            }
+            0
+        }
+        Err(e) => {
+            super::set_last_error(format!("kernel_tune.apply: {e}"));
+            -1
+        }
+    }
+}
+
+/// Roll back the previously applied kernel tuning (if any). `_handle` is
+/// accepted for signature compatibility with the codegen declaration; the
+/// stored tuner is rolled back regardless. Safe to call with null / when
+/// nothing was applied.
+#[unsafe(no_mangle)]
+pub extern "C" fn tallow_kernel_tune_rollback(_handle: *mut c_void) {
+    if let Ok(mut guard) = ACTIVE_TUNER.lock() {
+        if let Some(tuner) = guard.take() {
+            if let Err(e) = tuner.rollback() {
+                super::set_last_error(format!("kernel_tune.rollback: {e}"));
+            }
+        }
+    }
+}
+
 impl Drop for KernelTuner {
     fn drop(&mut self) {
         if self.params.is_empty() {

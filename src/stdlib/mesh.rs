@@ -1,11 +1,13 @@
 //! Standard library: `tallow.mesh` -- Peer-to-peer mesh networking with gossip and DHT.
 //!
-//! MeshNode provides in-memory simulation of:
-//! - Gossip-based broadcast messaging
-//! - Distributed hash table (DHT) key-value storage
-//! - Peer discovery and connection management
+//! IMPORTANT: this module is an in-memory simulation of mesh networking, not a
+//! real network protocol. Nodes, DHT entries, and messages live only in this
+//! process's global state; nothing is sent over the wire. Every returned struct
+//! carries a `simulated: true` field so callers can never mistake simulation
+//! for real networking. `MeshNode.new` does perform one real action: it binds a
+//! UDP socket on the requested port to validate availability.
 //!
-//! Note: Global registries store string-serialized values (not Value) because
+//! Global registries store string-serialized values (not Value) because
 //! Value contains Rc<RefCell<...>> types that are not Send/Sync.
 
 use super::StdlibResult;
@@ -15,7 +17,7 @@ use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 
 // ══════════════════════════════════════════════════════════════════
-// Global registries (simulated mesh network state)
+// Global registries (in-process simulation state — see module docs)
 // ══════════════════════════════════════════════════════════════════
 
 /// All mesh nodes keyed by node_id.
@@ -136,6 +138,14 @@ fn mesh_node_new(args: Vec<Value>) -> StdlibResult {
         })
         .unwrap_or_default();
 
+    // One real action: validate the requested port is bindable (UDP), so the
+    // simulated node's port is at least a plausible local port. Port 0 means
+    // "auto" and skips validation.
+    if port != 0 {
+        std::net::UdpSocket::bind(("0.0.0.0", port as u16))
+            .map_err(|e| format!("mesh: port {port} unavailable: {e}"))?;
+    }
+
     let mut counter = MESH_NODE_COUNTER.lock().unwrap();
     *counter += 1;
     let node_id = format!("node-{}-{}", port, *counter);
@@ -161,6 +171,8 @@ fn mesh_node_new(args: Vec<Value>) -> StdlibResult {
                 "peers".to_string(),
                 Value::Array(Vec::new()),
             ),
+            // Explicit honesty marker: this node is simulated in-process.
+            ("simulated".to_string(), Value::Bool(true)),
         ],
     })
 }
@@ -324,6 +336,8 @@ fn mesh_node_peers(node_id: &str) -> StdlibResult {
                         Value::String(format!("localhost:{}", peer_port)),
                     ),
                     ("connected".to_string(), Value::Bool(true)),
+                    // Honesty marker: connectivity is simulated, not probed.
+                    ("simulated".to_string(), Value::Bool(true)),
                 ],
             }
         })
@@ -387,7 +401,15 @@ mod tests {
     use super::*;
 
     fn setup() -> std::sync::MutexGuard<'static, ()> {
-        let guard = super::MESH_TEST_LOCK.lock().unwrap();
+        // FIX16: recover from a poisoned lock instead of panicking. interp.rs's
+        // own mesh integration tests share this lock; if one of them panics
+        // while holding it (e.g. an unrelated dispatch regression makes
+        // `MeshNode.new` UndefinedFn), the mutex is poisoned and every later
+        // `lock().unwrap()` would fail — cascading into all mesh tests. Because
+        // setup() fully resets the global state right after locking, taking
+        // the guard back from a poisoned mutex is safe and restores a clean
+        // baseline. (The underlying interp.rs routing bug is tracked in FIX16.)
+        let guard = super::MESH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         reset_all();
         guard
     }

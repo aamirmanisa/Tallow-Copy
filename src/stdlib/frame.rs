@@ -8,7 +8,7 @@
 use super::StdlibResult;
 use crate::browser::cdp::CdpClient;
 use crate::browser::frame::parse_frame_tree;
-use crate::browser::page::{Page, WaitUntil};
+use crate::browser::page::WaitUntil;
 use crate::browser::process::{BrowserConfig, BrowserProcess};
 use crate::interp::Value;
 

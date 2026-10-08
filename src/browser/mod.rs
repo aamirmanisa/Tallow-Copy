@@ -42,6 +42,8 @@ pub mod http2_fingerprint;
 pub mod interaction;
 pub mod ippool;
 pub mod job_queue;
+pub mod juggler;
+pub mod llm_extract;
 pub mod markdown;
 pub mod ml;
 pub mod network;
@@ -121,7 +123,7 @@ pub use interaction::{
     MODIFIER_ALT, MODIFIER_CTRL, MODIFIER_META, MODIFIER_SHIFT,
 };
 pub use page::{CookieConsentStrategy, DialogHandler, NavigationResult, Page, PaginationInfo, WaitUntil};
-pub use process::{BrowserConfig, BrowserProcess};
+pub use process::{BrowserBackend, BrowserConfig, BrowserProcess};
 pub use retry::{retry_with_backoff, BackoffStrategy, RetryConfig};
 pub use network::{
     HeaderEntry, InterceptAction, InterceptRule, MockResponse, NetworkInterceptor, RequestStage,
@@ -205,13 +207,17 @@ pub use fingerprint_validator::{
     ALL_CONSISTENT_FINGERPRINTS,
 };
 pub use adaptive_crawler::{AdaptiveCrawler, CrawlResult, CrawlSource};
-pub use crawl_queue::{CrawlQueue, CrawlJob};
+pub use crawl_queue::{CrawlQueue, CrawlJob, DeltaPlan, delta_crawl_enabled};
 pub use sitemap::{SitemapParser, SitemapEntry};
 pub use structured_data::{StructuredDataExtractor, ProductData, MicrodataItem};
 pub use markdown::html_to_markdown;
 pub use ai_extract::{
     html_to_clean_text, SchemaExtractor,
     ProductData as AiProductData, ArticleData, RecipeData,
+};
+pub use llm_extract::{
+    LlmExtractor, ExtractedData, ExtractionSchema, ExtractorContractVersion, FieldExtractor,
+    TransformFn, ValidationResult, ExtractError,
 };
 pub use self_heal::{SelfHealingSelector, SelectorCandidate};
 pub use product_matcher::{

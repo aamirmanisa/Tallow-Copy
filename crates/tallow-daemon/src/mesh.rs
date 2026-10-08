@@ -515,6 +515,7 @@ mod tests {
                 token: String::new(),
                 token_path: std::path::PathBuf::from("/tmp/tallow-test/token"),
                 port_file: std::path::PathBuf::from("/tmp/tallow-test/port"),
+                tallow_bin: None,
                 concurrency_limit: 4,
                 retry_base_ms: 1000,
                 retry_max_ms: 60000,

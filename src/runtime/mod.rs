@@ -13,11 +13,16 @@ use std::os::raw::c_char;
 use std::sync::OnceLock;
 
 pub mod browser;
-pub mod io_uring_runtime;
 pub mod crypto_ffi;
+pub mod db_ffi;
 pub mod enterprise_ffi;
 pub mod fetch;
+pub mod gzip_ffi;
+pub mod io_uring_runtime;
+pub mod ippool_ffi;
 pub mod kernel_tune;
+pub mod net_ffi;
+pub mod sync_ffi;
 pub mod transfer_ffi;
 
 // ── Global Tokio Runtime ────────────────────────────────────────────────────

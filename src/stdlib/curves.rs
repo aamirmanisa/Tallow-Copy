@@ -11,7 +11,7 @@
 //! - `Curve.discount_factor(curve, T)` — get discount factor at tenor
 
 use super::StdlibResult;
-use crate::interp::{type_name, Value};
+use crate::interp::Value;
 
 /// Bootstrap zero curve from par swap/bond instruments (simplified)
 pub fn bootstrap_curve(instrument_rates: &[(f64, f64)]) -> Vec<(f64, f64)> {

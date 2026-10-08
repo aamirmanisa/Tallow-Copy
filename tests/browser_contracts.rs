@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use tallow::browser::{BrowserConfig, BrowserProcess};
+use tallow::browser::{BrowserBackend, BrowserConfig, BrowserProcess};
 use tallow::interp::Value;
 use tallow::stdlib;
 
@@ -151,6 +151,8 @@ fn browser_process_rejects_pipe_before_spawning_chrome() {
         stealth: false,
         proxy: None,
         use_pipe: true,
+        backend: BrowserBackend::Chromium,
+        proxy_pac: None,
     };
 
     let message = match BrowserProcess::launch(&config) {
@@ -158,7 +160,7 @@ fn browser_process_rejects_pipe_before_spawning_chrome() {
         Err(err) => err.to_string(),
     };
     assert!(
-        message.contains("remote-debugging-pipe") && message.contains("not yet implemented"),
+        message.contains("remote-debugging-pipe") && message.contains("not supported"),
         "unexpected pipe rejection message: {message}"
     );
     assert!(

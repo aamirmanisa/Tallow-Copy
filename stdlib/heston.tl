@@ -1,4 +1,8 @@
 /// Heston stochastic volatility model for options pricing.
+///
+/// Registered + dispatched (FIX13, 2026-08-27): src/stdlib/heston.rs now
+/// compiles (num_complex dependency added) and routes
+/// price / calibrate / implied_vol.
 module tallow.heston
 
 /// Heston European option price via Carr-Madan integration

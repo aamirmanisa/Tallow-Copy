@@ -10,7 +10,7 @@ pub fn dispatch(_function: &str, _args: Vec<Value>) -> Option<StdlibResult> {
     None
 }
 
-pub fn dispatch_method(object: &Value, method: &str, _args: Vec<Value>) -> Option<StdlibResult> {
+pub fn dispatch_method(object: &Value, _method: &str, _args: Vec<Value>) -> Option<StdlibResult> {
     let Value::Struct { name, .. } = object else { return None; };
     match name.as_str() {
         "SignedFirmware" | "OtaPackage" => {

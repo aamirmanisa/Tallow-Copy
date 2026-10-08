@@ -102,7 +102,15 @@ async fn extract_csrf_async(url: &str) -> StdlibResult {
     .await;
 
     // ── Extract CSRF cookies ────────────────────────────────────────────
-    let cookies = page.cookies().await.unwrap_or_default();
+    // FIX12 (2026-08-27): Page::cookies() no longer exists — use get_cookies()
+    // (Vec<CdpCookie>) and convert to the serde_json objects find_cookie_value expects.
+    let cookies: Vec<serde_json::Value> = page
+        .get_cookies()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|c| serde_json::to_value(c).ok())
+        .collect();
 
     let xsrf_token_cookie = find_cookie_value(&cookies, "XSRF-TOKEN");
     let csrf_token_cookie = find_cookie_value(&cookies, "csrf_token");

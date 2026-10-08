@@ -785,3 +785,50 @@ Last updated: 2026-06-13 16:40 UTC
 - Phase Autopilot remains configured for one pending phase per tick via `.hermes/phase-autopilot.yaml`, `.hermes/prompts/nixe-phase-autopilot.md`, and `docs/mega/phase-autopilot-runbook.md`. Do not create or update cron jobs from inside an autopilot tick.
 
 Do not jump directly into low-level io_uring/SIMD/distributed work until runtime, contracts, and benchmarks are stable.
+
+## 2026-09-05 checkpoint — Aug/Sep audits + multi-wave upgrade (C1 docs wave)
+
+Last updated: 2026-09-05 (appended by the C1 docs wave; all prior sections preserved verbatim). Tree is
+intentionally dirty; all Aug/Sep work is uncommitted on master (HEAD bf505a8, 2026-08-18; 796 porcelain
+entries per CAP10).
+
+### Audits since the June baseline
+- **2026-08-13 ground-truth audit** — `docs/mega/tallow-1000x-upgrade-2026/GROUND-TRUTH.md` (+ 10 subsystem
+  reports in the same dir): 10 read-only agents; verdict "far more real than the 'mostly stubbed' assumption";
+  REAL/STUB/ORPHANED/GATED map per subsystem; zero todo!/unimplemented! in OSINT stdlib; JIT + PQC flagged
+  real-but-dead; SM2 = Ed25519 stand-in STUB.
+- **2026-08-18 P0 actual-state audit** — `docs/mega/tallow-p0-audit-actual-state-2026-08-18.md`: verified
+  sticky-session + Tor-fingerprint skill claims already fixed; http2-fingerprint = deliberate design;
+  corrected P0 list = interpreter stack overflow (VM trampoline) P0, TrafficShaper wiring P1,
+  http2-fingerprint decision P1. Supersedes skill line refs where stale.
+
+### 2026-09-04 stdlib additions + roadmap
+- `recordlink`/`sourcegrade`/`geocode` native modules + `.tl` decls + dispatch + typeck wired (26 tests green).
+- `artifacts/tallow/roadmap-2026-09.md` — 10 ranked items; #1 = .tl namespace-case gap (now fixed, see below).
+
+### 2026-09-05 multi-wave upgrade (reports under /home/aamir/nixe-upgrade-2026-09/ and /home/aamir/nixe-audit-2026-09/)
+- **Wave 1:** A1 namespace-case fix — lowercase `is_registered_module` fallback arm `src/interp.rs:2000-2005` +
+  W0102 suppression `src/typeck.rs:1717` + regression tests (capitalized spellings now reachable). A2
+  `tallow.provenance` collection provenance/grading module (`src/stdlib/provenance.rs`, 22/22 tests). A3
+  `tallow.entity` record-linkage module (`entity.rs`, 12/12). A4 `tallow doctor --capabilities json|text`
+  classifier (src/main.rs, `capabilities_report_tests`); A4FIX fixed its probe ICE (algos.rs zero-arg guard)
+  and in-process hang (static-only default, guarded `--probe` opt-in; CLI 2.5s, 105 modules).
+- **Wave 2:** A5 Tor egress — managed-Tor control-port auth fix (instance data-dir cookie) + real circuit
+  rotation (SIGNAL NEWNYM, live-proven against /tmp/tor_data); A6 per-call egress/stealth map arg on
+  `BrowserPool.create`/`Page.goto_antibot` (43 pool tests); A8 `jobs` stdlib module stage 1 (13 tests,
+  ScheduleStore-backed, max-concurrency caps incl. per-job max_parallel); S5 vault PQC-hybrid REAL at rest
+  (`.twv` v2 when `pqc_enabled`, `src/vault/db.rs`, 170 vault tests); S6 signaling client real TCP transport
+  (10/10); SEC1 honesty sweep S1-S4 (gama_api brute-force gated, Tpm.seal no plaintext echo, copy_engine real fs
+  engine, agent Playbook.execute honest dispatch).
+- **Wave 3 (in flight at checkpoint):** browser glue (CDP form arms, Antibot.resolve, relaunch stealth/egress),
+  reliability (retry_intelligence wiring, delta-crawl consumer, benches), browser-core (viewport restore, CDP pipe).
+- **Wave 4 (in flight):** CLI/daemon/audit truth (job contract, .tl drift checker, legal.rs backend, advisory
+  feed, CLI --max-concurrent) + docs/CI truth (this file, ci-full.yml, scripts/INDEX.md, self-host counts).
+- Master ledger: `/home/aamir/nixe-audit-2026-09/MASTER-GAPS-2026-09-05.md` (S/B/C items + roadmap wave
+  status). Blocker register 2026-09-05 appendix + capability-matrix live-truth annotation + this checkpoint
+  = C1 closure. CI + hygiene work = C2/C6 (ci-full.yml, scripts/INDEX.md, self-host README counts).
+
+### Verification honesty
+- Checkpoint test counts are as-reported by wave agents (verified spot-checks by parent: jobs 13, vault 170,
+  pool 43, gama_api 6, algos 4, capabilities 25+15). Full-suite cargo test --lib still has a pre-existing hang;
+  use targeted module filters. No live/production claims added.

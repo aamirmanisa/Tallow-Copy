@@ -19,6 +19,7 @@ use crate::interp::{type_name, Value};
 /// A fixed-point decimal number stored as an integer with a scale factor.
 /// e.g., 123.45 with scale 2 is stored as 12345_i128.
 #[derive(Debug, Clone)]
+#[allow(dead_code)] // fields kept for display/debug; constructed by dispatch
 struct Decimal {
     value: i128,
     scale: u32,   // number of decimal places
@@ -167,8 +168,77 @@ fn get_i128(fields: &[(String, Value)], name: &str) -> Result<i128, String> {
 pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
     match function {
         "new" => Some(dec_new(args)),
+        // ── Contract parity with stdlib/decimal.tl (2026-08-27) ──
+        // The .tl declarations expose flat string functions
+        // (decimal_add(a,b,scale) -> String, etc.). Implement them here so
+        // code written against the documented API dispatches for real.
+        "decimal_add" => Some(dec_flat_binop(args, FlatOp::Add)),
+        "decimal_sub" => Some(dec_flat_binop(args, FlatOp::Sub)),
+        "decimal_mul" => Some(dec_flat_binop(args, FlatOp::Mul)),
+        "decimal_div" => Some(dec_flat_binop(args, FlatOp::Div)),
+        "decimal_round" => Some(dec_flat_round(args)),
+        "decimal_cmp" => Some(dec_flat_cmp(args)),
         _ => None,
     }
+}
+
+// ── Flat API helpers (match stdlib/decimal.tl) ──────────────────────────────
+
+#[derive(Clone, Copy)]
+enum FlatOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+}
+
+fn dec_flat_binop(args: Vec<Value>, op: FlatOp) -> StdlibResult {
+    let a = expect_first_str(&args, "a")?;
+    let b = match args.get(1) {
+        Some(Value::String(s)) => s,
+        Some(o) => return Err(format!("Expected String b, got {}", type_name(o))),
+        None => return Err("Missing b argument".into()),
+    };
+    let scale = args.get(2).and_then(|v| if let Value::Int(i) = v { Some(*i as u32) } else { None }).unwrap_or(10);
+    let da = Decimal::from_str(a, scale)?;
+    let db = Decimal::from_str(b, scale)?;
+    let result = match op {
+        FlatOp::Add => da.add(&db).to_value_ok()?,
+        FlatOp::Sub => da.sub(&db).to_value_ok()?,
+        FlatOp::Mul => da.mul(&db).to_value_ok()?,
+        FlatOp::Div => da.div(&db)?,
+    };
+    let dec = decimal_from_value(&result)?;
+    Ok(Value::String(dec.to_formatted()))
+}
+
+fn dec_flat_round(args: Vec<Value>) -> StdlibResult {
+    let value = expect_first_str(&args, "value")?;
+    let scale = args.get(1).and_then(|v| if let Value::Int(i) = v { Some(*i as u32) } else { None }).unwrap_or(10);
+    let new_scale = args.get(2).and_then(|v| if let Value::Int(i) = v { Some(*i as u32) } else { None }).unwrap_or(2);
+    let d = Decimal::from_str(value, scale)?;
+    // Re-scale: round to `new_scale` decimals (drop lower digits if new_scale < scale).
+    let divisor = 10i128.pow(scale.saturating_sub(new_scale));
+    let half = divisor / 2;
+    let mut scaled = (d.value + half) / divisor;
+    if new_scale > scale {
+        scaled *= 10i128.pow(new_scale - scale);
+    }
+    let rounded = Decimal::new(scaled, new_scale);
+    Ok(Value::String(rounded.to_formatted()))
+}
+
+fn dec_flat_cmp(args: Vec<Value>) -> StdlibResult {
+    let a = expect_first_str(&args, "a")?;
+    let b = match args.get(1) {
+        Some(Value::String(s)) => s,
+        Some(o) => return Err(format!("Expected String b, got {}", type_name(o))),
+        None => return Err("Missing b argument".into()),
+    };
+    let scale = args.get(2).and_then(|v| if let Value::Int(i) = v { Some(*i as u32) } else { None }).unwrap_or(10);
+    let da = Decimal::from_str(a, scale)?;
+    let db = Decimal::from_str(b, scale)?;
+    Ok(Value::Int(da.cmp(&db) as i128))
 }
 
 pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option<StdlibResult> {
@@ -223,7 +293,11 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
 }
 
 pub fn is_known_function(function: &str) -> bool {
-    matches!(function, "new")
+    matches!(
+        function,
+        "new" | "decimal_add" | "decimal_sub" | "decimal_mul" | "decimal_div" | "decimal_round"
+            | "decimal_cmp"
+    )
 }
 
 fn dec_new(args: Vec<Value>) -> StdlibResult {

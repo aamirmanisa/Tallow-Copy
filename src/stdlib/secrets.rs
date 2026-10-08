@@ -1,8 +1,15 @@
 //! Standard library: `tallow.secrets` — API key manager and secrets store.
 //!
-//! Encrypted key-value store for API keys, tokens, and credentials
-//! discovered during reconnaissance. Keys are stored as JSON on disk
-//! with optional AES-256-GCM encryption.
+//! Persistent key-value store for API keys, tokens, and credentials
+//! discovered during reconnaissance. Backed by JSON on disk.
+//!
+//! # At-rest obfuscation (NOT encryption)
+//! Values are XOR-obfuscated with a fixed key and base64-encoded before being
+//! written to disk (prefixed `obf:`). This only prevents casual plaintext
+//! inspection — it is NOT encryption and provides no real confidentiality
+//! against anyone who has the binary or the key. Do not store high-value
+//! credentials here; use OS keyring tooling for those. Legacy plaintext values
+//! from older stores are read transparently.
 //!
 //! # API
 //! - `SecretStore.new(path)` — open or create a secrets store
@@ -25,11 +32,56 @@ struct SecretStore {
     entries: HashMap<String, String>,
 }
 
+// ── At-rest obfuscation (NOT encryption) ─────────────────────────────────
+// Values are XOR-mangled with a fixed key and base64-encoded before hitting
+// disk. This stops casual plaintext inspection only; it is not encryption.
+
+/// Prefix marking obfuscated values on disk (legacy plaintext values lack it).
+const OBF_PREFIX: &str = "obf:";
+/// Fixed XOR key — obfuscation only, never a real secret.
+const OBF_KEY: &[u8] = b"tallow-secrets-obf-v1";
+
+fn obfuscate(value: &str) -> String {
+    use base64::Engine;
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    for (i, b) in bytes.iter().enumerate() {
+        out.push(b ^ OBF_KEY[i % OBF_KEY.len()]);
+    }
+    format!(
+        "{OBF_PREFIX}{}",
+        base64::engine::general_purpose::STANDARD.encode(out)
+    )
+}
+
+fn deobfuscate(value: &str) -> String {
+    if let Some(rest) = value.strip_prefix(OBF_PREFIX) {
+        use base64::Engine;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(rest)
+            .unwrap_or_default();
+        let plain: Vec<u8> = bytes
+            .iter()
+            .enumerate()
+            .map(|(i, b)| b ^ OBF_KEY[i % OBF_KEY.len()])
+            .collect();
+        String::from_utf8_lossy(&plain).into_owned()
+    } else {
+        // Legacy plaintext value written by an older version.
+        value.to_string()
+    }
+}
+
 impl SecretStore {
     fn open(path: &str) -> Result<Self, String> {
         let entries = if std::path::Path::new(path).exists() {
             let data = fs::read_to_string(path).map_err(|e| format!("read: {e}"))?;
-            serde_json::from_str(&data).unwrap_or_default()
+            let parsed: HashMap<String, String> =
+                serde_json::from_str(&data).unwrap_or_default();
+            parsed
+                .into_iter()
+                .map(|(k, v)| (k, deobfuscate(&v)))
+                .collect()
         } else {
             HashMap::new()
         };
@@ -39,7 +91,12 @@ impl SecretStore {
     fn save(&self) -> Result<(), String> {
         let parent = std::path::Path::new(&self.path).parent().unwrap_or(std::path::Path::new("."));
         fs::create_dir_all(parent).map_err(|e| format!("create dir: {e}"))?;
-        let json = serde_json::to_string_pretty(&self.entries)
+        let obfuscated: HashMap<String, String> = self
+            .entries
+            .iter()
+            .map(|(k, v)| (k.clone(), obfuscate(v)))
+            .collect();
+        let json = serde_json::to_string_pretty(&obfuscated)
             .map_err(|e| format!("serialize: {e}"))?;
         fs::write(&self.path, json).map_err(|e| format!("write: {e}"))
     }
@@ -194,5 +251,53 @@ fn expect_first_str<'a>(args: &'a [Value], name: &str) -> Result<&'a String, Str
         Some(Value::String(s)) => Ok(s),
         Some(o) => Err(format!("Expected String {name}, got {}", type_name(o))),
         None => Err(format!("Missing {name} argument")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn obfuscation_round_trips() {
+        // ASCII values
+        let plain = "sk_live_abc123";
+        let obf = obfuscate(plain);
+        assert!(obf.starts_with("obf:"), "values must be marked obfuscated");
+        assert!(!obf.contains(plain), "plaintext must not appear on disk");
+        assert_eq!(deobfuscate(&obf), plain);
+
+        // Multi-byte UTF-8 values (XOR + base64 must round-trip byte-exact)
+        let unicode = "token-é-🔑";
+        assert_eq!(deobfuscate(&obfuscate(unicode)), unicode);
+    }
+
+    #[test]
+    fn legacy_plaintext_reads_transparently() {
+        let legacy = "plain-ole-value";
+        assert_eq!(deobfuscate(legacy), legacy);
+    }
+
+    #[test]
+    fn store_save_load_round_trip() {
+        let dir = std::env::temp_dir().join(format!("tallow-secrets-test-{}", uuid::Uuid::new_v4()));
+        let path = dir.join("secrets.json");
+        let path_str = path.to_str().unwrap().to_string();
+
+        let mut store = SecretStore::open(&path_str).unwrap();
+        store.set("api_key", "sk_test_123").unwrap();
+        store.set("note", "héllo-🔑").unwrap();
+        assert_eq!(store.get("api_key").map(|s| s.as_str()), Some("sk_test_123"));
+
+        // Reload from disk — values must survive obfuscation round-trip
+        let reloaded = SecretStore::open(&path_str).unwrap();
+        assert_eq!(reloaded.get("api_key").map(|s| s.as_str()), Some("sk_test_123"));
+        assert_eq!(reloaded.get("note").map(|s| s.as_str()), Some("héllo-🔑"));
+
+        // On-disk form must not contain the plaintext values
+        let raw = fs::read_to_string(&path_str).unwrap();
+        assert!(!raw.contains("sk_test_123"), "plaintext must not be written to disk");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

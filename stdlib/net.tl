@@ -130,6 +130,12 @@ struct Packet {
 // ══════════════════════════════════════════════════════════════════
 
 // ── TorPool -- Onion-routed connection pool ──
+//
+// Unified Tor surface (roadmap #5): `ready` is a live probe of the SOCKS
+// daemon and `rotation` is only "per_request" while the control port answers.
+// `new_circuit` performs a REAL SIGNAL NEWNYM when a daemon is reachable and
+// returns an honest "tor daemon not reachable" error otherwise — rotation is
+// never claimed without a live daemon.
 
 struct TorPool {
     _tor_id:  i64,
@@ -139,18 +145,22 @@ struct TorPool {
 }
 
 // Create a Tor connection pool with the given number of circuits.
-// Routes traffic through local Tor SOCKS5 proxy (127.0.0.1:9050).
+// Routes traffic through the local Tor SOCKS5 proxy (127.0.0.1:9050) and
+// rotates circuits over its control port (127.0.0.1:9051). Optional extra
+// args select a different daemon: tor_pool_create(size, "host:port"[, control]).
+// ready/rotation reflect live daemon probes, never constants.
 fn tor_pool_create(size: i32) -> TorPool {
-    // Returns TorPool struct with ready=true
+    // Returns TorPool struct with ready/rotation probed from the daemon
 }
 
 impl TorPool {
     fn fetch(self, url: String) -> Result<Response> {
-        // Fetches URL through Tor network (onion-routed)
+        // Fetches URL through Tor network (onion-routed, real egress)
     }
 
     fn new_circuit(self) -> Result<bool> {
-        // Requests a new Tor circuit (new identity)
+        // REAL circuit rotation (SIGNAL NEWNYM) when the daemon is reachable;
+        // honest "tor daemon not reachable" error otherwise
     }
 
     fn close(self) -> Result<()> {

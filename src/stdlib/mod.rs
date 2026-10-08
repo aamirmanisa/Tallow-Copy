@@ -9,6 +9,7 @@ use crate::interp::Value;
 pub type StdlibResult = Result<Value, String>;
 
 pub mod browser;
+pub mod algos;
 pub mod compress;
 pub mod copy;
 pub mod copy_engine;
@@ -32,6 +33,9 @@ pub mod log;
 pub mod market;
 pub mod math;
 pub mod mesh;
+pub mod modisoft;
+pub mod modisoft_insights;
+pub mod modisoft_recon;
 pub mod net;
 pub mod osint;
 pub mod platform;
@@ -52,10 +56,81 @@ pub mod ghost;
 pub mod oauth;
 pub mod jwt;
 pub mod sso;
+pub mod legal;
+pub mod secrets;
 pub mod escalation;
 pub mod azure_app_proxy;
 pub mod azure_sql;
 pub mod azure_phish;
+// ── FIX12 stdlib triage: orphaned modules registered (2026-08-27) ──
+pub mod csv;
+pub mod curves;
+pub mod decimal;
+pub mod finance;
+pub mod fred;
+pub mod ohlcv;
+pub mod options;
+pub mod technical;
+pub mod orders;
+pub mod portfolio2;
+pub mod positions;
+pub mod sentiment;
+pub mod timeseries;
+pub mod yahoo;
+pub mod markdown;
+pub mod agent;
+pub mod agentic;
+pub mod cli;
+pub mod config;
+pub mod email;
+pub mod test;
+pub mod captcha;
+pub mod cookie_jar;
+pub mod csrf;
+pub mod extract;
+pub mod mime;
+pub mod otp;
+pub mod fingerprint;
+pub mod frame;
+pub mod graphql;
+pub mod ocr;
+pub mod pdf;
+pub mod rate_limit;
+pub mod request_queue;
+pub mod scenarios;
+pub mod session;
+pub mod tls_profile;
+pub mod turnstile;
+pub mod warmup;
+pub mod ws;
+pub mod cloud;
+pub mod detection;
+pub mod iot;
+pub mod otel;
+pub mod pec;
+pub mod safety;
+pub mod path_util;
+// ── FIX13 stdlib registration: last 3 honest-marked modules (2026-08-27) ──
+pub mod heston;
+pub mod spotify;
+pub mod db;
+pub mod db_support;
+// ── Research modules (2026-09-04): recordlink, sourcegrade, geocode ──
+pub mod recordlink;
+pub mod sourcegrade;
+pub mod geocode;
+// ── Entity resolution / record linkage (roadmap #4, 2026-09-05) ──
+pub mod entity;
+// ── Provenance module (2026-09-05): collection-level provenance + grading ──
+pub mod provenance;
+// ── Jobs module (roadmap #3 stage 1, 2026-09-05): in-language scheduling
+// bridge to the real scheduler (ScheduleStore/ScheduledJob in
+// src/browser/scheduler.rs). Subprocess execution for now; stage-2
+// warm-interpreter runner out of scope.
+pub mod jobs;
+// ── Advisory feed module (C5, 2026-09): local JSON vulnerability-advisory
+// feed (env TALLOW_ADVISORY_FILE) consumed by audit --cra/--nis2. ──
+pub mod advisory;
 
 /// Dispatch a stdlib function call by module and function name.
 ///
@@ -64,6 +139,7 @@ pub mod azure_phish;
 /// (allowing the caller to fall through to other dispatch mechanisms).
 pub fn dispatch(module: &str, function: &str, args: Vec<Value>) -> Option<StdlibResult> {
     match module {
+        "algos" => algos::dispatch(function, args),
         "browser" => browser::dispatch(function, args),
         "compress" => compress::dispatch(function, args),
         "copy" => copy::dispatch(function, args),
@@ -85,6 +161,10 @@ pub fn dispatch(module: &str, function: &str, args: Vec<Value>) -> Option<Stdlib
         "math" => math::dispatch(function, args),
         "mesh" => mesh::dispatch(function, args),
         "MeshNode" => mesh::dispatch(function, args),
+        // Wave9 (2026-09-05): Modisoft public extraction + owner-authorized Insights connector
+        "modisoft" => modisoft::dispatch(function, args),
+        "modisoft_insights" => modisoft_insights::dispatch(function, args),
+        "modisoft_recon" => modisoft_recon::dispatch(function, args),
         "net" => net::dispatch(function, args),
         "osint" => osint::dispatch(function, args),
         // Capitalized OSINT type namespaces route through osint dispatch with full name
@@ -134,11 +214,139 @@ pub fn dispatch(module: &str, function: &str, args: Vec<Value>) -> Option<Stdlib
         "jwt" => jwt::dispatch(function, args),
         "sso" => sso::dispatch(function, args),
         "escalation" => escalation::dispatch(function, args),
+        // legal: @legal runtime — honest contract dispatch (legal.rs)
+        "legal" => legal::dispatch(function, args),
+        // secrets: SecretStore key-value store (capitalized "SecretStore"
+        // normalizes to "secretstore"; lowercase "secrets" also accepted)
+        "secrets" | "secretstore" => secrets::dispatch(function, args),
         "azure_app_proxy" => azure_app_proxy::dispatch(function, args),
         "azure_sql" => azure_sql::dispatch(function, args),
         "azure_phish" => azure_phish::dispatch(function, args),
+        // ── FIX12 stdlib triage: orphaned modules registered (2026-08-27) ──
+        "csv" => csv::dispatch(function, args),
+        "curves" => curves::dispatch(function, args),
+        "decimal" => decimal::dispatch(function, args),
+        "finance" => finance::dispatch(function, args),
+        "fred" => fred::dispatch(function, args),
+        "ohlcv" => ohlcv::dispatch(function, args),
+        "options" => options::dispatch(function, args),
+        "technical" => technical::dispatch(function, args),
+        "orders" => orders::dispatch(function, args),
+        "portfolio2" => portfolio2::dispatch(function, args),
+        "positions" => positions::dispatch(function, args),
+        "sentiment" => sentiment::dispatch(function, args),
+        "timeseries" => timeseries::dispatch(function, args),
+        "yahoo" => yahoo::dispatch(function, args),
+        "markdown" => markdown::dispatch(function, args),
+        "agent" => agent::dispatch(function, args),
+        "agentic" => agentic::dispatch(function, args),
+        "cli" => cli::dispatch(function, args),
+        "config" => config::dispatch(function, args),
+        "email" => email::dispatch(function, args),
+        "test" => test::dispatch(function, args),
+        "captcha" => captcha::dispatch(function, args),
+        "cookie_jar" => cookie_jar::dispatch(function, args),
+        "csrf" => csrf::dispatch(function, args),
+        "extract" => extract::dispatch(function, args),
+        "mime" => mime::dispatch(function, args),
+        "otp" => otp::dispatch(function, args),
+        "fingerprint" => fingerprint::dispatch(function, args),
+        "frame" => frame::dispatch(function, args),
+        "graphql" => graphql::dispatch(function, args),
+        "ocr" => ocr::dispatch(function, args),
+        "pdf" => pdf::dispatch(function, args),
+        "rate_limit" => rate_limit::dispatch(function, args),
+        "request_queue" => request_queue::dispatch(function, args),
+        "scenarios" => scenarios::dispatch(function, args),
+        "session" => session::dispatch(function, args),
+        "tls_profile" => tls_profile::dispatch(function, args),
+        "turnstile" => turnstile::dispatch(function, args),
+        "warmup" => warmup::dispatch(function, args),
+        "ws" => ws::dispatch(function, args),
+        // Sentinel modules: dispatch returns None by design; interp.rs handles inline
+        "cloud" => cloud::dispatch(function, args),
+        "detection" => detection::dispatch(function, args),
+        "iot" => iot::dispatch(function, args),
+        "otel" => otel::dispatch(function, args),
+        "pec" => pec::dispatch(function, args),
+        "safety" => safety::dispatch(function, args),
+        "path_util" => path_util::dispatch(function, args),
+        // ── FIX13 stdlib registration: last 3 honest-marked modules (2026-08-27) ──
+        // heston/spotify: real dispatch. db: honest bridge — connection-open
+        // arms return Err("db bridge requires interp support"); "connect" is
+        // intentionally NOT an arm so the live inline db.connect handler in
+        // interp.rs (line ~11157) keeps serving .tl scripts (FIX12 invariant).
+        "heston" => heston::dispatch(function, args),
+        "spotify" => spotify::dispatch(function, args),
+        "db" => db::dispatch(function, args),
+        // ── Research modules (2026-09-04) ──
+        "recordlink" => recordlink::dispatch(function, args),
+        "sourcegrade" => sourcegrade::dispatch(function, args),
+        "geocode" => geocode::dispatch(function, args),
+        // Entity resolution / record linkage (roadmap #4, 2026-09-05)
+        "entity" => entity::dispatch(function, args),
+        // Provenance module (2026-09-05): lowercase key plus capitalized
+        // "Provenance" namespace (resolves via interp lowercase fallback,
+        // routed directly here for exact-match callers).
+        "provenance" | "Provenance" => provenance::dispatch(function, args),
+        // Jobs module (roadmap #3 stage 1, 2026-09-05): lowercase "jobs"
+        // plus capitalized "Jobs" namespace (interp lowercases module names
+        // before routing, so both arrive here as "jobs").
+        "jobs" | "Jobs" => jobs::dispatch(function, args),
+        // Advisory feed (C5, 2026-09-05): vulnerability advisories from a
+        // local JSON file (env TALLOW_ADVISORY_FILE); honest Err when no
+        // feed is configured.
+        "advisory" => advisory::dispatch(function, args),
         _ => None,
     }
+}
+
+/// Returns true if `module` is a registered stdlib dispatch module.
+///
+/// Mirrors the `match module` arms in [`dispatch`] so the interpreter can
+/// resolve bare `module.func` namespaces for every registered module
+/// (FIX12 triage added 56 modules to the router but not to interp.rs's
+/// hardcoded lowercase-namespace list — this is the single source of truth).
+pub fn is_registered_module(module: &str) -> bool {
+    matches!(module,
+        // Core + original modules
+        "algos" | "browser" | "compress" | "copy" | "crypto" | "deals" | "docs" | "edgar"
+        | "env" | "filter" | "filings" | "forensics" | "fs" | "gama_api" | "html" | "http"
+        | "json" | "log" | "market" | "math" | "mesh" | "net" | "osint" | "process" | "rand"
+        | "regex" | "time" | "transfer" | "transfer_net" | "url" | "sync" | "beehiiv"
+        | "medium" | "cxense" | "substack" | "wordpress" | "ghost" | "oauth" | "jwt" | "sso"
+        | "escalation" | "legal" | "azure_app_proxy" | "azure_sql" | "azure_phish"
+        // FIX12 stdlib triage modules (2026-08-27)
+        | "csv" | "curves" | "decimal" | "finance" | "fred" | "ohlcv" | "options" | "technical"
+        | "orders" | "portfolio2" | "positions" | "sentiment" | "timeseries" | "yahoo"
+        | "markdown" | "agent" | "agentic" | "cli" | "config" | "email" | "test" | "captcha"
+        | "cookie_jar" | "csrf" | "extract" | "mime" | "otp" | "fingerprint" | "frame"
+        | "graphql" | "ocr" | "pdf" | "rate_limit" | "request_queue" | "scenarios" | "session"
+        | "tls_profile" | "turnstile" | "warmup" | "ws" | "cloud" | "detection" | "iot"
+        | "otel" | "pec" | "safety" | "path_util"
+        // FIX13 modules (2026-08-27)
+        | "heston" | "spotify" | "db"
+        // Research modules (2026-09-04)
+        | "recordlink" | "sourcegrade" | "geocode"
+        // Entity resolution / record linkage (roadmap #4, 2026-09-05)
+        | "entity"
+        // Provenance module (2026-09-05)
+        | "provenance" | "Provenance"
+        // Modisoft modules (2026-09-05)
+        | "modisoft" | "modisoft_insights" | "modisoft_recon"
+        // Aliases routed in dispatch
+        | "secretstore"
+        // Capitalized type namespaces routed through dispatch
+        | "MeshNode" | "QuicTransfer" | "Target" | "TechStack" | "DomainIntel" | "ASNIntel"
+        | "EmailIntel" | "IntelGraph" | "IntelReport" | "Scanner" | "ScanScope" | "IOCEnrichment"
+        | "WebArchive" | "ScanDB" | "EvidenceChain" | "MemoryDump" | "DiskImage" | "FileCarver"
+        | "NetworkCapture" | "VolatileData" | "StixBundle" | "AttackTechnique" | "Transfer"
+        | "FileCopy" | "FileVault" | "DeltaSync" | "Compress" | "TransferSession"
+        | "TransferStream" | "ErasureCode" | "NetworkPath" | "Peer" | "Swarm" | "Dht"
+        | "Manifest" | "TransferCode" | "Relay" | "MultiTransfer" | "TransferCompress"
+        | "ParallelConfig" | "BandwidthConfig" | "WatchSession"
+        // Jobs module (roadmap #3 stage 1, 2026-09-05)
+        | "jobs" | "Jobs")
 }
 
 /// Dispatch a method call on a stdlib object type.
@@ -240,11 +448,36 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
             "SyncMutex" | "SyncRwLock" | "SyncBarrier" | "SyncOnce" => {
                 sync::dispatch_method(object, method, args)
             }
+            // SecretStore struct methods (set/get/delete/list/export)
+            "SecretStore" => secrets::dispatch_method(object, method, args),
             // Phase 7 — Sync engine file sync structs
             "SyncPair" | "SyncStatus" | "SyncFileEntry" | "MeshConfig"
             | "Resolution" | "SyncHistoryEntry" => {
                 sync::dispatch_method(object, method, args)
             }
+            // FIX12 stdlib triage: orphaned modules registered (2026-08-27)
+            "Alert" | "Playbook" => agent::dispatch_method(object, method, args),
+            "App" | "Command" | "Context" | "Flag" => cli::dispatch_method(object, method, args),
+            "CsrfSession" => csrf::dispatch_method(object, method, args),
+            "Inbox" | "GuerrillaInbox" => email::dispatch_method(object, method, args),
+            // FIX12 batch 4: frame/graphql/ocr/pdf struct methods
+            "Frame" => frame::dispatch_method(object, method, args),
+            "GraphqlResult" => graphql::dispatch_method(object, method, args),
+            "OcrTable" => ocr::dispatch_method(object, method, args),
+            "PdfPage" => pdf::dispatch_method(object, method, args),
+            // FIX12 batch 5: turnstile/warmup + sentinel type methods
+            "TurnstileSolution" => turnstile::dispatch_method(object, method, args),
+            "WarmupResult" => warmup::dispatch_method(object, method, args),
+            "IacResult" | "IacFinding" | "CloudPolicy" | "PolicyResult" => {
+                cloud::dispatch_method(object, method, args)
+            }
+            "SigmaRule" => detection::dispatch_method(object, method, args),
+            "OtaPackage" => iot::dispatch_method(object, method, args),
+            "HealthCheck" => otel::dispatch_method(object, method, args),
+            "MigratedData" => pec::dispatch_method(object, method, args),
+            "IcsSimulator" => safety::dispatch_method(object, method, args),
+            // Collection-level provenance records (2026-09-05)
+            "CollectionRecord" => provenance::dispatch_method(object, method, args),
             _ => None,
         }
     } else {

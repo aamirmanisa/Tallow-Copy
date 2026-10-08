@@ -13,6 +13,10 @@ pub struct Config {
     pub token_path: PathBuf,
     pub port_file: PathBuf,
     pub db_path: PathBuf,
+    /// Optional override for the `tallow` binary used to execute
+    /// `tallow_script` jobs (env `TALLOW_DAEMON_TALLOW_BIN`). When unset the
+    /// executor discovers it next to the daemon binary or on PATH.
+    pub tallow_bin: Option<PathBuf>,
     pub concurrency_limit: usize,
     pub retry_base_ms: u64,
     pub retry_max_ms: u64,
@@ -70,6 +74,10 @@ impl Config {
             token_path,
             port_file,
             db_path,
+            tallow_bin: std::env::var("TALLOW_DAEMON_TALLOW_BIN")
+                .ok()
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from),
             concurrency_limit: 4,
             retry_base_ms: 1000,
             retry_max_ms: 60000,

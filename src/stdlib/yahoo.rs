@@ -13,10 +13,12 @@
 use super::StdlibResult;
 use crate::interp::{type_name, Value};
 
+#[allow(dead_code)] // kept for future direct API use
 const YAHOO_BASE: &str = "https://query1.finance.yahoo.com/v8/finance";
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36";
 
 
+#[allow(dead_code)] // kept for future direct API use
 fn yahoo_get(path: &str, _params: &[(&str, &str)]) -> Result<String, String> {
     let url = format!("{}{}", YAHOO_BASE, path);
     let resp = ureq::get(&url)

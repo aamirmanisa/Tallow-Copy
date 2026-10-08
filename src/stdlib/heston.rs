@@ -1,5 +1,10 @@
 //! Standard library: `tallow.heston` — Heston stochastic volatility model.
 //!
+//! REGISTERED (FIX13, 2026-08-27): was honest-marked in FIX12 because it
+//! depends on the `num_complex` crate, which was not in Cargo.toml.
+//! `num_complex = "0.4"` (already in Cargo.lock at 0.4.6 as a transitive
+//! dep) is now a direct dependency and the module compiles + dispatches.
+//!
 //! European option pricing under Heston (1993) dynamics using
 //! the characteristic function approach (Carr-Madan / Lewis).
 //!
@@ -13,7 +18,7 @@
 //! - `Heston.implied_vol(call_put, market_price, S, K, T, r, params)` — IV surface point
 
 use super::StdlibResult;
-use crate::interp::{type_name, Value};
+use crate::interp::Value;
 
 use std::f64::consts::PI;
 use num_complex::Complex;
@@ -22,8 +27,10 @@ type C = Complex<f64>;
 const I: C = Complex { re: 0.0, im: 1.0 };
 
 /// Heston characteristic function (Gatheral formulation)
-fn heston_cf(phi: f64, s: f64, t: f64, r: f64, kappa: f64, theta: f64, sigma: f64, v0: f64, rho: f64) -> C {
-    let lambda = 0.0; // market price of vol risk = 0
+fn heston_cf(phi: f64, _s: f64, t: f64, r: f64, kappa: f64, theta: f64, sigma: f64, v0: f64, rho: f64) -> C {
+    // `_s`: the Gatheral formulation below is S-independent (S enters via the
+    // Carr-Madan price formula in heston_call).
+    let _lambda = 0.0; // market price of vol risk = 0
     let u = C::new(phi, 0.0);
 
     let d = ((kappa - rho * sigma * u * I).powi(2)
@@ -48,7 +55,7 @@ fn heston_call(s: f64, k: f64, t: f64, r: f64, kappa: f64, theta: f64, sigma: f6
     let n = 4096; // integration points
     let eta = 0.25;
     let lambda_cm = 2.0 * PI / (n as f64 * eta);
-    let b = (n as f64 * lambda_cm) / 2.0;
+    let _b = (n as f64 * lambda_cm) / 2.0; // Carr-Madan truncation bound (unused in this demo)
 
     let mut integral = 0.0;
     let k_log = k.ln();
@@ -134,6 +141,7 @@ pub fn heston_iv(call_put: &str, market_price: f64, s: f64, k: f64, t: f64, r: f
 }
 
 // Black-Scholes helpers for vega approximation
+#[allow(dead_code)] // kept for completeness; norm_pdf is the one used by heston_iv
 fn norm_cdf(x: f64) -> f64 {
     0.5 * (1.0 + erf(x / std::f64::consts::SQRT_2))
 }
@@ -233,5 +241,59 @@ fn get_f64_slice(args: &[Value], idx: usize) -> Result<Vec<f64>, String> {
             _ => Err("Expected number".into()),
         }).collect(),
         _ => Err(format!("Expected array at {}", idx)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn price_call_is_finite_and_in_money_bounds() {
+        // ATM call, 1y, mild vol-of-vol — price must be finite, >= 0 and
+        // bounded by the underlying (no arbitrage).
+        let p = heston_price("call", 100.0, 100.0, 1.0, 0.05, 2.0, 0.04, 0.3, 0.04, -0.7);
+        assert!(p.is_finite(), "call price must be finite, got {p}");
+        assert!(p >= 0.0 && p <= 100.0, "call price out of bounds: {p}");
+    }
+
+    #[test]
+    fn put_call_parity_holds() {
+        let s = 100.0;
+        let k = 105.0;
+        let t = 1.0;
+        let r = 0.05;
+        let call = heston_price("call", s, k, t, r, 2.0, 0.04, 0.3, 0.04, -0.7);
+        let put = heston_price("put", s, k, t, r, 2.0, 0.04, 0.3, 0.04, -0.7);
+        // C - P == S - K*exp(-rT)
+        let parity = (call - put - (s - k * (-r * t).exp())).abs();
+        assert!(parity < 1e-6, "put-call parity violated: {parity}");
+    }
+
+    #[test]
+    fn dispatch_routes_price() {
+        let r = dispatch(
+            "price",
+            vec![
+                Value::String("call".into()),
+                Value::Float(100.0),
+                Value::Float(100.0),
+                Value::Float(1.0),
+                Value::Float(0.05),
+                Value::Float(2.0),
+                Value::Float(0.04),
+                Value::Float(0.3),
+                Value::Float(0.04),
+                Value::Float(-0.7),
+            ],
+        )
+        .expect("price is a known arm")
+        .expect("price should compute");
+        assert!(matches!(r, Value::Float(f) if f.is_finite()));
+    }
+
+    #[test]
+    fn unknown_returns_none() {
+        assert!(dispatch("nonsense", vec![]).is_none());
     }
 }

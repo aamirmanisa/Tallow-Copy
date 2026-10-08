@@ -1,0 +1,17 @@
+# Maximum parallel build configuration for Tallow
+# 8 CPU cores detected — use all of them
+
+[build]
+# Use all CPU cores for compilation
+jobs = 8
+
+[target.x86_64-pc-windows-msvc]
+# Use faster linker on Windows (lld)
+# rustflags = ["-C", "link-arg=-fuse-ld=lld"]
+
+[env]
+# Maximize Rayon thread pool for SIMD parser
+RAYON_NUM_THREADS = "8"
+
+[registries.crates-io]
+protocol = "sparse"

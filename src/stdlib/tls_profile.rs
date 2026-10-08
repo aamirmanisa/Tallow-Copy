@@ -29,6 +29,7 @@ use super::StdlibResult;
 use crate::interp::{type_name, Value};
 
 /// A TLS fingerprint profile
+#[allow(dead_code)] // profile fields kept for future JA4/curl-impersonate export
 struct TLSProfile {
     name: String,
     ja4: String,

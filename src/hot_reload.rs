@@ -217,7 +217,7 @@ impl HotReloadSession {
         let mut diag_errors: Vec<String> = typeck_diags
             .items
             .iter()
-            .filter(|d| d.is_error())
+            .filter(|d| matches!(d.severity, crate::error::Severity::Error))
             .map(|d| {
                 let (line, col) = d.span.line_col(&source);
                 format!("error[{line}:{col}]: {}", d.msg)
@@ -413,7 +413,10 @@ impl HotReloadSession {
     /// Run the initial program on the interpreter.
     /// Must be called before starting the watch loop.
     pub fn run_initial(&mut self) -> Result<(), String> {
-        self.interp.run(&self.last_good_program)
+        self.interp
+            .run(&self.last_good_program)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     }
 }
 
@@ -779,6 +782,11 @@ mod tests {
             Duration::from_millis(100),
         );
         session.snapshot_mtimes();
+
+        // A real dev session registers the initial (good) program before the
+        // watch loop starts — without this, the interpreter has no functions
+        // and the rollback assertion below would be vacuous.
+        session.run_initial().unwrap();
 
         // Write broken source to temp file
         let mut tmp = tempfile::NamedTempFile::new().unwrap();

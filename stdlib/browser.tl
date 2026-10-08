@@ -54,6 +54,29 @@ impl Page {
         self.goto(url)
     }
 
+    /// Anti-bot-aware navigation. Routes through the AntiBotOrchestrator so
+    /// proxy selection/rotation, rate limiting, cookie farming, and CAPTCHA
+    /// handling actually drive egress (relaunching the browser on the chosen
+    /// proxy) instead of the raw `page.navigate` used by `goto`.
+    ///
+    /// Optional second argument — a per-call egress/stealth map:
+    ///   {proxy: String, tor: Bool, stealth: Bool, tier: String}
+    ///   - proxy:    explicit proxy URL for THIS navigation ("socks5://…",
+    ///               "http://…"). Wins over the orchestrator's own selection.
+    ///   - tor:      true routes this navigation through Tor instances
+    ///               (implies per-domain circuit isolation).
+    ///   - stealth:  stealth on the relaunched browser (default true).
+    ///   - tier:     "tor" | "direct" | "datacenter" | "residential" | "isp" |
+    ///               "mobile". Classifies `proxy`, or "direct" pins this
+    ///               navigation to direct egress (no Tor fallback attempts).
+    /// With no map, historical behavior applies (default Tor fallback pool +
+    /// stealth relaunch). Real arm: interp.rs Page method dispatch
+    /// (goto_antibot); relaunch config.proxy carries the proxy to Chrome's
+    /// --proxy-server flag.
+    fn goto_antibot(self, url: String, egress: Map?) -> Result<NavigationResult> {
+        // Runtime: AntiBotOrchestrator.execute_request + relaunch-on-proxy
+    }
+
     /// Get the current page title.
     fn title(self) -> Result<String> {
         // Runtime: evaluates document.title via CDP
@@ -80,6 +103,41 @@ impl Page {
     /// Returns Err on timeout.
     fn wait_for_selector(self, selector: String) -> Result<Element> {
         // Runtime: polls querySelector until found or timeout
+    }
+
+    // ── ROADMAP #7: Real CDP form automation ──
+    // These methods are REAL interpreter arms ("Page","fill"/"click"/"select")
+    // driving the CDP Input + DOM domains through src/browser/element.rs —
+    // NOT contract stubs. Fixture-gated non-live tests cover the shape.
+
+    /// Fill a form field by CSS selector: focus, clear, then type the value
+    /// character-by-character (real CDP Input.dispatchKeyEvent).
+    /// clear_first defaults to true; delay_ms paces the keystrokes.
+    fn fill(self, selector: String, value: String, clear_first: Bool = true, delay_ms: i32 = 0) -> Result<()> {
+        // Runtime: query_selector → focus/clear/type_text via CDP Input domain
+    }
+
+    /// Click the element matching a CSS selector (auto-waits actionability,
+    /// scrolls into view, dispatches Input.dispatchMouseEvent).
+    fn click(self, selector: String) -> Result<()> {
+        // Runtime: query_selector → ElementHandle.click via CDP Input domain
+    }
+
+    /// Select an <option> inside the <select> matching a CSS selector.
+    /// by: "value" (default) | "label" | "index"; option is the match target.
+    fn select(self, selector: String, option: String, by: String = "value") -> Result<()> {
+        // Runtime: query_selector → ElementHandle.select_option via CDP
+    }
+
+    /// Detect → solve → retry orchestration over the page's CURRENT egress
+    /// (ROADMAP #9). Sequences captcha.detect, the external-solver solve leg
+    /// (incl. Turnstile), warmup/escalation capability flags, and a bounded
+    /// re-navigation, returning an AntibotResolveReport whose per-engine
+    /// steps carry honest {engine, available, ran, note} capability flags.
+    /// Optional opts map: {solver_key: String, solver_service: String}.
+    fn resolve_antibot(self, url: String, opts: Map?) -> Result<AntibotResolveReport> {
+        // Runtime: AntiBotOrchestrator.resolve (src/browser/antibot.rs) +
+        // interp ("Page","resolve_antibot") arm
     }
 
     /// Reload the current page.
@@ -228,6 +286,35 @@ struct NavigationResult {
     frame_id:    String,
     status_code: i32,
 }
+
+/// One engine step of an AntibotResolveReport — an honest capability flag:
+/// available = engine could run under the current configuration, ran = it
+/// executed, note = what actually happened (never a fake success token).
+struct AntibotResolveStep {
+    engine:    String,
+    available: Bool,
+    ran:       Bool,
+    note:      String,
+}
+
+/// Result of page.resolve_antibot(): the detect → solve → retry loop with
+/// per-engine capability flags and the final page classification.
+struct AntibotResolveReport {
+    url:          String,
+    resolved:     Bool,
+    final_status: i32,
+    attempts:     i32,
+    body_hint:    String,
+    steps:        []AntibotResolveStep,
+}
+
+// ── ROADMAP #9: Antibot.resolve facade ──
+// The orchestrator fn is `Antibot.resolve(page, url)`. Routing note: the
+// `Antibot` namespace itself is not separately registered — live dispatch goes
+// through the REAL interpreter arm page.resolve_antibot(url) or the module
+// function browser.resolve_antibot(page, url, opts) (src/stdlib/browser.rs),
+// both of which run the same AntiBotOrchestrator.resolve engine with honest
+// capability flags per engine step. Never a stub.
 
 /// Element handle. Represents a DOM element for interaction and extraction.
 /// Element handles are tied to the page that created them.
@@ -901,7 +988,24 @@ struct HealthCheckResult {
 
 impl BrowserPool {
     /// Create a browser pool with max_size instances.
-    fn create(max_size: i64 = 4, max_tasks: i64 = 100) -> BrowserPool { }
+    ///
+    /// Optional trailing args: `headless` (default true) and an egress/stealth
+    /// map `{proxy, tor, stealth, tier}`:
+    ///   - proxy:   proxy URL for the pool's browsers ("socks5://…",
+    ///              "http://…"). Wins over the TALLOW_PROXY env var.
+    ///   - tor:     true routes pool browsers through Tor instances (3),
+    ///              like TALLOW_TOR=1.
+    ///   - stealth: stealth flags on each pool browser launch.
+    ///   - tier:    "tor" | "direct" | "datacenter" | "residential" | "isp" |
+    ///              "mobile". Classifies `proxy` explicitly; "direct" is an
+    ///              explicit choice of direct egress (no env inheritance, no
+    ///              leak warning).
+    /// Keys omitted from the map fall back to TALLOW_PROXY / TALLOW_TOR.
+    /// Without any egress the pool launches DIRECT and warns (real-IP leak
+    /// risk). Real arm: interp.rs BrowserPool.create; per-instance egress is
+    /// resolved in pool.rs resolve_proxy and applied to BrowserConfig.proxy
+    /// (Chrome's --proxy-server flag).
+    fn create(max_size: i64 = 4, max_tasks: i64 = 100, headless: bool = true, egress: Map?) -> BrowserPool { }
     /// Acquire a browser instance from the pool.
     fn acquire(pool: BrowserPool) -> AcquireResult { }
     /// Release a browser instance back to the pool.
@@ -1966,4 +2070,90 @@ impl BrowserHealthMetrics {
 
     /// Export metrics in Prometheus exposition format.
     fn prometheus(metrics: BrowserHealthMetrics) -> String { }
+}
+
+
+// ── Browser contract facade (Phase 3/4 metadata) ─────────────────────
+
+/// Machine-readable manifest of the browser automation surface.
+/// Non-live: reports contract status for Browser.launch, Page.goto, cdp.pipe, etc.
+fn browser_surface_manifest() -> BrowserSurfaceManifest {
+    // native: returns contract metadata for the browser surface
+}
+
+/// Status of the CDP pipe transport (--remote-debugging-pipe).
+/// Reports fail-closed: pipe transport is not yet implemented.
+fn browser_pipe_transport_status() -> BrowserPipeTransportStatus {
+    // native: returns pipe transport contract status
+}
+
+/// Boundary of the Phase 4 local/non-live browser fallback service.
+fn browser_fallback_boundary() -> BrowserFallbackBoundary {
+    // native: returns fallback boundary contract metadata
+}
+
+/// Status of the Phase 4 browser fallback service (local, non-live planner).
+fn browser_fallback_service_status() -> BrowserFallbackServiceStatus {
+    // native: returns fallback service status metadata
+}
+
+/// Browser surface manifest struct.
+struct BrowserSurfaceManifest {
+    schema_version: String,
+    phase: String,
+    completion_boundary: String,
+    claims_live_browser_ready: bool,
+    claims_production_fallback_ready: bool,
+    non_claim: String,
+    entries: []BrowserSurfaceEntry,
+}
+
+/// A single entry in the browser surface manifest.
+struct BrowserSurfaceEntry {
+    name: String,
+    kind: String,
+    status: String,
+    transport: String,
+    implemented: bool,
+    fail_closed: bool,
+    evidence: String,
+}
+
+/// CDP pipe transport status struct.
+struct BrowserPipeTransportStatus {
+    transport: String,
+    status: String,
+    rejects_before_launch: bool,
+    opens_debug_port: bool,
+    launches_browser: bool,
+    claims_lower_latency: bool,
+    operator_action: String,
+    evidence: String,
+}
+
+/// Browser fallback boundary struct.
+struct BrowserFallbackBoundary {
+    status: String,
+    mock_cdp_navigation_event_fallback_tested: bool,
+    http_to_live_browser_fallback_ready: bool,
+    claims_production_fallback_ready: bool,
+    allowed_phase3_proof: String,
+    human_gate: String,
+}
+
+/// Browser fallback service status struct.
+struct BrowserFallbackServiceStatus {
+    schema_version: String,
+    phase: String,
+    status: String,
+    reason_codes_supported: bool,
+    budgets_supported: bool,
+    artifact_policy_hooks_supported: bool,
+    launches_browser: bool,
+    performs_network_io: bool,
+    captures_screenshots_har_dom: bool,
+    uses_credentials_or_sessions: bool,
+    pipe_status: String,
+    artifact_manifest: String,
+    non_claim: String,
 }

@@ -25,6 +25,22 @@ mod exit_codes {
     pub const INTERRUPTED: i32 = 130;
 }
 
+/// Stack size for the thread that runs `real_main()` — and therefore the
+/// interpreter.
+///
+/// The interpreter recurses through Rust frames (`exec_block` -> `eval_expr` ->
+/// `call_function`). In debug builds each Tallow call level costs roughly
+/// 0.7 MB of Rust stack, and `Interpreter::MAX_CALL_DEPTH` is 100
+/// (`src/interp.rs`), so the guard needs ~70 MB of headroom before it can fire.
+/// With the previous 8 MB stack the Rust stack overran first and the process
+/// aborted with "has overflowed its stack" instead of reporting
+/// "maximum recursion depth exceeded".
+///
+/// The stack is a lazy virtual reservation, so the larger size costs nothing
+/// until it is touched. Matches the 96 MB constant the recursion tests use
+/// (`tests/fuzz_safety.rs`).
+const INTERP_THREAD_STACK_BYTES: usize = 96 * 1024 * 1024; // 96 MB
+
 use tallow::agent_pass::AgentPass;
 use tallow::agent_safety_pass::AgentSafetyPass;
 use tallow::ai_act_pass::AiActPass;
@@ -2056,8 +2072,10 @@ fn main() {
         eprintln!();
     }));
 
-    // Spawn with a larger stack to handle deep recursion in the interpreter
-    let builder = std::thread::Builder::new().stack_size(8 * 1024 * 1024); // 8 MB
+    // Spawn with a larger stack so the interpreter's own recursion guard
+    // (MAX_CALL_DEPTH) fires before the Rust stack overruns — see
+    // INTERP_THREAD_STACK_BYTES.
+    let builder = std::thread::Builder::new().stack_size(INTERP_THREAD_STACK_BYTES);
     let handler = builder
         .spawn(move || {
             if let Err(e) = real_main() {
@@ -5891,17 +5909,25 @@ fn real_main() -> anyhow::Result<()> {
             // tallow.doctor.stdlib_scraper.v1) on stdout.
             let mut failures: Vec<String> = Vec::new();
 
+            // `--stdlib-scraper` is a MACHINE mode: its contract is that stdout carries the
+            // JSON report and nothing else — the same rule the capabilities and drift reports
+            // follow above. So the human PASS/FAIL chatter has to be suppressed in that mode,
+            // or a caller piping stdout into a JSON parser chokes on the first line.
+            let report_only = stdlib_scraper;
+
             // Check 1: tallow binary present
             let exe = std::env::current_exe().ok();
             let binary_ok = exe.as_ref().map(|p| p.exists()).unwrap_or(false);
             let binary_detail = exe
                 .map(|p| p.display().to_string())
                 .unwrap_or_else(|| "unknown".to_string());
-            println!(
-                "[{}] tallow binary present ({})",
-                if binary_ok { "PASS" } else { "FAIL" },
-                binary_detail
-            );
+            if !report_only {
+                println!(
+                    "[{}] tallow binary present ({})",
+                    if binary_ok { "PASS" } else { "FAIL" },
+                    binary_detail
+                );
+            }
             if !binary_ok {
                 failures.push("tallow binary present".to_string());
             }
@@ -5911,10 +5937,12 @@ fn real_main() -> anyhow::Result<()> {
             let self_ok = tallow::stdlib::transfer_net::dispatch("generate_code", vec![])
                 .map(|r| r.is_ok())
                 .unwrap_or(false);
-            println!(
-                "[{}] doctor self (stdlib dispatch reachable)",
-                if self_ok { "PASS" } else { "FAIL" }
-            );
+            if !report_only {
+                println!(
+                    "[{}] doctor self (stdlib dispatch reachable)",
+                    if self_ok { "PASS" } else { "FAIL" }
+                );
+            }
             if !self_ok {
                 failures.push("doctor self (stdlib dispatch)".to_string());
             }
@@ -5922,10 +5950,12 @@ fn real_main() -> anyhow::Result<()> {
             // Check 3: cargo-ok — the tallow crate resolves (cargo metadata,
             // no build).
             let cargo_ok = cargo_metadata_ok();
-            println!(
-                "[{}] cargo-ok (cargo metadata --no-deps)",
-                if cargo_ok { "PASS" } else { "FAIL" }
-            );
+            if !report_only {
+                println!(
+                    "[{}] cargo-ok (cargo metadata --no-deps)",
+                    if cargo_ok { "PASS" } else { "FAIL" }
+                );
+            }
             if !cargo_ok {
                 failures.push("cargo-ok".to_string());
             }
@@ -5973,12 +6003,14 @@ fn real_main() -> anyhow::Result<()> {
             }
             let surface_fail = surfaces.iter().filter(|s| s["status"] == "fail").count();
             let total = surfaces.len();
-            println!(
-                "[{}] stdlib-scraper surfaces ({}/{} pass)",
-                if surface_fail == 0 { "PASS" } else { "FAIL" },
-                total - surface_fail,
-                total
-            );
+            if !report_only {
+                println!(
+                    "[{}] stdlib-scraper surfaces ({}/{} pass)",
+                    if surface_fail == 0 { "PASS" } else { "FAIL" },
+                    total - surface_fail,
+                    total
+                );
+            }
             if surface_fail > 0 {
                 failures.push(format!(
                     "stdlib-scraper surfaces ({} failing)",
@@ -6009,7 +6041,10 @@ fn real_main() -> anyhow::Result<()> {
                 );
                 std::process::exit(exit_codes::IO_ERROR);
             }
-            println!("\nall checks passed.");
+            // Machine mode must not append prose to the JSON it just emitted.
+            if !report_only {
+                println!("\nall checks passed.");
+            }
             return Ok(());
         }
         Command::ValidateFile { ref file } => {
@@ -14495,6 +14530,13 @@ fn format_type_expr(ty: &tallow::ast::TypeExpr) -> String {
         TypeExprKind::Boxed(inner) => format!("Box<{}>", format_type_expr(inner)),
         TypeExprKind::ImplTrait(name) => format!("impl {name}"),
         TypeExprKind::DynTrait(name) => format!("dyn {name}"),
+        TypeExprKind::AnonRecord(fields) => {
+            let parts: Vec<String> = fields
+                .iter()
+                .map(|(n, t)| format!("{n}: {}", format_type_expr(t)))
+                .collect();
+            format!("{{{}}}", parts.join(", "))
+        }
     }
 }
 

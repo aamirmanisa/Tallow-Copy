@@ -2,10 +2,71 @@
 //!
 //! Tests: compare_price, detect_anomaly, load_retailer_config,
 //!        scrape_deals_page, price_check, to_jsonl, to_jsonl_alert
+//!
+//! The `teststore` retailer config points at a loopback fixture server
+//! (http://127.0.0.1:18923/tallow_test_deals.html). This file starts that
+//! fixture itself so the suite is self-contained and offline-safe.
+
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::Once;
 
 use tallow::interp::Interpreter;
 use tallow::lexer;
 use tallow::parser;
+
+// ── Loopback fixture server for the `teststore` retailer ────────────────────
+//
+// teststore.json (read-only) pins `deals_page_url` to
+// http://127.0.0.1:18923/tallow_test_deals.html, so the fixture must live on
+// that exact port. The HTML below matches the selectors in teststore.json:
+// `article` products with an `h2` title, a `.price`, and a `.was-price`.
+
+static FIXTURE_SERVER: Once = Once::new();
+
+const FIXTURE_HTML: &str = r#"<!DOCTYPE html>
+<html><head><title>tallow test deals</title></head><body>
+<article class="deal-card">
+<h2>Victoria's Secret panties</h2>
+<span class="price">$4.00</span>
+<span class="was-price">$140.00</span>
+</article>
+<article class="deal-card">
+<h2>Sample Headphones</h2>
+<span class="price">$299.00</span>
+<span class="was-price">$520.00</span>
+</article>
+</body></html>"#;
+
+/// Start the loopback deals fixture server on 127.0.0.1:18923 (once per test
+/// binary). If the port is already bound, assume an external fixture server is
+/// running and proceed without one of our own.
+fn ensure_deals_fixture_server() {
+    FIXTURE_SERVER.call_once(|| {
+        let listener = match TcpListener::bind("127.0.0.1:18923") {
+            Ok(listener) => listener,
+            Err(_) => return, // external fixture already serving the port
+        };
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                std::thread::spawn(move || serve_fixture_request(&mut stream));
+            }
+        });
+    });
+}
+
+fn serve_fixture_request(stream: &mut TcpStream) {
+    let mut buf = [0u8; 4096];
+    let _ = stream.read(&mut buf);
+    let body = FIXTURE_HTML.as_bytes();
+    let response = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    let _ = stream.write_all(response.as_bytes());
+    let _ = stream.write_all(body);
+}
 
 fn run(source: &str) -> Result<tallow::interp::Value, tallow::interp::RuntimeError> {
     let (tokens, lex_errors) = lexer::tokenize(source);
@@ -127,6 +188,7 @@ fn deals_load_retailer_config_amazon() {
 fn deals_scrape_deals_page_teststore() {
     // scrape_deals_page now uses regex-based HTML tag matching.
     // The teststore fixture has 2 <article class="deal-card"> products.
+    ensure_deals_fixture_server();
     let (_, output) = run_output(
         r#"fn main() {
             let products = deals.scrape_deals_page("teststore")
@@ -149,6 +211,7 @@ fn deals_scrape_deals_page_teststore() {
 
 #[test]
 fn deals_price_check_teststore() {
+    ensure_deals_fixture_server();
     let (_, output) = run_output(
         r#"fn main() {
             let pp = deals.price_check("http://127.0.0.1:18923/tallow_test_deals.html", "teststore")
@@ -318,10 +381,28 @@ fn deals_dispatch_method_returns_none() {
 
 // ── 9. End-to-end pipeline ──────────────────────────────────────────────────
 
+/// Remove only the price-history files owned by `retailer` (files are named
+/// `artifacts/deals/price_history/{retailer}_{sku}.jsonl`). Never wipe the
+/// whole shared directory: tests in this binary run in parallel and would
+/// clobber each other's history mid-run.
+fn clean_price_history_for(retailer: &str) {
+    let prefix = format!("{retailer}_");
+    if let Ok(entries) = std::fs::read_dir("artifacts/deals/price_history") {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with(&prefix) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
 #[test]
 fn e2e_dealhunter_pipeline() {
-    // Clean history for fresh run
-    let _ = std::fs::remove_dir_all("artifacts/deals/price_history");
+    // Clean only this test's own history (retailer namespace "e2epipeline")
+    // so parallel tests in this binary are not disturbed.
+    clean_price_history_for("e2epipeline");
+    ensure_deals_fixture_server();
 
     let source = r#"fn main() {
     var deal_count = 0
@@ -337,8 +418,8 @@ fn e2e_dealhunter_pipeline() {
         let was_price = product["was_price"]
         
         let sku = title
-        let _ = deals.price_history_add("teststore", sku, price, was_price, "")
-        let anomaly = deals.detect_anomaly_zscore(price, "teststore", sku, 2.0)
+        let _ = deals.price_history_add("e2epipeline", sku, price, was_price, "")
+        let anomaly = deals.detect_anomaly_zscore(price, "e2epipeline", sku, 2.0)
         let error_check = deals.detect_price_error(price, was_price, was_price)
         
         print(title)
@@ -381,8 +462,10 @@ fn e2e_dealhunter_pipeline() {
 fn p5_full_five_phase_pipeline() {
     use std::io::Write;
 
-    // Clean history
-    let _ = std::fs::remove_dir_all("artifacts/deals/price_history");
+    // Clean only this test's own history (retailer namespace "p5pipeline")
+    // so parallel tests in this binary are not disturbed.
+    clean_price_history_for("p5pipeline");
+    ensure_deals_fixture_server();
 
     let source = r#"fn main() {
     // ── Phase 1: Extraction ──────────────────────────────────────────
@@ -407,10 +490,10 @@ fn p5_full_five_phase_pipeline() {
 
         // ── Phase 2: Intelligence ────────────────────────────────────
         // Add to price history
-        let _ = deals.price_history_add("teststore", safe_sku, price, was_price, "http://fixture")
+        let _ = deals.price_history_add("p5pipeline", safe_sku, price, was_price, "http://fixture")
 
         // Run anomaly detection
-        let anomaly = deals.detect_anomaly_zscore(price, "teststore", safe_sku, 2.0)
+        let anomaly = deals.detect_anomaly_zscore(price, "p5pipeline", safe_sku, 2.0)
         let is_anomaly = anomaly["is_anomaly"]
         print("anomaly:" + is_anomaly.to_string())
 
@@ -431,14 +514,18 @@ fn p5_full_five_phase_pipeline() {
         print("browser:" + browser["status"])
 
         // ── Phase 4: Scale-out ─────────────────────────────────────
-        let pool = deals.ip_pool_scrape("teststore", "http://example.com")
-        print("pool:" + pool["status"])
+        // These functions now perform REAL fetches against the loopback
+        // fixture (no more contract_stub fakes): ip_pool_scrape and
+        // stealth_scrape return the product arrays they extracted, and
+        // cluster_scrape returns its cluster report.
+        let pool = deals.ip_pool_scrape("teststore", "http://127.0.0.1:18923/tallow_test_deals.html")
+        print("pool:" + pool.len().to_string())
 
-        let cluster = deals.cluster_scrape("_", 3)
-        print("cluster:" + cluster["status"])
+        let cluster = deals.cluster_scrape(["teststore"], 3)
+        print("cluster:" + cluster["cluster_status"])
 
-        let stealth = deals.stealth_scrape("http://example.com", "teststore")
-        print("stealth:" + stealth["status"])
+        let stealth = deals.stealth_scrape("http://127.0.0.1:18923/tallow_test_deals.html", "teststore")
+        print("stealth:" + stealth.len().to_string())
 
         // ── Phase 5: AI Classifier ──────────────────────────────────
         let quality = deals.score_deal_quality(discount_pct, is_anomaly, confidence, "stable")
@@ -497,13 +584,17 @@ fn p5_full_five_phase_pipeline() {
     assert!(output.iter().any(|l| l.starts_with("browser:")),
         "Phase 3: browser contract should return");
 
-    // Verify Phase 4: scale-out contracts
-    assert!(output.iter().any(|l| l == "pool:contract_stub"),
-        "Phase 4: IP pool contract should return stub");
-    assert!(output.iter().any(|l| l == "cluster:contract_stub"),
-        "Phase 4: cluster contract should return stub");
-    assert!(output.iter().any(|l| l == "stealth:contract_stub"),
-        "Phase 4: stealth contract should return stub");
+    // Verify Phase 4: scale-out contracts perform REAL fetches against the
+    // loopback fixture and return honest results (no more contract_stub):
+    //   ip_pool_scrape  -> product array (2 fixture products)
+    //   cluster_scrape  -> cluster report with cluster_status "completed"
+    //   stealth_scrape  -> product array (2 fixture products)
+    assert!(output.iter().any(|l| l == "pool:2"),
+        "Phase 4: IP pool scrape should return 2 products from fixture");
+    assert!(output.iter().any(|l| l == "cluster:completed"),
+        "Phase 4: cluster scrape should report completed");
+    assert!(output.iter().any(|l| l == "stealth:2"),
+        "Phase 4: stealth scrape should return 2 products from fixture");
 
     // Verify Phase 5: quality + category + headline + urgency
     assert!(output.iter().any(|l| l.starts_with("quality:")),

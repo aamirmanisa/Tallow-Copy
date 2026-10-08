@@ -14,18 +14,11 @@
 //! `ai_extract` — no duplication.
 
 use crate::browser::ai_extract::SchemaExtractor;
+use crate::browser::llm_extract::LlmExtractor;
 use crate::browser::page::Page;
 use crate::browser::structured_data::StructuredDataExtractor;
 use serde_json::Value;
 use std::collections::HashMap;
-
-// `llm_extract` is not registered in `mod.rs`; include it here as a private
-// submodule so it is compiled and reachable for the LLM fallback tier. This
-// keeps all changes inside owned files (no mod.rs edits). `#[path]` points at
-// the sibling source file since the crate tree has no `smart_extract/` dir.
-#[path = "llm_extract.rs"]
-mod llm_extract;
-use self::llm_extract::LlmExtractor;
 
 /// Unified product data with provenance.
 #[derive(Debug, Clone)]
@@ -123,8 +116,15 @@ pub struct SmartExtractor {
 
 impl Default for SmartExtractor {
     fn default() -> Self {
+        // Schema-first extraction is default-ON (the 1000x lever: one LLM
+        // schema per domain+page-type, then CSS-speed extraction). Disable
+        // with TALLOW_LLM_EXTRACT=0. When Ollama is unreachable the LLM tier
+        // degrades gracefully to ExtractedProduct::failed(), same as before.
+        let llm_on = std::env::var("TALLOW_LLM_EXTRACT")
+            .map(|v| v != "0" && !v.eq_ignore_ascii_case("false"))
+            .unwrap_or(true);
         Self {
-            enable_llm_fallback: false,
+            enable_llm_fallback: llm_on,
             ollama_url: "http://localhost:11434".to_string(),
             model: "llama3.2".to_string(),
             cache_dir: ".tallow-schemas".to_string(),

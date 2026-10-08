@@ -79,7 +79,7 @@ pub struct ConsistentFingerprint {
 /// Windows + Chrome + Intel integrated GPU.
 pub const WINDOWS_CHROME_INTEL: ConsistentFingerprint = ConsistentFingerprint {
     name: "Windows Chrome Intel",
-    user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36",
+    user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36",
     platform: "Win32",
     vendor: "Google Inc.",
     webgl_vendor: "Google Inc. (Intel)",
@@ -94,7 +94,7 @@ pub const WINDOWS_CHROME_INTEL: ConsistentFingerprint = ConsistentFingerprint {
 /// Windows + Chrome + NVIDIA dedicated GPU.
 pub const WINDOWS_CHROME_NVIDIA: ConsistentFingerprint = ConsistentFingerprint {
     name: "Windows Chrome NVIDIA",
-    user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36",
+    user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36",
     platform: "Win32",
     vendor: "Google Inc.",
     webgl_vendor: "Google Inc. (NVIDIA)",
@@ -109,7 +109,7 @@ pub const WINDOWS_CHROME_NVIDIA: ConsistentFingerprint = ConsistentFingerprint {
 /// macOS + Chrome + Apple Silicon GPU.
 pub const MAC_CHROME_APPLE: ConsistentFingerprint = ConsistentFingerprint {
     name: "Mac Chrome Apple GPU",
-    user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36",
+    user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36",
     platform: "MacIntel",
     vendor: "Google Inc.",
     webgl_vendor: "Google Inc. (Apple)",
@@ -124,7 +124,7 @@ pub const MAC_CHROME_APPLE: ConsistentFingerprint = ConsistentFingerprint {
 /// Linux + Chrome + Mesa/Intel GPU.
 pub const LINUX_CHROME_MESA: ConsistentFingerprint = ConsistentFingerprint {
     name: "Linux Chrome Mesa",
-    user_agent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36",
+    user_agent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36",
     platform: "Linux x86_64",
     vendor: "Google Inc.",
     webgl_vendor: "Google Inc. (Intel)",
@@ -1119,7 +1119,7 @@ mod tests {
     fn auto_fix_makes_profile_pass_validation() {
         // Build a maximally broken profile
         let mut p = StealthProfile {
-            user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36".to_string(),
+            user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36".to_string(),
             platform: "MacIntel".to_string(),         // Wrong for Windows UA
             vendor: "Google Inc.".to_string(),
             languages: vec!["en-US".to_string()],

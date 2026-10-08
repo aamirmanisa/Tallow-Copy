@@ -170,8 +170,15 @@ pub async fn job_submit(script_path: &str) -> anyhow::Result<()> {
             job["status"].as_str().unwrap_or("unknown")
         );
     } else {
+        let status = resp.status();
         let error = resp.text().await.unwrap_or_default();
-        anyhow::bail!("Failed to submit job: {}", error);
+        if status == reqwest::StatusCode::UNPROCESSABLE_ENTITY {
+            // The daemon rejected the job at submit time (honest contract).
+            // Surface its reason verbatim so the user knows the job was never
+            // queued.
+            anyhow::bail!("Job rejected at submit time (HTTP 422): {}", error.trim());
+        }
+        anyhow::bail!("Failed to submit job (HTTP {}): {}", status, error.trim());
     }
     Ok(())
 }

@@ -668,17 +668,18 @@ mod tests {
         ]);
         let result = dispatch("mesh", vec![config_map]);
         assert!(result.is_some(), "sync.mesh should be routable");
-        // mesh() is a pure computation — it should succeed with a MeshConfig struct
-        let val = result.unwrap().unwrap();
-        match val {
-            Value::Struct { name, fields } => {
-                assert_eq!(name, "MeshConfig");
-                let dc = fields.iter().find(|(k,_)| k == "device_count")
-                    .map(|(_, v)| matches!(v, Value::Int(2)));
-                assert!(dc.unwrap_or(false), "mesh with 2 devices should have device_count=2");
-            }
-            _ => panic!("expected MeshConfig struct"),
-        }
+        // FIX16: the previous assertion expected an Ok(MeshConfig) with a
+        // `device_count` field — that described removed fake behavior.
+        // sync.mesh is daemon-backed: it POSTs /sync/mesh to the tallow daemon
+        // and wraps the daemon's JSON response. With no daemon running (the
+        // test environment), the honest result is a clear Err, exactly like
+        // sync.bidirectional above.
+        let err = result.unwrap().unwrap_err();
+        assert!(
+            err.contains("daemon not running") || err.contains("Connection refused") || err.contains("127.0.0.1"),
+            "error should mention daemon connectivity: {}",
+            err
+        );
     }
 
     #[test]

@@ -1,0 +1,156 @@
+# CI Full — deep/long-running gates that ci.yml deliberately does not run
+#
+# ci.yml (PR/push) covers: cargo check --all-targets, cargo test --lib (all),
+# clippy, fmt, audit, deny. It does NOT cover:
+#   * module-filtered lib tests (interp/browser/vault/jobs/stdlib-provenance/
+#     stdlib-entity) — isolating one subsystem keeps a deep run debuggable and
+#     bounds memory/stack for recursive interp tests
+#   * the new bin test module `capabilities_report_tests` (doctor --capabilities
+#     classifier, src/main.rs:15515) — bin tests need `cargo test --bin tallow`
+#   * the tallow-net crate tests (`cargo test -p tallow-net`)
+#   * the Python unittest suites in tests/test_*.py (15 modules)
+#   * the Phase 1 smoke ladder against a real debug binary
+#
+# RUNTIME EXPECTATIONS (why this is NOT wired to pull_request):
+#   * rust-deep-tests: compiling the full lib + the ~458 MB debug `tallow` binary
+#     on ubuntu-latest takes on the order of 30-60 min; interp and browser
+#     filter suites are the long poles and add tens of minutes. Cold run:
+#     60-180+ min. Nightly cron + manual dispatch only.
+#   * python-gates / smoke-ladder: each needs the debug binary present
+#     (test_examples.py / test_tl_script_inventory.py skip when it is absent;
+#     the smoke ladder FAILS without it), so they `needs: rust-deep-tests` and
+#     reuse the rust-cache-warmed target dir. The ladder itself runs
+#     `cargo check` + two non-live browser integration tests + binary checks:
+#     ~5-15 min warm, 30-90+ min cold.
+#   * ci.yml also sets RUSTFLAGS=-D warnings while the known-good local
+#     `cargo check` emits warnings (CAP10 2026-09-05 finding #6); this workflow
+#     does not repeat -D warnings so these long gates measure behavior, not the
+#     pre-existing warning baseline. Reconcile -D warnings separately in ci.yml.
+#
+# Python-gate scope note (canonical command check 2026-09-05): the repo's
+# canonical python gate runner is `scripts/tallow_production_ci_gates.py`
+# (wired to PRs by .github/workflows/tallow-production-ci-gates.yml), which
+# gates the phase2 builder/runner and phase9 compliance modules individually.
+# This workflow therefore runs the remaining tests/test_*.py modules (the
+# phase2/phase9 exclusions the repo uses) via `python3 -B -m unittest`.
+
+name: CI Full (deep gates, nightly + manual)
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 6 * * *" # nightly UTC — long-running; never on PR
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-full-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_MIN_STACK: "268435456" # recursive interpreter tests need a big stack
+  TALLOW_RUN_BROWSER_LIVE_TESTS: "0" # non-live proof only (repo default)
+
+jobs:
+  rust-deep-tests:
+    name: Rust deep module filters + bin + tallow-net
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # One cargo invocation per filter so a failure is attributable to its
+      # subsystem instead of a combined run. Same coverage as ci.yml's full
+      # `cargo test --lib`, split for debuggability of the deep suites.
+      - name: "lib tests: interp::"
+        run: 'cargo test --locked --lib interp::'
+        timeout-minutes: 90
+      - name: "lib tests: browser::"
+        run: 'cargo test --locked --lib browser::'
+        timeout-minutes: 90
+      - name: "lib tests: vault::"
+        run: 'cargo test --locked --lib vault::'
+        timeout-minutes: 30
+      - name: "lib tests: jobs::"
+        run: 'cargo test --locked --lib jobs::'
+        timeout-minutes: 30
+      - name: "lib tests: stdlib::provenance::"
+        run: 'cargo test --locked --lib stdlib::provenance::'
+        timeout-minutes: 30
+      - name: "lib tests: stdlib::entity::"
+        run: 'cargo test --locked --lib stdlib::entity::'
+        timeout-minutes: 30
+      - name: "bin tests: capabilities_report_tests (doctor --capabilities classifier)"
+        run: 'cargo test --locked --bin tallow capabilities_report_tests'
+        timeout-minutes: 30
+      - name: "crate tests: tallow-net"
+        run: cargo test --locked -p tallow-net
+        timeout-minutes: 45
+      # Leave a built debug binary in the rust cache for the python-gates and
+      # smoke-ladder jobs (they need target/debug/tallow to exist).
+      - name: build debug tallow binary (cache seed for downstream jobs)
+        run: cargo build --locked --bin tallow
+        timeout-minutes: 90
+
+  python-gates:
+    name: Python unittest gates (phase2/phase9 excluded — see header)
+    runs-on: ubuntu-latest
+    needs: rust-deep-tests
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # Binary must exist or test_examples/test_tl_script_inventory skip
+      # silently (their own guard: tests/test_examples.py:87-88). Rust-cache
+      # makes this a no-op when rust-deep-tests ran first.
+      - name: ensure debug tallow binary present
+        run: cargo build --locked --bin tallow
+        timeout-minutes: 90
+      - name: Python version
+        run: python3 --version
+      # Explicit per-module list (unittest discover cannot exclude patterns).
+      # Excluded (the canonical gate runner owns them): test_phase2_request_plan_builder,
+      # test_phase2_request_plan_runner, test_phase2_stdlib_surface_manifest,
+      # test_phase9_compliance_gate — see header note.
+      - name: run python gate modules (phase2/phase9 excluded)
+        run: |
+          set -e
+          for mod in \
+            tests.test_docs_truth_maintenance \
+            tests.test_error_taxonomy \
+            tests.test_examples \
+            tests.test_generated_public_source_package \
+            tests.test_phase5_extraction_rows \
+            tests.test_phase6_queue_scheduler \
+            tests.test_phase7_artifacts_replay \
+            tests.test_phase10_benchmark_protocol \
+            tests.test_research_package_init \
+            tests.test_tallow_production_ci_gates \
+            tests.test_tl_script_inventory ; do
+            echo "== $mod =="
+            python3 -B -m unittest "$mod" -v
+          done
+
+  smoke-ladder:
+    name: Phase 1 smoke ladder (debug binary)
+    runs-on: ubuntu-latest
+    needs: rust-deep-tests
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: ensure debug tallow binary present
+        run: cargo build --locked --bin tallow
+        timeout-minutes: 90
+      # --skip-build: the ladder's own cargo-build rung has a 600s timeout that
+      # is too tight for a cold CI build; we build in the step above instead.
+      # Ladder still runs `cargo check` + two non-live browser integration
+      # tests (browser_codegen_integration::codegen_emits_fetch_declaration,
+      # browser_flow_runtime_integration --test-threads=1) + binary checks.
+      - name: smoke ladder (--skip-build)
+        run: python3 scripts/phase1_smoke_ladder.py --skip-build

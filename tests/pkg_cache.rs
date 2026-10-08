@@ -133,14 +133,43 @@ fn test_link_all_from_lockfile() {
 
 #[test]
 fn test_cache_default_location() {
-    // Just verify default_location doesn't panic and returns a reasonable path
+    // The store lives under the home directory (see the doc comment on `default_location`), at
+    // `~/.tallow/store/v1`, sharded by the first two characters of the content hash.
+    //
+    // This test previously asserted the path contained "cache" and "packages", i.e. a
+    // `~/.cache/tallow/packages` layout that `default_location` has never produced — so it failed
+    // against a perfectly good cache. Assert the layout the implementation actually documents.
     let cache = GlobalCache::default_location();
-    let path = cache.cache_path("deadbeef00112233deadbeef00112233deadbeef00112233deadbeef00112233");
+    let hash = "deadbeef00112233deadbeef00112233deadbeef00112233deadbeef00112233";
+    let path = cache.cache_path(hash);
     let path_str = path.to_string_lossy();
-    assert!(path_str.contains("tallow"));
-    assert!(path_str.contains("cache"));
-    assert!(path_str.contains("packages"));
-    assert!(path_str.contains("de")); // 2-char prefix shard
+
+    assert!(
+        path_str.contains("tallow"),
+        "store should live under tallow: {path_str}"
+    );
+    assert!(
+        path_str.contains("store"),
+        "store root should be named 'store': {path_str}"
+    );
+    assert!(
+        path_str.contains("v1"),
+        "store root should be versioned 'v1': {path_str}"
+    );
+
+    // Content-addressed: the file name IS the hash, under a 2-character shard directory.
+    assert_eq!(
+        path.file_name().map(|f| f.to_string_lossy().into_owned()),
+        Some(hash.to_string()),
+        "the store entry should be named for its content hash: {path_str}"
+    );
+    assert_eq!(
+        path.parent()
+            .and_then(|p| p.file_name())
+            .map(|f| f.to_string_lossy().into_owned()),
+        Some("de".to_string()),
+        "the entry should be sharded by the first two hash characters: {path_str}"
+    );
 }
 
 #[test]

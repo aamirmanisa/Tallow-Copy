@@ -1,5 +1,11 @@
 // tallow.db — Database connections
 //
+// REGISTERED (FIX13, 2026-08-27): src/stdlib/db.rs is now a registered
+// dispatch module. db.connect / db.open / db.memory continue to be served by
+// the interpreter's inline handlers (they open real SQLite connections);
+// db.sqlite / db.sqlite_memory return an honest "db bridge requires interp
+// support" error until interp.rs exposes a DbConn accessor/constructor.
+//
 // Unified interface for PostgreSQL, SQLite, and Redis.
 // All write operations require can_store in agent context.
 
