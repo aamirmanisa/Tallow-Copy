@@ -95,6 +95,12 @@ rayon = "1.10"
 memchr = "2"
 urlencoding = "2"
 csv = "1.3"
+# FIX13: stdlib registration — heston.rs (Heston characteristic function) and
+# spotify.rs (APK modding pipeline) were honest-marked in FIX12 because these
+# crates were missing. Both versions already exist in Cargo.lock as transitive
+# deps; promoting them to direct deps resolves at the locked versions.
+num_complex = { version = "0.4", package = "num-complex" }
+walkdir = "2"
 
 # Optional storage adapters (feature-gated, default OFF — see [features]):
 #   parquet-storage -> real Arrow/Parquet columnar `ParquetBackend`
@@ -124,9 +130,10 @@ kuznyechik = "0.8"
 # Block cipher modes
 cbc = "0.1"
 fast_rsync = "0.2.0"
-io-uring = { version = "0.7", optional = true }
 libc = "0.2"
 tallow-net = { path = "crates/tallow-net", default-features = false, features = ["onion"] }
+# The single copy engine: file primitive (sparse + mtime) and job plan/execute.
+tallow-copy-engine = { path = "crates/tallow-copy-engine" }
 # tallow-daemon is a workspace member (binary crate, not a library dependency)
 mimalloc = { version = "0.1", default-features = false }
 simd-json = "0.14"
@@ -242,8 +249,19 @@ windows-sys = { version = "0.59", features = ["Win32_Storage_FileSystem", "Win32
 [target.'cfg(unix)'.dependencies]
 xattr = "1.4"
 
+# `io-uring` issues Linux syscalls directly and has no cross-platform fallback, so it is
+# gated to Linux rather than declared globally: enabling `io-uring-backend` on a
+# Windows/macOS target then simply has no effect instead of breaking the build.
+[target.'cfg(target_os = "linux")'.dependencies]
+io-uring = { version = "0.7", optional = true }
+
 [dev-dependencies]
 insta = "1"
+criterion = { version = "0.5", default-features = false }
+
+[[bench]]
+name = "reliability_bench"
+harness = false
 
 [profile.release]
 opt-level = 3
@@ -266,4 +284,6 @@ members = [
     "crates/tallow-net",
     "crates/tallow-protocol",
     "crates/tallow-daemon",
+    "crates/tallow-reader",
+    "crates/tallow-copy-engine",
 ]

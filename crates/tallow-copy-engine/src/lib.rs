@@ -1,0 +1,1675 @@
+use std::collections::HashMap;
+use std::fs;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
+use std::thread;
+use std::time::SystemTime;
+
+use filetime::FileTime;
+
+pub const DEFAULT_BUFFER_SIZE_BYTES: usize = 1024 * 1024;
+pub const MIN_BUFFER_SIZE_BYTES: usize = 4096;
+
+/// Copy one file, preserving sparse layout and the source modification time.
+///
+/// This is the single policy-free file primitive for the Tallow copy surface: the
+/// stdlib's `transfer.fast_copy` / `fast_copy_dir` and the CLI call through it, so
+/// sparse handling and mtime preservation live in exactly one place. Parent
+/// directories are NOT created — callers that need that must do it first.
+pub fn copy_file(src: &Path, dst: &Path) -> std::io::Result<u64> {
+    let meta = fs::metadata(src)?;
+    // Default to the kernel path: on Linux `fs::copy` uses copy_file_range, which both
+    // preserves holes AND reflinks on btrfs/XFS (1 GiB in ~5 ms). Never pre-empt it with a
+    // hand-rolled sparse copy — that was measured hundreds of times slower for no gain.
+    let written = fs::copy(src, dst)?;
+    preserve_mtime(&meta, dst);
+
+    // ...but the kernel path does NOT preserve holes on every filesystem. Measured: on NTFS
+    // via ntfs-3g a 64 MiB file holding 4 KiB of data came out fully materialised to 64 MiB.
+    // So verify the outcome and only pay for a redo when it actually went wrong: the source
+    // must be genuinely sparse AND the destination materially larger on disk.
+    #[cfg(unix)]
+    {
+        if is_sparse(&meta) {
+            if let Ok(dst_meta) = fs::metadata(dst) {
+                if allocation(&dst_meta) > allocation(&meta).saturating_mul(2) + 4096 {
+                    if let Ok(n) = sparse_copy_extents(src, dst) {
+                        preserve_mtime(&meta, dst);
+                        return Ok(n);
+                    }
+                }
+            }
+        }
+    }
+    Ok(written)
+}
+
+/// Bytes actually allocated on disk.
+#[cfg(unix)]
+fn allocation(meta: &fs::Metadata) -> u64 {
+    use std::os::unix::fs::MetadataExt as _;
+    meta.blocks().saturating_mul(512)
+}
+
+/// Allocation smaller than logical size means the source has holes.
+#[cfg(unix)]
+fn is_sparse(meta: &fs::Metadata) -> bool {
+    meta.is_file() && allocation(meta) < meta.len()
+}
+
+/// Copy only the regions of `src` that hold data, leaving the gaps as real holes.
+///
+/// Returns a byte count, or an error so the caller can keep the plain copy it already made.
+///
+/// The kernel extent map (SEEK_DATA/SEEK_HOLE) is preferred, but it is NOT trustworthy on
+/// every filesystem: ntfs-3g answers "offset 0 to EOF is all data" for a 64 MiB file that
+/// holds 4 KiB, which would just redo the whole materialising copy. So the map is checked
+/// against how much the filesystem says is actually allocated, and if it disagrees the
+/// extents are rebuilt by scanning for zero runs instead.
+#[cfg(unix)]
+fn sparse_copy_extents(src: &Path, dst: &Path) -> std::io::Result<u64> {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    use std::os::unix::fs::FileExt as _;
+    use std::os::unix::io::AsRawFd as _;
+
+    const BUF: usize = 1024 * 1024;
+    /// A zero run at least this long is written as a hole rather than as data.
+    const MIN_HOLE: u64 = 4096;
+    /// How far the kernel's claimed data may exceed the allocated size before we distrust it.
+    const SLACK: u64 = 1 << 20;
+
+    let mut input = fs::File::open(src)?;
+    let meta = input.metadata()?;
+    let total = meta.len();
+    let fd = input.as_raw_fd();
+    if total == 0 {
+        return Ok(0);
+    }
+
+    // 1. Ask the kernel where the data is.
+    let mut extents: Vec<(u64, u64)> = Vec::new();
+    let mut pos: u64 = 0;
+    while pos < total {
+        // SAFETY: plain lseek on an fd we own; negative means "no further data".
+        let data = unsafe { libc::lseek(fd, pos as libc::off_t, libc::SEEK_DATA) };
+        if data < 0 {
+            break;
+        }
+        let data = data as u64;
+        let hole = unsafe { libc::lseek(fd, data as libc::off_t, libc::SEEK_HOLE) };
+        let end = if hole < 0 { total } else { (hole as u64).min(total) };
+        if end <= data {
+            break;
+        }
+        extents.push((data, end));
+        pos = end;
+        if extents.len() > 4_000_000 {
+            break; // sanity bound
+        }
+    }
+
+    // 2. Distrust it when it claims far more data than is allocated.
+    let claimed: u64 = extents.iter().map(|(s, e)| e - s).sum();
+    if claimed > allocation(&meta).saturating_add(SLACK) {
+        // 3. Rebuild the map from actual content: emit every maximal non-zero region.
+        extents.clear();
+        input.seek(SeekFrom::Start(0))?;
+        let mut buf = vec![0u8; BUF];
+        let mut file_off: u64 = 0;
+        let mut run_start: Option<u64> = None;
+        loop {
+            let n = input.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            let mut i = 0usize;
+            while i < n {
+                if buf[i] == 0 {
+                    let zstart = file_off + i as u64;
+                    let mut j = i;
+                    while j < n && buf[j] == 0 {
+                        j += 1;
+                    }
+                    if (j - i) as u64 >= MIN_HOLE {
+                        if let Some(s) = run_start.take() {
+                            extents.push((s, zstart));
+                        }
+                    }
+                    i = j;
+                } else {
+                    if run_start.is_none() {
+                        run_start = Some(file_off + i as u64);
+                    }
+                    i += 1;
+                }
+            }
+            file_off += n as u64;
+        }
+        if let Some(s) = run_start {
+            extents.push((s, total));
+        }
+    }
+
+    // 4. Write the data regions; the gaps stay holes because the length is set first.
+    let mut output = fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(dst)?;
+    output.set_len(total)?;
+    let mut buf = vec![0u8; BUF];
+    for (start, end) in extents {
+        input.seek(SeekFrom::Start(start))?;
+        let mut off = start;
+        while off < end {
+            let want = BUF.min((end - off) as usize);
+            let n = input.read(&mut buf[..want])?;
+            if n == 0 {
+                break;
+            }
+            output.write_all_at(&buf[..n], off)?;
+            off += n as u64;
+        }
+    }
+    output.flush()?;
+    Ok(total)
+}
+
+
+/// Carry the source's modification time onto the destination.
+///
+/// Required for the size+mtime skip predicate in `copy` / `delta-sync` to reach a warm
+/// no-op: `fs::copy` does not carry mtime across, so a freshly written destination
+/// would otherwise always look "changed" and be recopied on every run.
+fn preserve_mtime(meta: &fs::Metadata, dst: &Path) {
+    if let Ok(mtime) = meta.modified() {
+        let _ = filetime::set_file_mtime(dst, FileTime::from_system_time(mtime));
+    }
+}
+
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum CopyMode {
+    Copy,
+    Mirror,
+    Sync,
+    Verify,
+    Resume,
+    DryRun,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum SkipPolicy {
+    SizeMtime,
+    SizeMtimeHash,
+    Hash,
+    Manifest,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum VerifyPolicy {
+    None,
+    /// Forward-looking: verify file size only (no hash). Not yet wired in verify_pair.
+    #[allow(dead_code)]
+    Size,
+    /// Forward-looking: verify a sampled hash of file chunks. Not yet wired.
+    #[allow(dead_code)]
+    SampledHash,
+    FullHash,
+    ReadAfterWrite,
+    /// Forward-looking: verify against a pre-computed file manifest. Not yet wired.
+    #[allow(dead_code)]
+    Manifest,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum MetadataPolicy {
+    DataOnly,
+    Timestamps,
+    Attributes,
+    /// Forward-looking: preserve extended security attributes (SELinux, ACLs). Not yet wired.
+    #[allow(dead_code)]
+    Security,
+    /// Forward-looking: preserve file ownership (uid/gid). Not yet wired.
+    #[allow(dead_code)]
+    Owner,
+    All,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum LinkPolicy {
+    Skip,
+    /// Forward-looking: preserve symlinks as symlinks. Not yet wired in plan_file/plan_dir.
+    #[allow(dead_code)]
+    Preserve,
+    /// Forward-looking: follow symlinks to copy the target file. Not yet wired.
+    #[allow(dead_code)]
+    Follow,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ErrorPolicy {
+    BestEffort,
+    Strict,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CopyJob {
+    pub source: PathBuf,
+    pub destination: PathBuf,
+    pub mode: CopyMode,
+    pub skip: SkipPolicy,
+    pub verify: VerifyPolicy,
+    pub metadata: MetadataPolicy,
+    pub link_policy: LinkPolicy,
+    pub error_policy: ErrorPolicy,
+    pub threads: usize,
+    pub buffer_size_bytes: usize,
+    pub dry_run: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum CopyActionKind {
+    Copy,
+    Skip,
+    Verify,
+    Delete,
+    Mkdir,
+    Metadata,
+    Error,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CopyAction {
+    pub kind: CopyActionKind,
+    pub source: Option<PathBuf>,
+    pub destination: PathBuf,
+    pub relative_path: PathBuf,
+    pub bytes: u64,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CopyPlan {
+    pub job: CopyJob,
+    pub actions: Vec<CopyAction>,
+    pub total_files: u64,
+    pub total_bytes: u64,
+    pub skipped_files: u64,
+    pub delete_files: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum CopyErrorCategory {
+    Io,
+    VerifyMismatch,
+    InvalidInput,
+    Unsupported,
+    Cancelled,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CopyError {
+    pub category: CopyErrorCategory,
+    pub path: Option<PathBuf>,
+    pub message: String,
+    pub retryable: bool,
+    pub recommended_action: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Default)]
+pub struct CopyReport {
+    pub copied_files: u64,
+    pub skipped_files: u64,
+    pub verified_files: u64,
+    pub deleted_files: u64,
+    pub bytes_copied: u64,
+    pub worker_threads_used: usize,
+    pub errors: Vec<CopyError>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct CopyControl {
+    cancelled: Arc<AtomicBool>,
+}
+
+impl CopyControl {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum CopyProgressKind {
+    FileStarted,
+    BytesCopied,
+    FileFinished,
+    FileSkipped,
+    FileDeleted,
+    Error,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CopyProgressEvent {
+    pub kind: CopyProgressKind,
+    pub action_kind: CopyActionKind,
+    pub source: Option<PathBuf>,
+    pub destination: PathBuf,
+    pub relative_path: PathBuf,
+    pub bytes_done: u64,
+    pub bytes_total: u64,
+    pub aggregate_bytes_done: u64,
+    pub aggregate_bytes_total: u64,
+    pub files_done: u64,
+    pub files_total: u64,
+    pub error: Option<CopyError>,
+}
+
+impl CopyJob {
+    pub fn copy(source: impl Into<PathBuf>, destination: impl Into<PathBuf>) -> Self {
+        Self {
+            source: source.into(),
+            destination: destination.into(),
+            mode: CopyMode::Copy,
+            skip: SkipPolicy::SizeMtime,
+            verify: VerifyPolicy::None,
+            metadata: MetadataPolicy::DataOnly,
+            link_policy: LinkPolicy::Skip,
+            error_policy: ErrorPolicy::Strict,
+            threads: 1,
+            buffer_size_bytes: DEFAULT_BUFFER_SIZE_BYTES,
+            dry_run: false,
+        }
+    }
+}
+
+pub fn plan(job: CopyJob) -> Result<CopyPlan, CopyError> {
+    if !job.source.exists() {
+        return Err(invalid_input(
+            Some(job.source.clone()),
+            "source path does not exist",
+        ));
+    }
+
+    let mut actions = Vec::new();
+    let source_meta = fs::metadata(&job.source).map_err(|err| {
+        io_error(
+            Some(job.source.clone()),
+            format!("cannot stat source: {err}"),
+            true,
+        )
+    })?;
+
+    if source_meta.is_file() {
+        plan_file(
+            &job,
+            &job.source,
+            &job.destination,
+            Path::new(""),
+            source_meta,
+            &mut actions,
+        )?;
+    } else if source_meta.is_dir() {
+        plan_dir(
+            &job,
+            &job.source,
+            &job.destination,
+            Path::new(""),
+            &mut actions,
+        )?;
+        if matches!(job.mode, CopyMode::Mirror) {
+            plan_mirror_deletes(
+                &job.destination,
+                &job.source,
+                &job.destination,
+                &mut actions,
+            )?;
+        }
+    } else {
+        return Err(unsupported(
+            Some(job.source.clone()),
+            "source path is not a regular file or directory",
+        ));
+    }
+
+    let total_files = actions
+        .iter()
+        .filter(|action| matches!(action.kind, CopyActionKind::Copy | CopyActionKind::Verify))
+        .count() as u64;
+    let skipped_files = actions
+        .iter()
+        .filter(|action| matches!(action.kind, CopyActionKind::Skip))
+        .count() as u64;
+    let delete_files = actions
+        .iter()
+        .filter(|action| matches!(action.kind, CopyActionKind::Delete))
+        .count() as u64;
+    let total_bytes = actions
+        .iter()
+        .filter(|action| matches!(action.kind, CopyActionKind::Copy | CopyActionKind::Verify))
+        .map(|action| action.bytes)
+        .sum();
+
+    Ok(CopyPlan {
+        job,
+        actions,
+        total_files,
+        total_bytes,
+        skipped_files,
+        delete_files,
+    })
+}
+
+pub fn execute(plan: &CopyPlan) -> CopyReport {
+    execute_with_progress(plan, |_| {})
+}
+
+pub fn execute_with_progress<F>(plan: &CopyPlan, progress: F) -> CopyReport
+where
+    F: FnMut(CopyProgressEvent),
+{
+    execute_with_control(plan, &CopyControl::new(), progress)
+}
+
+pub fn execute_with_control<F>(
+    plan: &CopyPlan,
+    control: &CopyControl,
+    mut progress: F,
+) -> CopyReport
+where
+    F: FnMut(CopyProgressEvent),
+{
+    let dry_run = plan.job.dry_run || matches!(plan.job.mode, CopyMode::DryRun);
+    if should_parallel_copy(plan, dry_run) {
+        return execute_parallel_copy(plan, control, progress);
+    }
+
+    let mut report = CopyReport::default();
+    let mut files_done = 0_u64;
+    let mut aggregate_bytes_done = 0_u64;
+
+    for action in &plan.actions {
+        if control.is_cancelled() {
+            let error = cancelled_error(Some(action.destination.clone()));
+            progress(with_aggregate(
+                progress_event(
+                    CopyProgressKind::Error,
+                    action,
+                    0,
+                    files_done,
+                    plan.total_files,
+                    Some(error.clone()),
+                ),
+                aggregate_bytes_done,
+                plan.total_bytes,
+            ));
+            report.errors.push(error);
+            break;
+        }
+        match action.kind {
+            CopyActionKind::Copy => {
+                if dry_run {
+                    continue;
+                }
+                let Some(source) = &action.source else {
+                    let error = invalid_input(
+                        Some(action.destination.clone()),
+                        "copy action missing source",
+                    );
+                    progress(with_aggregate(
+                        progress_event(
+                            CopyProgressKind::Error,
+                            action,
+                            0,
+                            files_done,
+                            plan.total_files,
+                            Some(error.clone()),
+                        ),
+                        aggregate_bytes_done,
+                        plan.total_bytes,
+                    ));
+                    report.errors.push(error);
+                    continue;
+                };
+                progress(with_aggregate(
+                    progress_event(
+                        CopyProgressKind::FileStarted,
+                        action,
+                        0,
+                        files_done,
+                        plan.total_files,
+                        None,
+                    ),
+                    aggregate_bytes_done,
+                    plan.total_bytes,
+                ));
+                match copy_file_bounded_with_progress(
+                    source,
+                    &action.destination,
+                    action,
+                    files_done,
+                    plan.total_files,
+                    plan.job.buffer_size_bytes,
+                    &plan.job.metadata,
+                    &mut |event| {
+                        let bytes_done = aggregate_bytes_done.saturating_add(event.bytes_done);
+                        progress(with_aggregate(event, bytes_done, plan.total_bytes));
+                    },
+                    control,
+                ) {
+                    Ok(bytes) => {
+                        report.worker_threads_used = report.worker_threads_used.max(1);
+                        report.copied_files += 1;
+                        report.bytes_copied += bytes;
+                        aggregate_bytes_done = aggregate_bytes_done.saturating_add(bytes);
+                        files_done += 1;
+                        progress(with_aggregate(
+                            progress_event(
+                                CopyProgressKind::FileFinished,
+                                action,
+                                bytes,
+                                files_done,
+                                plan.total_files,
+                                None,
+                            ),
+                            aggregate_bytes_done,
+                            plan.total_bytes,
+                        ));
+                        if matches!(
+                            plan.job.verify,
+                            VerifyPolicy::FullHash | VerifyPolicy::ReadAfterWrite
+                        ) {
+                            verify_pair(source, &action.destination, &mut report);
+                        }
+                    }
+                    Err(err) => {
+                        progress(with_aggregate(
+                            progress_event(
+                                CopyProgressKind::Error,
+                                action,
+                                0,
+                                files_done,
+                                plan.total_files,
+                                Some(err.clone()),
+                            ),
+                            aggregate_bytes_done,
+                            plan.total_bytes,
+                        ));
+                        report.errors.push(err);
+                    }
+                }
+            }
+            CopyActionKind::Skip => {
+                report.skipped_files += 1;
+                files_done += 1;
+                progress(with_aggregate(
+                    progress_event(
+                        CopyProgressKind::FileSkipped,
+                        action,
+                        action.bytes,
+                        files_done,
+                        plan.total_files,
+                        None,
+                    ),
+                    aggregate_bytes_done,
+                    plan.total_bytes,
+                ));
+            }
+            CopyActionKind::Verify => {
+                let Some(source) = &action.source else {
+                    let error = invalid_input(
+                        Some(action.destination.clone()),
+                        "verify action missing source",
+                    );
+                    progress(with_aggregate(
+                        progress_event(
+                            CopyProgressKind::Error,
+                            action,
+                            0,
+                            files_done,
+                            plan.total_files,
+                            Some(error.clone()),
+                        ),
+                        aggregate_bytes_done,
+                        plan.total_bytes,
+                    ));
+                    report.errors.push(error);
+                    continue;
+                };
+                verify_pair(source, &action.destination, &mut report);
+                files_done += 1;
+                aggregate_bytes_done = aggregate_bytes_done.saturating_add(action.bytes);
+                progress(with_aggregate(
+                    progress_event(
+                        CopyProgressKind::FileFinished,
+                        action,
+                        action.bytes,
+                        files_done,
+                        plan.total_files,
+                        None,
+                    ),
+                    aggregate_bytes_done,
+                    plan.total_bytes,
+                ));
+            }
+            CopyActionKind::Delete => {
+                if dry_run {
+                    continue;
+                }
+                match fs::remove_file(&action.destination) {
+                    Ok(()) => {
+                        report.deleted_files += 1;
+                        progress(with_aggregate(
+                            progress_event(
+                                CopyProgressKind::FileDeleted,
+                                action,
+                                action.bytes,
+                                files_done,
+                                plan.total_files,
+                                None,
+                            ),
+                            aggregate_bytes_done,
+                            plan.total_bytes,
+                        ));
+                    }
+                    Err(err) => {
+                        let error = io_error(
+                            Some(action.destination.clone()),
+                            format!("delete failed: {err}"),
+                            true,
+                        );
+                        progress(with_aggregate(
+                            progress_event(
+                                CopyProgressKind::Error,
+                                action,
+                                0,
+                                files_done,
+                                plan.total_files,
+                                Some(error.clone()),
+                            ),
+                            aggregate_bytes_done,
+                            plan.total_bytes,
+                        ));
+                        report.errors.push(error);
+                    }
+                }
+            }
+            CopyActionKind::Mkdir => {
+                if dry_run {
+                    continue;
+                }
+                if let Err(err) = fs::create_dir_all(&action.destination) {
+                    report.errors.push(io_error(
+                        Some(action.destination.clone()),
+                        format!("mkdir failed: {err}"),
+                        true,
+                    ));
+                }
+            }
+            CopyActionKind::Metadata | CopyActionKind::Error => {}
+        }
+    }
+
+    report
+}
+
+fn should_parallel_copy(plan: &CopyPlan, dry_run: bool) -> bool {
+    if dry_run || plan.job.threads <= 1 {
+        return false;
+    }
+    if matches!(
+        plan.job.verify,
+        VerifyPolicy::FullHash | VerifyPolicy::ReadAfterWrite
+    ) {
+        return false;
+    }
+    plan.actions
+        .iter()
+        .filter(|action| matches!(action.kind, CopyActionKind::Copy))
+        .count()
+        > 1
+}
+
+fn execute_parallel_copy<F>(plan: &CopyPlan, control: &CopyControl, mut progress: F) -> CopyReport
+where
+    F: FnMut(CopyProgressEvent),
+{
+    let mut report = CopyReport::default();
+    let mut files_done = 0_u64;
+    let mut aggregate_bytes_done = 0_u64;
+
+    for action in plan
+        .actions
+        .iter()
+        .filter(|action| matches!(action.kind, CopyActionKind::Mkdir))
+    {
+        if let Err(err) = fs::create_dir_all(&action.destination) {
+            report.errors.push(io_error(
+                Some(action.destination.clone()),
+                format!("mkdir failed: {err}"),
+                true,
+            ));
+        }
+    }
+
+    for action in plan.actions.iter().filter(|action| {
+        matches!(
+            action.kind,
+            CopyActionKind::Skip
+                | CopyActionKind::Verify
+                | CopyActionKind::Metadata
+                | CopyActionKind::Error
+        )
+    }) {
+        process_non_copy_action(
+            plan,
+            action,
+            &mut report,
+            &mut files_done,
+            &mut aggregate_bytes_done,
+            &mut progress,
+        );
+    }
+
+    execute_copy_actions_in_parallel(
+        plan,
+        control,
+        &mut report,
+        &mut files_done,
+        &mut aggregate_bytes_done,
+        &mut progress,
+    );
+
+    for action in plan
+        .actions
+        .iter()
+        .filter(|action| matches!(action.kind, CopyActionKind::Delete))
+    {
+        process_delete_action(
+            plan,
+            action,
+            &mut report,
+            files_done,
+            aggregate_bytes_done,
+            &mut progress,
+        );
+    }
+
+    report
+}
+
+fn process_non_copy_action<F>(
+    plan: &CopyPlan,
+    action: &CopyAction,
+    report: &mut CopyReport,
+    files_done: &mut u64,
+    aggregate_bytes_done: &mut u64,
+    progress: &mut F,
+) where
+    F: FnMut(CopyProgressEvent),
+{
+    match action.kind {
+        CopyActionKind::Skip => {
+            report.skipped_files += 1;
+            *files_done += 1;
+            progress(with_aggregate(
+                progress_event(
+                    CopyProgressKind::FileSkipped,
+                    action,
+                    action.bytes,
+                    *files_done,
+                    plan.total_files,
+                    None,
+                ),
+                *aggregate_bytes_done,
+                plan.total_bytes,
+            ));
+        }
+        CopyActionKind::Verify => {
+            let Some(source) = &action.source else {
+                let error = invalid_input(
+                    Some(action.destination.clone()),
+                    "verify action missing source",
+                );
+                progress(with_aggregate(
+                    progress_event(
+                        CopyProgressKind::Error,
+                        action,
+                        0,
+                        *files_done,
+                        plan.total_files,
+                        Some(error.clone()),
+                    ),
+                    *aggregate_bytes_done,
+                    plan.total_bytes,
+                ));
+                report.errors.push(error);
+                return;
+            };
+            verify_pair(source, &action.destination, report);
+            *files_done += 1;
+            *aggregate_bytes_done = (*aggregate_bytes_done).saturating_add(action.bytes);
+            progress(with_aggregate(
+                progress_event(
+                    CopyProgressKind::FileFinished,
+                    action,
+                    action.bytes,
+                    *files_done,
+                    plan.total_files,
+                    None,
+                ),
+                *aggregate_bytes_done,
+                plan.total_bytes,
+            ));
+        }
+        CopyActionKind::Metadata | CopyActionKind::Error => {}
+        CopyActionKind::Copy | CopyActionKind::Delete | CopyActionKind::Mkdir => {}
+    }
+}
+
+fn process_delete_action<F>(
+    plan: &CopyPlan,
+    action: &CopyAction,
+    report: &mut CopyReport,
+    files_done: u64,
+    aggregate_bytes_done: u64,
+    progress: &mut F,
+) where
+    F: FnMut(CopyProgressEvent),
+{
+    match fs::remove_file(&action.destination) {
+        Ok(()) => {
+            report.deleted_files += 1;
+            progress(with_aggregate(
+                progress_event(
+                    CopyProgressKind::FileDeleted,
+                    action,
+                    action.bytes,
+                    files_done,
+                    plan.total_files,
+                    None,
+                ),
+                aggregate_bytes_done,
+                plan.total_bytes,
+            ));
+        }
+        Err(err) => {
+            let error = io_error(
+                Some(action.destination.clone()),
+                format!("delete failed: {err}"),
+                true,
+            );
+            progress(with_aggregate(
+                progress_event(
+                    CopyProgressKind::Error,
+                    action,
+                    0,
+                    files_done,
+                    plan.total_files,
+                    Some(error.clone()),
+                ),
+                aggregate_bytes_done,
+                plan.total_bytes,
+            ));
+            report.errors.push(error);
+        }
+    }
+}
+
+enum WorkerMessage {
+    Progress(CopyProgressEvent),
+    Finished {
+        action: CopyAction,
+        result: Result<u64, CopyError>,
+    },
+}
+
+fn execute_copy_actions_in_parallel<F>(
+    plan: &CopyPlan,
+    control: &CopyControl,
+    report: &mut CopyReport,
+    files_done: &mut u64,
+    aggregate_bytes_done: &mut u64,
+    progress: &mut F,
+) where
+    F: FnMut(CopyProgressEvent),
+{
+    let copy_actions = plan
+        .actions
+        .iter()
+        .filter(|action| matches!(action.kind, CopyActionKind::Copy))
+        .cloned()
+        .collect::<Vec<_>>();
+    if copy_actions.is_empty() {
+        return;
+    }
+    if control.is_cancelled() {
+        report.errors.push(cancelled_error(None));
+        return;
+    }
+
+    let worker_count = plan.job.threads.min(copy_actions.len()).max(1);
+    report.worker_threads_used = worker_count;
+    let copy_actions = Arc::new(copy_actions);
+    let next_action = Arc::new(AtomicUsize::new(0));
+    let (sender, receiver) = mpsc::channel::<WorkerMessage>();
+    let mut handles = Vec::with_capacity(worker_count);
+
+    for _ in 0..worker_count {
+        let actions = Arc::clone(&copy_actions);
+        let next = Arc::clone(&next_action);
+        let sender = sender.clone();
+        let total_files = plan.total_files;
+        let buffer_size_bytes = plan.job.buffer_size_bytes;
+        let metadata_policy = plan.job.metadata.clone();
+        let control = control.clone();
+        handles.push(thread::spawn(move || {
+            loop {
+                if control.is_cancelled() {
+                    break;
+                }
+                let index = next.fetch_add(1, Ordering::SeqCst);
+                let Some(action) = actions.get(index).cloned() else {
+                    break;
+                };
+                let Some(source) = action.source.clone() else {
+                    let error = invalid_input(
+                        Some(action.destination.clone()),
+                        "copy action missing source",
+                    );
+                    let _ = sender.send(WorkerMessage::Progress(progress_event(
+                        CopyProgressKind::Error,
+                        &action,
+                        0,
+                        0,
+                        total_files,
+                        Some(error.clone()),
+                    )));
+                    let _ = sender.send(WorkerMessage::Finished {
+                        action,
+                        result: Err(error),
+                    });
+                    continue;
+                };
+                let _ = sender.send(WorkerMessage::Progress(progress_event(
+                    CopyProgressKind::FileStarted,
+                    &action,
+                    0,
+                    0,
+                    total_files,
+                    None,
+                )));
+                let result = copy_file_bounded_with_progress(
+                    &source,
+                    &action.destination,
+                    &action,
+                    0,
+                    total_files,
+                    buffer_size_bytes,
+                    &metadata_policy,
+                    &mut |event| {
+                        let _ = sender.send(WorkerMessage::Progress(event));
+                    },
+                    &control,
+                );
+                let _ = sender.send(WorkerMessage::Finished { action, result });
+            }
+        }));
+    }
+    drop(sender);
+
+    let mut active_copy_bytes = HashMap::<PathBuf, u64>::new();
+    for message in receiver {
+        match message {
+            WorkerMessage::Progress(mut event) => {
+                event.files_done = *files_done;
+                match event.kind {
+                    CopyProgressKind::FileStarted => {
+                        active_copy_bytes.insert(event.destination.clone(), 0);
+                    }
+                    CopyProgressKind::BytesCopied => {
+                        active_copy_bytes.insert(event.destination.clone(), event.bytes_done);
+                    }
+                    CopyProgressKind::Error => {
+                        active_copy_bytes.remove(&event.destination);
+                    }
+                    CopyProgressKind::FileFinished
+                    | CopyProgressKind::FileSkipped
+                    | CopyProgressKind::FileDeleted => {}
+                }
+                let active_bytes = active_copy_bytes.values().copied().sum::<u64>();
+                event = with_aggregate(
+                    event,
+                    (*aggregate_bytes_done).saturating_add(active_bytes),
+                    plan.total_bytes,
+                );
+                progress(event);
+            }
+            WorkerMessage::Finished { action, result } => match result {
+                Ok(bytes) => {
+                    active_copy_bytes.remove(&action.destination);
+                    report.copied_files += 1;
+                    report.bytes_copied += bytes;
+                    *aggregate_bytes_done = (*aggregate_bytes_done).saturating_add(bytes);
+                    *files_done += 1;
+                    let active_bytes = active_copy_bytes.values().copied().sum::<u64>();
+                    progress(with_aggregate(
+                        progress_event(
+                            CopyProgressKind::FileFinished,
+                            &action,
+                            bytes,
+                            *files_done,
+                            plan.total_files,
+                            None,
+                        ),
+                        (*aggregate_bytes_done).saturating_add(active_bytes),
+                        plan.total_bytes,
+                    ));
+                }
+                Err(error) => {
+                    active_copy_bytes.remove(&action.destination);
+                    let active_bytes = active_copy_bytes.values().copied().sum::<u64>();
+                    progress(with_aggregate(
+                        progress_event(
+                            CopyProgressKind::Error,
+                            &action,
+                            0,
+                            *files_done,
+                            plan.total_files,
+                            Some(error.clone()),
+                        ),
+                        (*aggregate_bytes_done).saturating_add(active_bytes),
+                        plan.total_bytes,
+                    ));
+                    report.errors.push(error);
+                }
+            },
+        }
+    }
+
+    for handle in handles {
+        if handle.join().is_err() {
+            report.errors.push(CopyError {
+                category: CopyErrorCategory::Io,
+                path: None,
+                message: "copy worker panicked".to_string(),
+                retryable: true,
+                recommended_action: "retry".to_string(),
+            });
+        }
+    }
+}
+
+fn progress_event(
+    kind: CopyProgressKind,
+    action: &CopyAction,
+    bytes_done: u64,
+    files_done: u64,
+    files_total: u64,
+    error: Option<CopyError>,
+) -> CopyProgressEvent {
+    CopyProgressEvent {
+        kind,
+        action_kind: action.kind.clone(),
+        source: action.source.clone(),
+        destination: action.destination.clone(),
+        relative_path: action.relative_path.clone(),
+        bytes_done,
+        bytes_total: action.bytes,
+        aggregate_bytes_done: 0,
+        aggregate_bytes_total: 0,
+        files_done,
+        files_total,
+        error,
+    }
+}
+
+fn with_aggregate(
+    mut event: CopyProgressEvent,
+    aggregate_bytes_done: u64,
+    aggregate_bytes_total: u64,
+) -> CopyProgressEvent {
+    event.aggregate_bytes_done = aggregate_bytes_done.min(aggregate_bytes_total);
+    event.aggregate_bytes_total = aggregate_bytes_total;
+    event
+}
+
+fn plan_dir(
+    job: &CopyJob,
+    source_dir: &Path,
+    destination_dir: &Path,
+    relative_dir: &Path,
+    actions: &mut Vec<CopyAction>,
+) -> Result<(), CopyError> {
+    if !destination_dir.exists() {
+        actions.push(CopyAction {
+            kind: CopyActionKind::Mkdir,
+            source: Some(source_dir.to_path_buf()),
+            destination: destination_dir.to_path_buf(),
+            relative_path: relative_dir.to_path_buf(),
+            bytes: 0,
+            reason: "destination directory missing".to_string(),
+        });
+    }
+
+    for entry in fs::read_dir(source_dir).map_err(|err| {
+        io_error(
+            Some(source_dir.to_path_buf()),
+            format!("cannot read directory: {err}"),
+            true,
+        )
+    })? {
+        let entry = entry.map_err(|err| {
+            io_error(
+                Some(source_dir.to_path_buf()),
+                format!("cannot read directory entry: {err}"),
+                true,
+            )
+        })?;
+        let source_path = entry.path();
+        let relative_path = relative_dir.join(entry.file_name());
+        let destination_path = destination_dir.join(entry.file_name());
+        let metadata = entry.metadata().map_err(|err| {
+            io_error(
+                Some(source_path.clone()),
+                format!("cannot stat entry: {err}"),
+                true,
+            )
+        })?;
+
+        if metadata.is_dir() {
+            plan_dir(
+                job,
+                &source_path,
+                &destination_path,
+                &relative_path,
+                actions,
+            )?;
+        } else if metadata.is_file() {
+            plan_file(
+                job,
+                &source_path,
+                &destination_path,
+                &relative_path,
+                metadata,
+                actions,
+            )?;
+        }
+    }
+
+    Ok(())
+}
+
+fn plan_file(
+    job: &CopyJob,
+    source: &Path,
+    destination: &Path,
+    relative_path: &Path,
+    source_meta: fs::Metadata,
+    actions: &mut Vec<CopyAction>,
+) -> Result<(), CopyError> {
+    let bytes = source_meta.len();
+    let action = if !destination.exists() {
+        CopyAction {
+            kind: CopyActionKind::Copy,
+            source: Some(source.to_path_buf()),
+            destination: destination.to_path_buf(),
+            relative_path: relative_path.to_path_buf(),
+            bytes,
+            reason: "destination missing".to_string(),
+        }
+    } else {
+        let destination_meta = fs::metadata(destination).map_err(|err| {
+            io_error(
+                Some(destination.to_path_buf()),
+                format!("cannot stat destination: {err}"),
+                true,
+            )
+        })?;
+        if destination_matches(
+            source,
+            &source_meta,
+            destination,
+            &destination_meta,
+            &job.skip,
+        )? {
+            if matches!(job.mode, CopyMode::Verify)
+                || matches!(
+                    job.verify,
+                    VerifyPolicy::FullHash | VerifyPolicy::ReadAfterWrite | VerifyPolicy::Manifest
+                )
+            {
+                CopyAction {
+                    kind: CopyActionKind::Verify,
+                    source: Some(source.to_path_buf()),
+                    destination: destination.to_path_buf(),
+                    relative_path: relative_path.to_path_buf(),
+                    bytes,
+                    reason: "destination appears unchanged; verify requested".to_string(),
+                }
+            } else {
+                CopyAction {
+                    kind: CopyActionKind::Skip,
+                    source: Some(source.to_path_buf()),
+                    destination: destination.to_path_buf(),
+                    relative_path: relative_path.to_path_buf(),
+                    bytes,
+                    reason: "unchanged by skip policy".to_string(),
+                }
+            }
+        } else {
+            CopyAction {
+                kind: CopyActionKind::Copy,
+                source: Some(source.to_path_buf()),
+                destination: destination.to_path_buf(),
+                relative_path: relative_path.to_path_buf(),
+                bytes,
+                reason: "changed by skip policy".to_string(),
+            }
+        }
+    };
+
+    actions.push(action);
+    Ok(())
+}
+
+fn plan_mirror_deletes(
+    destination_root: &Path,
+    source_root: &Path,
+    current_destination: &Path,
+    actions: &mut Vec<CopyAction>,
+) -> Result<(), CopyError> {
+    if !current_destination.exists() {
+        return Ok(());
+    }
+
+    for entry in fs::read_dir(current_destination).map_err(|err| {
+        io_error(
+            Some(current_destination.to_path_buf()),
+            format!("cannot read destination directory: {err}"),
+            true,
+        )
+    })? {
+        let entry = entry.map_err(|err| {
+            io_error(
+                Some(current_destination.to_path_buf()),
+                format!("cannot read destination entry: {err}"),
+                true,
+            )
+        })?;
+        let destination_path = entry.path();
+        let relative_path = destination_path
+            .strip_prefix(destination_root)
+            .unwrap_or(&destination_path)
+            .to_path_buf();
+        let source_path = source_root.join(&relative_path);
+        let metadata = entry.metadata().map_err(|err| {
+            io_error(
+                Some(destination_path.clone()),
+                format!("cannot stat destination entry: {err}"),
+                true,
+            )
+        })?;
+
+        if !source_path.exists() {
+            if metadata.is_file() {
+                actions.push(CopyAction {
+                    kind: CopyActionKind::Delete,
+                    source: None,
+                    destination: destination_path,
+                    relative_path,
+                    bytes: metadata.len(),
+                    reason: "mirror target has no matching source".to_string(),
+                });
+            }
+        } else if metadata.is_dir() {
+            plan_mirror_deletes(destination_root, source_root, &destination_path, actions)?;
+        }
+    }
+
+    Ok(())
+}
+
+fn destination_matches(
+    source: &Path,
+    source_meta: &fs::Metadata,
+    destination: &Path,
+    destination_meta: &fs::Metadata,
+    skip: &SkipPolicy,
+) -> Result<bool, CopyError> {
+    match skip {
+        SkipPolicy::SizeMtime => Ok(source_meta.len() == destination_meta.len()
+            && modified_seconds(source_meta) == modified_seconds(destination_meta)),
+        SkipPolicy::SizeMtimeHash => {
+            if source_meta.len() != destination_meta.len()
+                || modified_seconds(source_meta) != modified_seconds(destination_meta)
+            {
+                return Ok(false);
+            }
+            Ok(hash_file(source)? == hash_file(destination)?)
+        }
+        SkipPolicy::Hash | SkipPolicy::Manifest => {
+            Ok(hash_file(source)? == hash_file(destination)?)
+        }
+    }
+}
+
+fn modified_seconds(metadata: &fs::Metadata) -> Option<u64> {
+    metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(SystemTime::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_secs())
+}
+
+fn copy_file_bounded_with_progress<F>(
+    source: &Path,
+    destination: &Path,
+    action: &CopyAction,
+    files_done: u64,
+    files_total: u64,
+    buffer_size_bytes: usize,
+    metadata_policy: &MetadataPolicy,
+    progress: &mut F,
+    control: &CopyControl,
+) -> Result<u64, CopyError>
+where
+    F: FnMut(CopyProgressEvent),
+{
+    if control.is_cancelled() {
+        return Err(cancelled_error(Some(destination.to_path_buf())));
+    }
+
+    if let Some(parent) = destination.parent() {
+        fs::create_dir_all(parent).map_err(|err| {
+            io_error(
+                Some(parent.to_path_buf()),
+                format!("cannot create parent directory: {err}"),
+                true,
+            )
+        })?;
+    }
+
+    let mut input = fs::File::open(source).map_err(|err| {
+        io_error(
+            Some(source.to_path_buf()),
+            format!("cannot open source: {err}"),
+            true,
+        )
+    })?;
+    let mut output = fs::File::create(destination).map_err(|err| {
+        io_error(
+            Some(destination.to_path_buf()),
+            format!("cannot create destination: {err}"),
+            true,
+        )
+    })?;
+    let mut buffer = vec![0_u8; buffer_size_bytes.max(MIN_BUFFER_SIZE_BYTES)];
+    let mut bytes = 0_u64;
+
+    loop {
+        if control.is_cancelled() {
+            return Err(cancelled_error(Some(destination.to_path_buf())));
+        }
+        let read = input.read(&mut buffer).map_err(|err| {
+            io_error(
+                Some(source.to_path_buf()),
+                format!("read failed: {err}"),
+                true,
+            )
+        })?;
+        if read == 0 {
+            break;
+        }
+        output.write_all(&buffer[..read]).map_err(|err| {
+            io_error(
+                Some(destination.to_path_buf()),
+                format!("write failed: {err}"),
+                true,
+            )
+        })?;
+        bytes += read as u64;
+        progress(progress_event(
+            CopyProgressKind::BytesCopied,
+            action,
+            bytes,
+            files_done,
+            files_total,
+            None,
+        ));
+    }
+
+    drop(output);
+    drop(input);
+    apply_metadata_policy(source, destination, metadata_policy)?;
+
+    Ok(bytes)
+}
+
+fn apply_metadata_policy(
+    source: &Path,
+    destination: &Path,
+    policy: &MetadataPolicy,
+) -> Result<(), CopyError> {
+    if matches!(policy, MetadataPolicy::DataOnly) {
+        return Ok(());
+    }
+
+    let metadata = fs::metadata(source).map_err(|err| {
+        io_error(
+            Some(source.to_path_buf()),
+            format!("cannot stat source metadata: {err}"),
+            true,
+        )
+    })?;
+
+    if matches!(policy, MetadataPolicy::Timestamps | MetadataPolicy::All) {
+        let modified = FileTime::from_last_modification_time(&metadata);
+        filetime::set_file_mtime(destination, modified).map_err(|err| {
+            io_error(
+                Some(destination.to_path_buf()),
+                format!("cannot set destination modified time: {err}"),
+                true,
+            )
+        })?;
+        if let Ok(accessed) = metadata.accessed() {
+            let accessed = FileTime::from_system_time(accessed);
+            filetime::set_file_atime(destination, accessed).map_err(|err| {
+                io_error(
+                    Some(destination.to_path_buf()),
+                    format!("cannot set destination access time: {err}"),
+                    true,
+                )
+            })?;
+        }
+    }
+
+    if matches!(policy, MetadataPolicy::Attributes | MetadataPolicy::All) {
+        fs::set_permissions(destination, metadata.permissions()).map_err(|err| {
+            io_error(
+                Some(destination.to_path_buf()),
+                format!("cannot set destination permissions: {err}"),
+                true,
+            )
+        })?;
+    }
+
+    Ok(())
+}
+
+fn verify_pair(source: &Path, destination: &Path, report: &mut CopyReport) {
+    match (hash_file(source), hash_file(destination)) {
+        (Ok(source_hash), Ok(destination_hash)) if source_hash == destination_hash => {
+            report.verified_files += 1;
+        }
+        (Ok(source_hash), Ok(destination_hash)) => {
+            report.errors.push(CopyError {
+                category: CopyErrorCategory::VerifyMismatch,
+                path: Some(destination.to_path_buf()),
+                message: format!(
+                    "destination hash mismatch: expected {source_hash}, got {destination_hash}"
+                ),
+                retryable: true,
+                recommended_action: "retry_copy".to_string(),
+            });
+        }
+        (Err(err), _) | (_, Err(err)) => report.errors.push(err),
+    }
+}
+
+fn hash_file(path: &Path) -> Result<String, CopyError> {
+    let mut file = fs::File::open(path).map_err(|err| {
+        io_error(
+            Some(path.to_path_buf()),
+            format!("cannot open for hashing: {err}"),
+            true,
+        )
+    })?;
+    let mut hasher = blake3::Hasher::new();
+    let mut buffer = vec![0_u8; 1024 * 1024];
+
+    loop {
+        let read = file.read(&mut buffer).map_err(|err| {
+            io_error(
+                Some(path.to_path_buf()),
+                format!("hash read failed: {err}"),
+                true,
+            )
+        })?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+
+    Ok(hasher.finalize().to_hex().to_string())
+}
+
+fn invalid_input(path: Option<PathBuf>, message: impl Into<String>) -> CopyError {
+    CopyError {
+        category: CopyErrorCategory::InvalidInput,
+        path,
+        message: message.into(),
+        retryable: false,
+        recommended_action: "fix_request".to_string(),
+    }
+}
+
+fn unsupported(path: Option<PathBuf>, message: impl Into<String>) -> CopyError {
+    CopyError {
+        category: CopyErrorCategory::Unsupported,
+        path,
+        message: message.into(),
+        retryable: false,
+        recommended_action: "change_policy".to_string(),
+    }
+}
+
+fn io_error(path: Option<PathBuf>, message: impl Into<String>, retryable: bool) -> CopyError {
+    CopyError {
+        category: CopyErrorCategory::Io,
+        path,
+        message: message.into(),
+        retryable,
+        recommended_action: if retryable { "retry" } else { "inspect_path" }.to_string(),
+    }
+}
+
+fn cancelled_error(path: Option<PathBuf>) -> CopyError {
+    CopyError {
+        category: CopyErrorCategory::Cancelled,
+        path,
+        message: "copy cancelled".to_string(),
+        retryable: false,
+        recommended_action: "cancelled".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dry_run_execute_does_not_copy() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("src.txt");
+        let destination = tmp.path().join("dst.txt");
+        fs::write(&source, b"hello").unwrap();
+
+        let mut job = CopyJob::copy(&source, &destination);
+        job.dry_run = true;
+        let plan = plan(job).unwrap();
+        let report = execute(&plan);
+
+        assert_eq!(report.copied_files, 0);
+        assert!(!destination.exists());
+    }
+
+    #[test]
+    fn copy_job_defaults_to_one_mib_buffer() {
+        let job = CopyJob::copy("source", "destination");
+
+        assert_eq!(job.buffer_size_bytes, DEFAULT_BUFFER_SIZE_BYTES);
+    }
+
+    #[test]
+    fn cancelled_control_stops_before_copying() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("src.txt");
+        let destination = tmp.path().join("dst.txt");
+        fs::write(&source, b"hello").unwrap();
+
+        let plan = plan(CopyJob::copy(&source, &destination)).unwrap();
+        let control = CopyControl::new();
+        control.cancel();
+        let report = execute_with_control(&plan, &control, |_| {});
+
+        assert_eq!(report.copied_files, 0);
+        assert!(matches!(
+            report.errors.first().map(|error| &error.category),
+            Some(CopyErrorCategory::Cancelled)
+        ));
+        assert!(!destination.exists());
+    }
+
+    #[test]
+    fn requested_threads_schedule_multiple_copy_workers() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source_root = tmp.path().join("src");
+        let destination_root = tmp.path().join("dst");
+        fs::create_dir_all(&source_root).unwrap();
+        for index in 0..4 {
+            fs::write(
+                source_root.join(format!("file-{index}.bin")),
+                vec![index; 4096],
+            )
+            .unwrap();
+        }
+
+        let mut job = CopyJob::copy(&source_root, &destination_root);
+        job.threads = 2;
+        let plan = plan(job).unwrap();
+        let report = execute(&plan);
+
+        assert_eq!(report.copied_files, 4);
+        assert_eq!(
+            fs::read(destination_root.join("file-3.bin")).unwrap(),
+            vec![3; 4096]
+        );
+        assert!(
+            report.worker_threads_used >= 2,
+            "expected multiple copy workers, got {}",
+            report.worker_threads_used
+        );
+    }
+}

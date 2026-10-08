@@ -588,7 +588,9 @@ fn copy_dir_recursive(src: &Path, dst: &Path, fc: &mut i128, dc: &mut i128, bc: 
 /// On non-Windows platforms the function returns an `Err` for locked files (Unix does not
 /// lock files the same way and has no VSS equivalent).
 pub fn copy_file_with_fallback(src: &Path, dst: &Path) -> Result<u64, String> {
-    match std::fs::copy(src, dst) {
+    // The file primitive (sparse-aware copy + mtime preservation) lives in the
+    // `tallow-copy-engine` crate so there is exactly one implementation of it.
+    match tallow_copy_engine::copy_file(src, dst) {
         Ok(n) => Ok(n),
         Err(e) if is_sharing_violation(&e) => {
             #[cfg(windows)]
@@ -1353,43 +1355,112 @@ fn bandwidth_throttle(args: &[Value]) -> StdlibResult {
     Ok(Value::Int(sleep_ms.max(0)))
 }
 
-/// Discover peers on local network.
-fn lan_discover(_args: &[Value]) -> StdlibResult {
-    let mut peers = Vec::new();
+/// Discover peers on the local network via a real UDP broadcast probe.
+///
+/// 1. Determines this host's primary LAN IP (UDP connect trick).
+/// 2. Binds a probe socket (preferring port 6881 so peers can reply to a
+///    well-known port) and sends `TALLOW-DISCOVER <hostname>` to the broadcast
+///    address 255.255.255.255:6881.
+/// 3. Listens for replies (`TALLOW-REPLY <hostname>`) for `timeout_ms`
+///    (default 500) and replies to incoming probes itself.
+///
+/// Returns the peers actually heard from (deduplicated) plus this host marked
+/// `self_node: true`. Empty result is honest — no placeholder peers are added.
+fn lan_discover(args: &[Value]) -> StdlibResult {
+    use std::net::UdpSocket;
+    use std::time::{Duration, Instant};
+
+    let timeout_ms = match args.first() {
+        Some(Value::Int(n)) => (*n as u64).clamp(100, 3000),
+        _ => 500,
+    };
 
     let hostname = std::env::var("COMPUTERNAME")
         .or_else(|_| std::env::var("HOSTNAME"))
         .unwrap_or_else(|_| "unknown".to_string());
 
-    // Get local IPs
-    use std::net::ToSocketAddrs;
-    if let Ok(addrs) = format!("{hostname}:0").to_socket_addrs() {
-        for addr in addrs {
-            if !addr.ip().is_loopback() {
-                peers.push(Value::Struct {
-                    name: "LanPeer".to_string(),
-                    fields: vec![
-                        ("ip".to_string(), Value::String(addr.ip().to_string())),
-                        ("hostname".to_string(), Value::String(hostname.clone())),
-                        ("port".to_string(), Value::Int(6881)),
-                        ("self_node".to_string(), Value::Bool(true)),
-                    ],
-                });
-            }
-        }
-    }
+    // Primary LAN IP via UDP connect trick (real, no packet leaves the host).
+    let local_ip: Option<std::net::IpAddr> = UdpSocket::bind("0.0.0.0:0")
+        .ok()
+        .and_then(|sock| sock.connect("8.8.8.8:80").ok().map(|_| sock))
+        .and_then(|sock| sock.local_addr().ok())
+        .map(|a| a.ip());
 
-    // If no non-loopback addresses found, add a placeholder
-    if peers.is_empty() {
+    let mut peers: Vec<Value> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+
+    // Self entry (only when we have a real non-loopback address; otherwise the
+    // discovery is performed with no self entry rather than a fake one).
+    if let Some(ip) = local_ip.filter(|ip| !ip.is_loopback()) {
         peers.push(Value::Struct {
             name: "LanPeer".to_string(),
             fields: vec![
-                ("ip".to_string(), Value::String("127.0.0.1".to_string())),
-                ("hostname".to_string(), Value::String(hostname)),
+                ("ip".to_string(), Value::String(ip.to_string())),
+                ("hostname".to_string(), Value::String(hostname.clone())),
                 ("port".to_string(), Value::Int(6881)),
                 ("self_node".to_string(), Value::Bool(true)),
             ],
         });
+        seen.push(ip.to_string());
+    }
+
+    // Probe socket: prefer 6881 (well-known tallow LAN port) so probes from
+    // other hosts land on a predictable port; fall back to an ephemeral port.
+    let probe = UdpSocket::bind("0.0.0.0:6881")
+        .or_else(|_| UdpSocket::bind("0.0.0.0:0"))
+        .map_err(|e| format!("lan_discover: bind probe socket: {e}"))?;
+    probe
+        .set_broadcast(true)
+        .map_err(|e| format!("lan_discover: enable broadcast: {e}"))?;
+    probe
+        .set_read_timeout(Some(Duration::from_millis(timeout_ms)))
+        .ok();
+
+    // Announce ourselves so peers can reply to our port.
+    let announce = format!("TALLOW-DISCOVER {hostname}");
+    let reply = format!("TALLOW-REPLY {hostname}");
+    let _ = probe.send_to(announce.as_bytes(), "255.255.255.255:6881");
+    let _ = probe.send_to(announce.as_bytes(), "127.0.0.1:6881");
+
+    // Collect replies for the probe window, answering incoming probes too.
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+    let mut buf = [0u8; 512];
+    while Instant::now() < deadline {
+        match probe.recv_from(&mut buf) {
+            Ok((n, src)) => {
+                let msg = String::from_utf8_lossy(&buf[..n]);
+                if let Some(peer_host) = msg.strip_prefix("TALLOW-DISCOVER") {
+                    // A peer is looking for nodes — answer back.
+                    let _ = probe.send_to(reply.as_bytes(), src);
+                    continue;
+                }
+                if let Some(peer_host) = msg.strip_prefix("TALLOW-REPLY") {
+                    let peer_host = peer_host.trim().to_string();
+                    let ip = src.ip();
+                    if src.ip().is_loopback() {
+                        continue; // our own reply
+                    }
+                    let key = format!("{ip}|{peer_host}");
+                    if seen.contains(&key) {
+                        continue;
+                    }
+                    seen.push(key);
+                    peers.push(Value::Struct {
+                        name: "LanPeer".to_string(),
+                        fields: vec![
+                            ("ip".to_string(), Value::String(ip.to_string())),
+                            (
+                                "hostname".to_string(),
+                                Value::String(peer_host),
+                            ),
+                            ("port".to_string(), Value::Int(6881)),
+                            ("self_node".to_string(), Value::Bool(false)),
+                        ],
+                    });
+                }
+            }
+            Err(_) => break, // read timeout — probe window over
+        }
     }
 
     Ok(Value::Array(peers))
@@ -4388,6 +4459,81 @@ pub fn twoway_sync_inner(
 // ─────────────────────────────────────────────────────────────────────────────
 
 /// Default block size: 128 KiB — balanced for large files and small-change locality.
+/// Memory-map a file read-only.
+///
+/// Block delta needs the whole base image addressable, but `std::fs::read` costs a full
+/// heap copy of the file. An mmap keeps peak RSS at the touched pages and lets the kernel
+/// page in only what the rolling scan actually reads.
+pub fn map_file(path: impl AsRef<std::path::Path>) -> Result<memmap2::Mmap, String> {
+    let path = path.as_ref();
+    let file =
+        std::fs::File::open(path).map_err(|e| format!("open '{}': {e}", path.display()))?;
+    unsafe { memmap2::Mmap::map(&file) }
+        .map_err(|e| format!("mmap '{}': {e}", path.display()))
+}
+
+
+/// Drop the resident pages of a mapping that is finished with.
+///
+/// The signature and diff passes each touch a whole file image; without releasing between
+/// phases both images stay resident (measured ~2.2x the file size). Best-effort, unix-only.
+#[cfg(unix)]
+pub fn release_map(map: &memmap2::Mmap) {
+    // SAFETY: read-only private mapping; MADV_DONTNEED only drops page residency, and any
+    // later access faults the page back in from the file.
+    let _ = unsafe { map.unchecked_advise(memmap2::UncheckedAdvice::DontNeed) };
+}
+
+#[cfg(not(unix))]
+pub fn release_map(_map: &memmap2::Mmap) {}
+
+/// Apply a delta against `base` and stream the reconstruction straight to `output`.
+///
+/// Streams instead of filling a `Vec<u8>` the size of the whole file, so peak memory is
+/// the (small) delta plus the mmapped base rather than a second full copy of the file.
+pub fn apply_delta_to_file(
+    base: &[u8],
+    delta: &[u8],
+    output: impl AsRef<std::path::Path>,
+) -> Result<u64, String> {
+    use std::io::Write;
+    let output = output.as_ref();
+    if let Some(parent) = output.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("mkdir '{}': {e}", output.display()))?;
+        }
+    }
+    let file = std::fs::File::create(output)
+        .map_err(|e| format!("create '{}': {e}", output.display()))?;
+    let mut writer = std::io::BufWriter::with_capacity(1 << 20, file);
+    fast_rsync::apply(base, delta, &mut writer).map_err(|e| format!("apply: {e:?}"))?;
+    writer
+        .flush()
+        .map_err(|e| format!("flush '{}': {e}", output.display()))?;
+    let size = writer
+        .into_inner()
+        .map_err(|e| format!("flush '{}': {e}", output.display()))?
+        .metadata()
+        .map_err(|e| format!("stat '{}': {e}", output.display()))?
+        .len();
+    Ok(size)
+}
+
+/// Move `tmp` over `dst`, tolerating platforms whose rename will not replace.
+pub fn replace_file(
+    tmp: impl AsRef<std::path::Path>,
+    dst: impl AsRef<std::path::Path>,
+) -> std::io::Result<()> {
+    match std::fs::rename(tmp.as_ref(), dst.as_ref()) {
+        Ok(()) => Ok(()),
+        Err(_) => {
+            let _ = std::fs::remove_file(dst.as_ref());
+            std::fs::rename(tmp.as_ref(), dst.as_ref())
+        }
+    }
+}
+
 const BLOCK_SYNC_DEFAULT_BLOCK_SIZE: u32 = 131_072;
 
 /// MD4 bytes embedded per block in the signature (max 16).
@@ -4410,8 +4556,7 @@ fn block_signature(args: &[Value]) -> StdlibResult {
         })
         .unwrap_or(BLOCK_SYNC_DEFAULT_BLOCK_SIZE);
 
-    let data =
-        std::fs::read(&path).map_err(|e| format!("block_signature: read '{path}': {e}"))?;
+    let data = map_file(&path).map_err(|e| format!("block_signature: {e}"))?;
     let sig = fast_rsync::Signature::calculate(
         &data,
         fast_rsync::SignatureOptions {
@@ -4458,8 +4603,7 @@ fn block_delta(args: &[Value]) -> StdlibResult {
         .map_err(|e| format!("block_delta: invalid signature: {e}"))?;
     let indexed = sig.index();
 
-    let new_data = std::fs::read(&new_path)
-        .map_err(|e| format!("block_delta: read '{new_path}': {e}"))?;
+    let new_data = map_file(&new_path).map_err(|e| format!("block_delta: {e}"))?;
 
     let mut delta_buf = Vec::new();
     fast_rsync::diff(&indexed, &new_data, &mut delta_buf)
@@ -4504,29 +4648,19 @@ fn block_apply(args: &[Value]) -> StdlibResult {
 
     let start = Instant::now();
 
-    let old_data = std::fs::read(&old_path)
-        .map_err(|e| format!("block_apply: read '{old_path}': {e}"))?;
+    let old_data = map_file(&old_path).map_err(|e| format!("block_apply: {e}"))?;
     let delta_bytes =
         base64::Engine::decode(&base64::engine::general_purpose::STANDARD, &delta_b64)
             .map_err(|e| format!("block_apply: bad base64 delta: {e}"))?;
 
-    let mut result_buf = Vec::new();
-    fast_rsync::apply(&old_data, &delta_bytes, &mut result_buf)
-        .map_err(|e| format!("block_apply: apply error: {e:?}"))?;
-
-    if let Some(p) = Path::new(&output_path).parent() {
-        std::fs::create_dir_all(p)
-            .map_err(|e| format!("block_apply: mkdir '{output_path}': {e}"))?;
-    }
-    std::fs::write(&output_path, &result_buf)
-        .map_err(|e| format!("block_apply: write '{output_path}': {e}"))?;
+    let output_size = apply_delta_to_file(&old_data, &delta_bytes, &output_path)?;
 
     Ok(Value::Struct {
         name: "BlockApplyResult".into(),
         fields: vec![
             ("old_path".into(), Value::String(old_path)),
             ("output_path".into(), Value::String(output_path)),
-            ("output_size".into(), Value::Int(result_buf.len() as i128)),
+            ("output_size".into(), Value::Int(output_size as i128)),
             ("elapsed_ms".into(), Value::Int(start.elapsed().as_millis() as i128)),
         ],
     })
@@ -4554,8 +4688,7 @@ fn block_sync_file(args: &[Value]) -> StdlibResult {
         .unwrap_or(BLOCK_SYNC_DEFAULT_BLOCK_SIZE);
 
     let start = Instant::now();
-    let src_data = std::fs::read(&src)
-        .map_err(|e| format!("block_sync_file: read src '{src}': {e}"))?;
+    let src_data = map_file(&src).map_err(|e| format!("block_sync_file: {e}"))?;
     let file_size = src_data.len() as i128;
 
     // ── Destination absent → full copy ────────────────────────────────────
@@ -4584,8 +4717,7 @@ fn block_sync_file(args: &[Value]) -> StdlibResult {
     }
 
     // ── Destination exists → sign → diff → apply ──────────────────────────
-    let dst_data = std::fs::read(&dst)
-        .map_err(|e| format!("block_sync_file: read dst '{dst}': {e}"))?;
+    let dst_data = map_file(&dst).map_err(|e| format!("block_sync_file: {e}"))?;
 
     let sig = fast_rsync::Signature::calculate(
         &dst_data,
@@ -4595,17 +4727,21 @@ fn block_sync_file(args: &[Value]) -> StdlibResult {
         },
     );
     let indexed = sig.index();
+    // Signature is now an owned structure; the destination image is not needed again
+    // until `apply`, so drop it rather than holding two whole files at once.
+    release_map(&dst_data);
 
     let mut delta_buf = Vec::new();
     fast_rsync::diff(&indexed, &src_data, &mut delta_buf)
         .map_err(|e| format!("block_sync_file: diff error: {e:?}"))?;
+    // The source image is never read again — release it before the apply pass.
+    release_map(&src_data);
 
-    let mut result_buf = Vec::new();
-    fast_rsync::apply(&dst_data, &delta_buf, &mut result_buf)
-        .map_err(|e| format!("block_sync_file: apply error: {e:?}"))?;
-
-    std::fs::write(&dst, &result_buf)
-        .map_err(|e| format!("block_sync_file: write '{dst}': {e}"))?;
+    // Write through a sibling temp so the mmapped base is never modified in place.
+    let tmp_path = format!("{dst}.tallow-sync-tmp");
+    apply_delta_to_file(&dst_data, &delta_buf, &tmp_path)?;
+    replace_file(&tmp_path, &dst)
+        .map_err(|e| format!("block_sync_file: replace '{dst}': {e}"))?;
 
     let delta_size = delta_buf.len() as i128;
     let savings = if file_size > 0 {
@@ -4773,7 +4909,7 @@ fn block_sync_dir(args: &[Value]) -> StdlibResult {
             return;
         }
 
-        let src_data = match std::fs::read(&sf) {
+        let src_data = match map_file(&sf) {
             Ok(d) => d,
             Err(_) => {
                 at_errors.fetch_add(1, Ordering::Relaxed);
@@ -4794,7 +4930,7 @@ fn block_sync_dir(args: &[Value]) -> StdlibResult {
             }
         } else {
             // Changed file — block-level delta
-            let dst_data = match std::fs::read(&df) {
+            let dst_data = match map_file(&df) {
                 Ok(d) => d,
                 Err(_) => {
                     // Unreadable destination — fall back to full copy
@@ -4826,13 +4962,13 @@ fn block_sync_dir(args: &[Value]) -> StdlibResult {
                 return;
             }
 
-            let mut result_buf = Vec::new();
-            if fast_rsync::apply(&dst_data, &delta_buf, &mut result_buf).is_err() {
+            let tmp_path = format!("{}.tallow-sync-tmp", df.display());
+            if apply_delta_to_file(&dst_data, &delta_buf, &tmp_path).is_err() {
                 at_errors.fetch_add(1, Ordering::Relaxed);
                 return;
             }
 
-            match std::fs::write(&df, &result_buf) {
+            match replace_file(&tmp_path, &df) {
                 Ok(()) => {
                     at_bytes_xfer.fetch_add(delta_buf.len() as i64, Ordering::Relaxed);
                     at_files_delta.fetch_add(1, Ordering::Relaxed);
