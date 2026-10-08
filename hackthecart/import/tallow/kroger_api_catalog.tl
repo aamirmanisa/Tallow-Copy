@@ -15,8 +15,8 @@ struct KrogerProduct {
     category:   String
 }
 
-const CLIENT_ID = "REDACTED"
-const CLIENT_SECRET = "REDACTED"
+const CLIENT_ID = "" /* REDACTED: supply KROGER_CLIENT_ID from the environment */
+const CLIENT_SECRET = "" /* REDACTED: supply KROGER_CLIENT_SECRET from the environment */
 const LOCATION_ID = "03400397"
 const API_BASE = "https://api.kroger.com/v1"
 

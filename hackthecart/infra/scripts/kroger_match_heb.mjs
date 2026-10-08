@@ -4,8 +4,8 @@
 import fs from 'fs';
 import https from 'https';
 
-const CLIENT_ID = 'REDACTED';
-const CLIENT_SECRET = 'REDACTED';
+const CLIENT_ID = process.env.KROGER_CLIENT_ID || "";
+const CLIENT_SECRET = process.env.KROGER_CLIENT_SECRET || "";
 const LOCATION_ID = '03400397';
 
 function httpsRequest(url, options, body) {

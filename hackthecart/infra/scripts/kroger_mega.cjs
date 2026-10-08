@@ -39,8 +39,8 @@ const PROXY_URLS = [
 ];
 let proxyIdx = 0;
 function nextProxy() { return PROXY_URLS[proxyIdx++ % PROXY_URLS.length]; }
-const CLIENT_ID = 'REDACTED';
-const CLIENT_SECRET = 'REDACTED';
+const CLIENT_ID = process.env.KROGER_CLIENT_ID || "";
+const CLIENT_SECRET = process.env.KROGER_CLIENT_SECRET || "";
 const LOCATION_ID = '03400397';
 
 if (USE_PROXY) console.log(`Mode: ${PROXY_URLS.length} Cloudflare Worker proxies (IP hidden, round-robin)\n`);

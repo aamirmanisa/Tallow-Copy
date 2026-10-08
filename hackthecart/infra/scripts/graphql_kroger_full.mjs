@@ -19,8 +19,8 @@ const OUT_FILE = path.join(OUT_DIR, 'Kroger_full.csv');
 const CHECKPOINT = path.join(OUT_DIR, '.kroger_full_checkpoint.json');
 const NUTR_CHECKPOINT = path.join(OUT_DIR, '.kroger_full_nutr_checkpoint.json');
 
-const CLIENT_ID = 'REDACTED';
-const CLIENT_SECRET = 'REDACTED';
+const CLIENT_ID = process.env.KROGER_CLIENT_ID || "";
+const CLIENT_SECRET = process.env.KROGER_CLIENT_SECRET || "";
 const LOCATION_ID = '03400397';
 
 const args = process.argv.slice(2);

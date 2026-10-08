@@ -3,6 +3,7 @@
 Uses product detail endpoint: GET /v1/products/{upc}"""
 
 import json
+import os
 import urllib.request
 import urllib.error
 import base64
@@ -10,8 +11,8 @@ import time
 import psycopg2
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-CLIENT_ID = "REDACTED"
-CLIENT_SECRET = "REDACTED"
+CLIENT_ID = os.environ.get("KROGER_CLIENT_ID", "")
+CLIENT_SECRET = os.environ.get("KROGER_CLIENT_SECRET", "")
 LOCATION_ID = "03400397"
 API_BASE = "https://api.kroger.com/v1"
 
