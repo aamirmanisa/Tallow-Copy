@@ -282,11 +282,42 @@ pub enum CopyMode {
     DryRun,
 }
 
+impl CopyMode {
+    /// What this mode does today, so callers do not have to infer it.
+    ///
+    /// - `Copy`   — copy the source into the destination, applying `skip`, `verify` and
+    ///              `metadata`; destination files the skip policy accepts are left alone.
+    /// - `Mirror` — `Copy` plus deletion of destination entries with no source counterpart.
+    /// - `Sync`   — one-way sync without deletions: identical to `Copy` today, which is what
+    ///              the desktop app's Sync mode (DeletePolicy::Never) expects.
+    /// - `Verify` — plan verify actions against files that already exist instead of copying.
+    /// - `DryRun` — plan only, no I/O in `execute` (also settable via `CopyJob::dry_run`).
+    /// - `Resume` — NOT IMPLEMENTED: `plan` refuses it rather than silently copying.
+    pub fn description(&self) -> &'static str {
+        match self {
+            CopyMode::Copy => "copy files, honouring the skip/verify/metadata policies",
+            CopyMode::Mirror => "copy files and delete destination entries absent from the source",
+            CopyMode::Sync => "one-way sync without deletions (same as Copy)",
+            CopyMode::Verify => "verify existing destination files instead of copying them",
+            CopyMode::Resume => "NOT IMPLEMENTED - refused by plan()",
+            CopyMode::DryRun => "plan only, perform no I/O",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SkipPolicy {
+    /// Compare size and modification time only: two cheap stats, no file reads.
     SizeMtime,
+    /// As `SizeMtime`, but when size and mtime both match, reads BOTH files in full and
+    /// compares hashes. That confirmation runs on the already-in-sync majority, so a warm
+    /// re-sync of a large tree costs O(bytes) of reads rather than O(files) of stats.
     SizeMtimeHash,
+    /// Read and hash both files unconditionally, ignoring size and mtime.
     Hash,
+    /// NOT IMPLEMENTED: behaves exactly like `Hash` today. It hashes both files instead of
+    /// consulting a stored manifest, so it pays the full read cost without the intended
+    /// manifest lookup.
     Manifest,
 }
 
@@ -480,6 +511,16 @@ pub fn plan(job: CopyJob) -> Result<CopyPlan, CopyError> {
         return Err(invalid_input(
             Some(job.source.clone()),
             "source path does not exist",
+        ));
+    }
+
+    // `Resume` used to fall through to a plain copy, so a caller asking to resume a partial
+    // transfer silently got a full re-copy. Refuse it explicitly instead.
+    if matches!(job.mode, CopyMode::Resume) {
+        return Err(unsupported(
+            Some(job.destination.clone()),
+            "CopyMode::Resume is not implemented: the engine cannot resume a partial transfer. \
+             Use SkipPolicy::SizeMtime (the default) to avoid re-copying files already in place.",
         ));
     }
 
@@ -1905,6 +1946,26 @@ mod tests {
             "expected a VerifyMismatch, got {:?}",
             mismatch.errors
         );
+    }
+
+    #[test]
+    fn resume_mode_is_refused_instead_of_silently_copying() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("src.bin");
+        let destination = tmp.path().join("dst.bin");
+        fs::write(&source, b"content").unwrap();
+
+        let mut job = CopyJob::copy(&source, &destination);
+        job.mode = CopyMode::Resume;
+
+        // Previously this planned and executed a full copy, so a request to resume a
+        // partial transfer silently re-transferred everything.
+        let error = plan(job).expect_err("Resume must be refused, not silently copied");
+        assert!(
+            matches!(error.category, CopyErrorCategory::Unsupported),
+            "expected Unsupported, got {error:?}"
+        );
+        assert!(!destination.exists());
     }
 
     #[test]
