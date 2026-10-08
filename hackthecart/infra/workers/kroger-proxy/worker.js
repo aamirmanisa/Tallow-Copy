@@ -3,8 +3,8 @@
 // Deploy: wrangler deploy
 // Call:   https://kroger-proxy.<your-subdomain>.workers.dev/products?filter.term=milk&filter.locationId=03400397&filter.limit=50
 
-const CLIENT_ID = 'REDACTED';
-const CLIENT_SECRET = 'REDACTED';
+const CLIENT_ID = "" /* REDACTED: set from the worker environment binding */;
+const CLIENT_SECRET = "" /* REDACTED: set from the worker environment binding */;
 const KROGER_API = 'https://api.kroger.com';
 
 let cachedToken = null;

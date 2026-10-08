@@ -15,8 +15,8 @@ const KROGER_CSV = path.join(OUT_DIR, 'Kroger.csv');
 const OUT_FILE = path.join(OUT_DIR, 'Kroger_nutrition.csv');
 const CHECKPOINT = path.join(OUT_DIR, '.kroger_nutrition_checkpoint.json');
 
-const CLIENT_ID = 'REDACTED';
-const CLIENT_SECRET = 'REDACTED';
+const CLIENT_ID = process.env.KROGER_CLIENT_ID || "";
+const CLIENT_SECRET = process.env.KROGER_CLIENT_SECRET || "";
 const LOCATION_ID = '03400397';
 const CONCURRENCY = 10; // Kroger allows decent parallelism
 const DELAY_MS = 100;   // Fast — 10K/day limit is generous

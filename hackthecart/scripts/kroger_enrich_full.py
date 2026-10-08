@@ -3,6 +3,7 @@
 Uses concurrent.futures for max speed. ~600 API requests total."""
 
 import json
+import os
 import urllib.request
 import urllib.error
 import urllib.parse
@@ -13,8 +14,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import psycopg2
 import psycopg2.extras
 
-CLIENT_ID = "REDACTED"
-CLIENT_SECRET = "REDACTED"
+CLIENT_ID = os.environ.get("KROGER_CLIENT_ID", "")
+CLIENT_SECRET = os.environ.get("KROGER_CLIENT_SECRET", "")
 LOCATION_ID = "03400397"
 API_BASE = "https://api.kroger.com/v1"
 

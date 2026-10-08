@@ -5,8 +5,8 @@
 const https = require('https');
 const fs = require('fs');
 
-const CLIENT_ID = 'REDACTED';
-const CLIENT_SECRET = 'REDACTED';
+const CLIENT_ID = process.env.KROGER_CLIENT_ID || "";
+const CLIENT_SECRET = process.env.KROGER_CLIENT_SECRET || "";
 const LOCATION_ID = '03400397'; // Kroger Marketplace Richmond TX
 
 // Comprehensive category list covering entire store
