@@ -3,41 +3,36 @@
 // Shell execution requires can_execute in agent context.
 
 /// Execute a shell command
-fn exec(cmd: String) -> Result<Output> {
+fn exec(cmd: String) -> Result<ProcessResult> {
     // native: runs command in default shell
 }
 
 /// Execute with arguments
-fn exec(cmd: String, args: []String) -> Result<Output> {
+fn exec(cmd: String, args: []String) -> Result<ProcessResult> {
     // native: runs command with arguments
 }
 
-/// Command output
-struct Output {
-    stdout:    String,
-    stderr:    String,
-    exit_code: i32,
-}
-
-impl Output {
-    fn success(self) -> bool {
-        self.exit_code == 0
-    }
+/// Command output (matches the runtime struct returned by exec/run)
+struct ProcessResult {
+    stdout:  String,
+    stderr:  String,
+    status:  i32,     // process exit status; -1 when killed by a signal
+    success: bool,    // status == 0
 }
 
 /// Spawn a background process
-fn spawn(cmd: String, args: []String) -> Result<Process> {
+fn spawn(cmd: String, args: []String) -> Result<ChildProcess> {
     // native: starts process without waiting
 }
 
 /// Process handle
-struct Process {
+struct ChildProcess {
     pid: u32,
 }
 
-impl Process {
+impl ChildProcess {
     /// Wait for process to finish
-    fn wait(self) -> Result<Output> {
+    fn wait(self) -> Result<ProcessResult> {
         // native: blocks until process exits
     }
 

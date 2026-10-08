@@ -11024,8 +11024,17 @@ impl Interpreter {
                     .first()
                     .map(|v| v.as_string())
                     .unwrap_or_default();
-                let args_list: Vec<String> =
-                    positional.iter().skip(1).map(|v| v.as_string()).collect();
+                // The declared form is exec(cmd, args: []String): spread the array
+                // rather than stringifying it into one argv entry.
+                let mut args_list: Vec<String> = Vec::new();
+                for v in positional.iter().skip(1) {
+                    match v {
+                        Value::Array(items) => {
+                            args_list.extend(items.iter().map(|i| i.as_string()))
+                        }
+                        other => args_list.push(other.as_string()),
+                    }
+                }
                 return match std::process::Command::new(&cmd).args(&args_list).output() {
                     Ok(output) => {
                         let stdout = String::from_utf8_lossy(&output.stdout).to_string();
