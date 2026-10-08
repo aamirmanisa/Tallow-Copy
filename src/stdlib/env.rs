@@ -42,6 +42,59 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
             Some(Ok(Value::Map(pairs)))
         }
 
+        "get_or" => {
+            let name = match args.first() {
+                Some(Value::String(s)) => s.clone(),
+                _ => return Some(Err("env.get_or expects (name: String, default: String)".into())),
+            };
+            let default = match args.get(1) {
+                Some(Value::String(s)) => s.clone(),
+                _ => return Some(Err("env.get_or expects (name: String, default: String)".into())),
+            };
+            Some(Ok(Value::String(
+                std::env::var(&name).ok().unwrap_or(default),
+            )))
+        }
+
+        "require" => {
+            let name = match args.first() {
+                Some(Value::String(s)) => s.clone(),
+                _ => return Some(Err("env.require expects a String".into())),
+            };
+            match std::env::var(&name) {
+                Ok(v) => Some(Ok(Value::String(v))),
+                Err(_) => Some(Ok(Value::Err(Box::new(Value::String(format!(
+                    "environment variable `{name}` is not set"
+                )))))),
+            }
+        }
+
+        "has" => {
+            let name = match args.first() {
+                Some(Value::String(s)) => s.clone(),
+                _ => return Some(Err("env.has expects a String".into())),
+            };
+            Some(Ok(Value::Bool(std::env::var_os(&name).is_some())))
+        }
+
+        "remove" => {
+            let name = match args.first() {
+                Some(Value::String(s)) => s.clone(),
+                _ => return Some(Err("env.remove expects a String".into())),
+            };
+            // SAFETY: single-threaded interpreter, as in env.set above.
+            unsafe {
+                std::env::remove_var(&name);
+            }
+            Some(Ok(Value::Nil))
+        }
+
+        "exe_path" => Some(Ok(Value::String(
+            std::env::current_exe()
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_default(),
+        ))),
+
         _ => None,
     }
 }

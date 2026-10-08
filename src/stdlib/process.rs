@@ -47,6 +47,7 @@ pub fn dispatch_method(object: &Value, method: &str, _args: Vec<Value>) -> Optio
         match method {
             "wait" => Some(child_wait(pid)),
             "kill" => Some(child_kill(pid)),
+            "is_running" => Some(child_is_running(pid)),
             _ => None,
         }
     } else {
@@ -54,12 +55,30 @@ pub fn dispatch_method(object: &Value, method: &str, _args: Vec<Value>) -> Optio
     }
 }
 
+/// Flatten the argv arguments of `process.exec` / `process.spawn`.
+///
+/// The declared signature is `exec(cmd, args: []String)`, so the array arrives
+/// as a single `Value::Array`; stringifying it would hand the child process one
+/// argv entry containing `["--version"]` (tar then errors on `[`). Spread the
+/// array elements instead, and keep accepting the variadic form
+/// `exec(cmd, "-a", "b")`.
+fn argv_from(args: &[Value]) -> Vec<String> {
+    let mut out = Vec::new();
+    for v in args.iter().skip(1) {
+        match v {
+            Value::Array(items) => out.extend(items.iter().map(|i| i.as_string())),
+            other => out.push(other.as_string()),
+        }
+    }
+    out
+}
+
 fn process_exec(args: Vec<Value>) -> StdlibResult {
     let cmd = args.first().map(|v| v.as_string()).unwrap_or_default();
     if cmd.is_empty() {
         return Err("process.exec requires a command string".into());
     }
-    let args_list: Vec<String> = args.iter().skip(1).map(|v| v.as_string()).collect();
+    let args_list = argv_from(&args);
     match Command::new(&cmd).args(&args_list).output() {
         Ok(output) => {
             let stdout = String::from_utf8_lossy(&output.stdout).to_string();
@@ -84,7 +103,7 @@ fn process_spawn(args: Vec<Value>) -> StdlibResult {
     if cmd.is_empty() {
         return Err("process.spawn requires a command string".into());
     }
-    let args_list: Vec<String> = args.iter().skip(1).map(|v| v.as_string()).collect();
+    let args_list = argv_from(&args);
     match Command::new(&cmd)
         .args(&args_list)
         .stdin(Stdio::null())
@@ -105,6 +124,23 @@ fn process_spawn(args: Vec<Value>) -> StdlibResult {
         }
         Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
     }
+}
+
+/// Report whether a spawned child is still running, reaping it when it has exited.
+fn child_is_running(pid: u32) -> StdlibResult {
+    {
+        let mut map = CHILD_PROCESSES.lock().unwrap();
+        match map.get_mut(&pid) {
+            Some(child) => match child.try_wait() {
+                Ok(Some(_)) => {} // exited; fall through to the cleanup below
+                Ok(None) => return Ok(Value::Bool(true)),
+                Err(e) => return Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+            },
+            None => return Ok(Value::Bool(false)),
+        }
+    }
+    CHILD_PROCESSES.lock().unwrap().remove(&pid);
+    Ok(Value::Bool(false))
 }
 
 fn child_wait(pid: u32) -> StdlibResult {
