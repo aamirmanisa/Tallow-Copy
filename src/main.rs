@@ -34,6 +34,7 @@ use tallow::constitution_pass::ConstitutionPass;
 use tallow::consttime_pass::ConstTimePass;
 use tallow::contract_pass::ContractPass;
 use tallow::cra_pass::CraPass;
+use tallow::crypto_policy_pass::{CryptoPolicy, CryptoPolicyPass};
 use tallow::detection_pass::DetectionPass;
 use tallow::dp_pass::DPBudgetPass;
 use tallow::enclave_pass::EnclavePass;
@@ -48,6 +49,7 @@ use tallow::mpc_pass::MpcPass;
 use tallow::nis2_pass::Nis2Pass;
 use tallow::opsec_pass::OpsecPass;
 use tallow::otel_pass::OtelPass;
+use tallow::pec_pass::PecPass;
 use tallow::privacy_pass::PrivacyPass;
 use tallow::safety_pass::SafetyPass;
 use tallow::sandbox_pass::SandboxPass;
@@ -214,6 +216,13 @@ enum Command {
         /// Audit dependency licenses and security advisories
         #[arg(long)]
         deps: bool,
+
+        /// CRA/NIS2 vulnerability section: use the old illustrative 5-CVE
+        /// sample table instead of the TALLOW_ADVISORY_FILE feed. The sample
+        /// is static demo data and is always labeled as such — never default
+        /// truth (C5).
+        #[arg(long)]
+        offline_fallback: bool,
     },
     /// Run static application security testing (SAST taint analysis)
     Sast {
@@ -507,6 +516,27 @@ enum Command {
         /// Load sync config from a job file
         #[arg(long)]
         load_job: Option<PathBuf>,
+        /// Resume an interrupted sync. Completed files are journalled here (with the source
+        /// size and mtime they had when copied) and skipped on the next run against the same
+        /// journal. The journal is removed automatically when a run finishes with zero errors.
+        #[arg(long = "resume-journal", value_name = "FILE")]
+        resume_journal: Option<PathBuf>,
+        /// Write a machine-readable JSON transfer report: a preflight block, a summary, and
+        /// one record per file with its action, size, mtime and (with --verify) BLAKE3.
+        #[arg(long = "report", value_name = "FILE")]
+        report: Option<PathBuf>,
+        /// Cap average throughput in megabits per second. Applies at file granularity, so a
+        /// single very large file is not shaped mid-copy.
+        #[arg(long = "max-rate-mbps", value_name = "MBPS")]
+        max_rate_mbps: Option<f64>,
+        /// Refuse to run unless the destination is under one of these prefixes (repeatable).
+        #[arg(long = "allow-dest", value_name = "PREFIX")]
+        allow_dest: Vec<PathBuf>,
+        /// Permit --mirror to run when the source yields zero files. Without this a source
+        /// that has vanished (unmounted share, typo) is indistinguishable from an empty
+        /// directory, and mirroring it would erase the destination.
+        #[arg(long = "allow-empty-source")]
+        allow_empty_source: bool,
         /// Only run during these hours (e.g., "02:00-06:00")
         #[arg(long)]
         run_hours: Option<String>,
@@ -534,6 +564,19 @@ enum Command {
         /// Use block-level delta sync (rsync algorithm — transfers only changed 128 KiB blocks)
         #[arg(long)]
         block_level: bool,
+        /// Opt-in source-state manifest: skip the destination walk entirely when the source
+        /// tree is byte-for-byte where it was at the last successful sync. Trusts that the
+        /// destination has not been altered out of band, so it is disabled for --mirror and
+        /// --verify runs.
+        #[arg(long)]
+        manifest_cache: bool,
+        /// Sync only the relative paths listed in FILE (one per line, `#` comments allowed).
+        /// The equivalent of rsync's --files-from: hand over a change list instead of making
+        /// this walk the entire source and destination trees. This is what makes a push to a
+        /// mount that cannot store mtime actually incremental. Incompatible with
+        /// --manifest-cache, which tracks whole-source state.
+        #[arg(long, value_name = "FILE")]
+        files_from: Option<std::path::PathBuf>,
     },
     /// Encrypt an entire directory with AES-256-GCM + Argon2id
     EncryptDir {
@@ -685,6 +728,38 @@ enum Command {
         #[arg()]
         file: PathBuf,
     },
+    /// Operator health checks (stdlib scraper surface report)
+    Doctor {
+        /// Verify the scraper-critical stdlib surface (JSON report on stdout)
+        #[arg(long)]
+        stdlib_scraper: bool,
+
+        /// Emit a machine-readable stdlib capability report (schema
+        /// tallow.doctor.capabilities.v1). Formats: json (default) | text.
+        /// When given, stdout carries ONLY the report (no check output).
+        #[arg(
+            long,
+            num_args = 0..=1,
+            default_missing_value = "json",
+            value_name = "FMT",
+            value_parser = ["json", "text"]
+        )]
+        capabilities: Option<String>,
+
+        /// With --capabilities: run guarded runtime probes (per-probe thread
+        /// + 2s hard timeout) instead of the default pure-static source
+        /// classification. Default never executes a dispatch handler.
+        #[arg(long)]
+        probe: bool,
+
+        /// Emit the stdlib declaration-drift report (schema
+        /// tallow.doctor.stdlib_drift.v1) on stdout: every fn/native decl in
+        /// stdlib/*.tl cross-checked against the real resolution order.
+        /// Exit code 2 when any declared fn is unreachable from .tl (with the
+        /// list on stdout); exit 0 when every declaration is reachable.
+        #[arg(long)]
+        stdlib_drift: bool,
+    },
     /// Apply retention policy to a directory
     Retain {
         #[arg()]
@@ -707,6 +782,9 @@ enum Command {
         /// SOCKS5 proxy
         #[arg(long)]
         proxy: Option<String>,
+        /// Relay server address (host:port) used for the chat transport
+        #[arg(long)]
+        relay: Option<String>,
     },
     /// Send text directly (no file needed)
     #[command(name = "send-text")]
@@ -723,7 +801,11 @@ enum Command {
     },
     /// Run TallowTransfer speed test (disk, hash, encrypt, compress)
     #[command(name = "speed-test")]
-    SpeedTest,
+    SpeedTest {
+        /// Network throughput target (host:port). Omit for local-only results.
+        #[arg(long)]
+        target: Option<String>,
+    },
     /// Create a group chat
     #[command(name = "group-chat")]
     GroupChatCmd {
@@ -736,6 +818,9 @@ enum Command {
         /// Code phrase (auto-generated if omitted)
         #[arg(long)]
         code: Option<String>,
+        /// Relay server address (host:port) used for the chat transport
+        #[arg(long)]
+        relay: Option<String>,
     },
     /// Share a file or directory via download link (anyone with a browser can download)
     Share {
@@ -1604,6 +1689,21 @@ fn detect_public_ip() -> Option<String> {
     }
 }
 
+/// Write the analytics-blocking PAC file for the `--tor` browser egress and
+/// return its `file://` URL. The PAC hard-blocks the analytics/session-replay
+/// domains at the proxy layer (before frame 1) and routes everything else
+/// through Tor SOCKS5 on `socks_port`. Returns `Some(file:// URL)` on success.
+fn write_analytics_pac(socks_port: u16) -> Option<String> {
+    let pac = tallow::browser::plugins::analytics_blocking_pac(&format!(
+        "SOCKS5 127.0.0.1:{socks_port}"
+    ));
+    let path = "/tmp/tallow_analytics.pac";
+    if std::fs::write(path, pac).is_err() {
+        return None;
+    }
+    Some(format!("file://{path}"))
+}
+
 /// Handle a single client connection on the signal server.
 /// Protocol (line-oriented, newline-terminated):
 ///   Sender:   `REGISTER <code-phrase> <quic-port>\n`
@@ -1748,6 +1848,151 @@ fn run_signal_server(port: u16) {
             handle_signal_client(stream, peers, peer_addr);
         });
     }
+}
+
+/// Minimal interactive chat over the Tallow relay protocol.
+///
+/// Sends each line as a `TALLOW-SEND <code> <name>: <line>` and polls for
+/// inbound messages with `TALLOW-RECV <code>` on a background thread. Real
+/// network I/O — requires a reachable relay (start one with
+/// `tallow relay <port>`), which both parties point at via `--relay`.
+fn run_relay_chat(name: &str, code: &str, relay_addr: &str) {
+    use std::io::{BufRead, IsTerminal, Read, Write};
+    use std::net::TcpStream;
+    use std::time::Duration;
+
+    let interactive = std::io::stdin().is_terminal();
+    let name_owned = name.to_string();
+    let code_owned = code.to_string();
+    let relay_owned = relay_addr.to_string();
+    let self_prefix = format!("{}:", name_owned);
+
+    // Jittered poll interval: with a fixed cadence, two clients' recv polls
+    // can stay aligned and the relay's serial accept loop lets the sender's
+    // own grab+re-push chain starve the peer indefinitely. A per-iteration
+    // random delay (180-440ms) breaks that lockstep.
+    let chat_poll_delay = || {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.subsec_nanos())
+            .unwrap_or(0);
+        Duration::from_millis(180 + (nanos % 260) as u64)
+    };
+
+    // Receiver thread: poll the relay for messages under our rendezvous code.
+    std::thread::Builder::new()
+        .name("tallow-chat-recv".to_string())
+        .spawn(move || {
+            loop {
+                if let Ok(mut s) = TcpStream::connect(&relay_owned) {
+                    let _ = s.set_read_timeout(Some(Duration::from_millis(500)));
+                    let req = format!("TALLOW-RECV\n{}\n", code_owned);
+                    if s.write_all(req.as_bytes()).is_ok() {
+                        let _ = s.flush();
+                        let mut buf = Vec::new();
+                        let mut chunk = [0u8; 4096];
+                        loop {
+                            match s.read(&mut chunk) {
+                                Ok(0) => break,
+                                Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                                Err(_) => break,
+                            }
+                        }
+                        if !buf.is_empty() {
+                            let msg = String::from_utf8_lossy(&buf).trim().to_string();
+                            if msg.is_empty() {
+                                continue;
+                            }
+                            if msg.starts_with(&self_prefix) {
+                                // Our own echo won the poll race — push it back
+                                // so the peer can still retrieve it, then yield
+                                // the mailbox for a long random backoff. The
+                                // relay's consume-on-read semantics mean a
+                                // sender that keeps grabbing + re-pushing its
+                                // own message can starve the peer's poller;
+                                // the backoff gives the peer a clear window.
+                                let _ = TcpStream::connect(&relay_owned).and_then(|mut s| {
+                                    let _ = s.set_write_timeout(Some(Duration::from_secs(3)));
+                                    s.write_all(
+                                        format!("TALLOW-SEND\n{}\n{}\n", code_owned, msg)
+                                            .as_bytes(),
+                                    )
+                                    .and_then(|_| s.flush())
+                                });
+                                let nanos = std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .map(|d| d.subsec_nanos())
+                                    .unwrap_or(0);
+                                std::thread::sleep(Duration::from_millis(800 + u64::from(nanos % 400)));
+                                continue;
+                            }
+                            if interactive {
+                                println!("\r\x1b[K{}", msg);
+                            } else {
+                                println!("{}", msg);
+                            }
+                            if interactive {
+                                print!("> ");
+                                let _ = std::io::stdout().flush();
+                            }
+                        }
+                    }
+                }
+                std::thread::sleep(chat_poll_delay());
+            }
+        })
+        .ok();
+
+    // Main thread: read stdin and push lines through the relay.
+    println!("> ");
+    let _ = std::io::stdout().flush();
+    let stdin = std::io::stdin();
+    for line in stdin.lock().lines() {
+        let line = match line {
+            Ok(l) => l,
+            Err(_) => break,
+        };
+        let line = line.trim().to_string();
+        if line.is_empty() {
+            print!("> ");
+            let _ = std::io::stdout().flush();
+            continue;
+        }
+        if line == "/quit" || line == "/exit" {
+            break;
+        }
+        let payload = format!("{}: {}", name, line);
+        match TcpStream::connect(relay_addr) {
+            Ok(mut s) => {
+                let _ = s.set_write_timeout(Some(Duration::from_secs(3)));
+                let msg = format!("TALLOW-SEND\n{}\n{}\n", code, payload);
+                let _ = s.write_all(msg.as_bytes());
+                let _ = s.flush();
+                println!("you: {}", line);
+            }
+            Err(e) => eprintln!(
+                "relay unreachable ({}): is `tallow relay` running at {}?",
+                e, relay_addr
+            ),
+        }
+        print!("> ");
+        let _ = std::io::stdout().flush();
+    }
+    println!("\nchat ended.");
+}
+
+/// Doctor check: verify the tallow crate resolves with `cargo metadata`
+/// (no build, fast). True when the command exits successfully.
+fn cargo_metadata_ok() -> bool {
+    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    std::process::Command::new("cargo")
+        .args(["metadata", "--no-deps", "--format-version", "1"])
+        .current_dir(manifest_dir)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
 }
 
 fn configure_throughput_runtime(threads: Option<usize>, quiet: bool) {
@@ -2430,7 +2675,7 @@ fn real_main() -> anyhow::Result<()> {
                                 .modified()
                                 .ok()
                                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                                .map(|d| d.as_secs())
+                                .map(|d| d.as_nanos() as u64)
                                 .unwrap_or(0);
                             out.lock().unwrap().push(FileInfo {
                                 rel,
@@ -2467,7 +2712,7 @@ fn real_main() -> anyhow::Result<()> {
                                 .modified()
                                 .ok()
                                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                                .map(|d| d.as_secs())
+                                .map(|d| d.as_nanos() as u64)
                                 .unwrap_or(0);
                             out.lock().unwrap().push(FileInfo {
                                 rel,
@@ -2512,7 +2757,7 @@ fn real_main() -> anyhow::Result<()> {
                         Ok(dm) => {
                             let dst_mt = dm.modified().ok()
                                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                                .map(|d| d.as_secs()).unwrap_or(0);
+                                .map(|d| d.as_nanos() as u64).unwrap_or(0);
                             dm.len() != fi.size || dst_mt != fi.mtime
                         }
                         Err(_) => true,
@@ -2599,6 +2844,11 @@ fn real_main() -> anyhow::Result<()> {
             symlinks,
             ref save_job,
             ref load_job,
+            ref resume_journal,
+            ref report,
+            max_rate_mbps,
+            ref allow_dest,
+            allow_empty_source,
             ref run_hours,
             preserve_permissions,
             preserve_owner,
@@ -2608,6 +2858,8 @@ fn real_main() -> anyhow::Result<()> {
             verify,
             vss: _vss,
             block_level,
+            manifest_cache,
+            files_from,
         } => {
             use rayon::prelude::*;
             use std::sync::Mutex;
@@ -2806,13 +3058,41 @@ fn real_main() -> anyhow::Result<()> {
             let src_path = source.clone();
             let dst_path = target.clone();
 
+            // ── Destination allowlist (--allow-dest) ───────────────────────────
+            // A safety rail against writing to an unintended target: a typo, a stale mount,
+            // or a path that resolved somewhere else than intended.
+            if !allow_dest.is_empty() {
+                let canon = |p: &std::path::Path| {
+                    std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
+                };
+                let dst_c = canon(&dst_path);
+                if !allow_dest.iter().any(|p| dst_c.starts_with(canon(p))) {
+                    eprintln!(
+                        "error: destination {} is not under any --allow-dest prefix",
+                        dst_c.display()
+                    );
+                    for p in allow_dest.iter() {
+                        eprintln!("  allowed: {}", p.display());
+                    }
+                    std::process::exit(exit_codes::USAGE_ERROR);
+                }
+            }
+
+            // F2/F4: a source that cannot be read is an error, never an empty tree. Without
+            // this the run reports "0 files copied" and exits 0, which every automation
+            // consumer reads as a successful no-op sync.
+            if !src_path.exists() {
+                eprintln!("error: source {} does not exist", src_path.display());
+                std::process::exit(exit_codes::IO_ERROR);
+            }
+
             // Compute the cutoff timestamp for max_age filtering
-            let age_cutoff_secs: Option<u64> = max_age.map(|days| {
+            let age_cutoff_ns: Option<u64> = max_age.map(|days| {
                 let now = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_secs())
+                    .map(|d| d.as_nanos() as u64)
                     .unwrap_or(0);
-                now.saturating_sub(days * 86_400)
+                now.saturating_sub(days * 86_400 * 1_000_000_000)
             });
 
             if !quiet {
@@ -2932,7 +3212,7 @@ fn real_main() -> anyhow::Result<()> {
                                     .modified()
                                     .ok()
                                     .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                                    .map(|d| d.as_secs())
+                                    .map(|d| d.as_nanos() as u64)
                                     .unwrap_or(0);
                                 if let Some(cutoff) = age_cutoff {
                                     if mtime < cutoff {
@@ -2991,7 +3271,7 @@ fn real_main() -> anyhow::Result<()> {
                             .modified()
                             .ok()
                             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                            .map(|d| d.as_secs())
+                            .map(|d| d.as_nanos() as u64)
                             .unwrap_or(0);
                         if let Some(cutoff) = age_cutoff {
                             if mtime < cutoff {
@@ -3076,7 +3356,7 @@ fn real_main() -> anyhow::Result<()> {
                                     .modified()
                                     .ok()
                                     .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                                    .map(|d| d.as_secs())
+                                    .map(|d| d.as_nanos() as u64)
                                     .unwrap_or(0);
                                 if let Some(cutoff) = age_cutoff {
                                     if mtime < cutoff {
@@ -3133,7 +3413,7 @@ fn real_main() -> anyhow::Result<()> {
                             .modified()
                             .ok()
                             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                            .map(|d| d.as_secs())
+                            .map(|d| d.as_nanos() as u64)
                             .unwrap_or(0);
                         if let Some(cutoff) = age_cutoff {
                             if mtime < cutoff {
@@ -3165,7 +3445,7 @@ fn real_main() -> anyhow::Result<()> {
                     &src_path,
                     exclude_patterns,
                     exclude_dirs,
-                    age_cutoff_secs,
+                    age_cutoff_ns,
                     min_size,
                     max_size,
                     symlinks,
@@ -3174,7 +3454,37 @@ fn real_main() -> anyhow::Result<()> {
                 );
             });
 
-            let src_files: Vec<FileInfo> = files_mutex.into_inner().unwrap();
+            // ── --files-from: restrict this run to an explicit change list ──────────────
+            // Without a list we must walk the whole destination and stat every source file;
+            // on a mount that cannot store mtime that means re-pushing everything, every run.
+            let file_filter: Option<std::collections::HashSet<std::path::PathBuf>> =
+                match &files_from {
+                    Some(path) => {
+                        let text = match std::fs::read_to_string(path) {
+                            Ok(t) => t,
+                            Err(e) => {
+                                eprintln!("--files-from: cannot read '{}': {e}", path.display());
+                                std::process::exit(1);
+                            }
+                        };
+                        Some(
+                            text.lines()
+                                .map(str::trim)
+                                .filter(|l| !l.is_empty() && !l.starts_with('#'))
+                                .map(std::path::PathBuf::from)
+                                .collect(),
+                        )
+                    }
+                    None => None,
+                };
+
+            let mut src_files: Vec<FileInfo> = {
+                let mut v: Vec<FileInfo> = files_mutex.into_inner().unwrap();
+                if let Some(filter) = &file_filter {
+                    v.retain(|fi| filter.contains(&fi.rel));
+                }
+                v
+            };
             let total_files = src_files.len();
             let total_size: u64 = src_files.iter().map(|f| f.size).sum();
             if !quiet {
@@ -3192,6 +3502,32 @@ fn real_main() -> anyhow::Result<()> {
                         total_size as f64 / 1_048_576.0,
                         scan_start.elapsed().as_secs_f64()
                     );
+                }
+            }
+
+            // ── Manifest fast path ────────────────────────────────────────────
+            if manifest_cache && files_from.is_some() && !quiet {
+                eprintln!("note: --files-from is set, so --manifest-cache is ignored for this run");
+            }
+            // A list-filtered run cannot safely maintain a whole-source manifest.
+            let manifest_path: Option<std::path::PathBuf> = if manifest_cache && files_from.is_none()
+            {
+                manifest_cache_path(&src_path, &dst_path)
+            } else {
+                None
+            };
+            if let Some(cache) = &manifest_path {
+                // --mirror may have deletions to make and --verify was explicitly asked
+                // for, so neither may be short-circuited.
+                if !dry_run && !_mirror && !_verify && manifest_is_unchanged(cache, &src_files) {
+                    if !quiet {
+                        eprintln!(
+                            "0 files copied, 0 skipped — source unchanged since last successful sync"
+                        );
+                    } else {
+                        println!("Files copied:  0\nFiles skipped: 0 (source unchanged)");
+                    }
+                    return Ok(());
                 }
             }
 
@@ -3216,15 +3552,22 @@ fn real_main() -> anyhow::Result<()> {
 
             // ── Target cache: walk target once, cache mtime+size by relative path ──
             // Saves tens of thousands of stat() syscalls on SMB/NAS shares.
-            fn cache_walk_target(
+            /// Walk the destination and return (relative path, (size, mtime_ns)) for every file.
+            ///
+            /// Recursive-parallel: a network share makes this the expensive half of a sync
+            /// (measured ~4.6s for 3k files on CIFS, i.e. minutes at 500k+ files), and
+            /// fanning out only at the top level does nothing for a narrow tree. rayon's
+            /// work-stealing pool handles the recursion.
+            fn cache_walk_target_par(
                 base: &std::path::Path,
                 dir: &std::path::Path,
-                cache: &mut std::collections::HashMap<std::path::PathBuf, (u64, u64)>,
-            ) {
+            ) -> Vec<(std::path::PathBuf, (u64, u64))> {
+                let mut out: Vec<(std::path::PathBuf, (u64, u64))> = Vec::new();
                 let entries = match std::fs::read_dir(dir) {
                     Ok(e) => e,
-                    Err(_) => return,
+                    Err(_) => return out,
                 };
+                let mut subdirs: Vec<std::path::PathBuf> = Vec::new();
                 for entry in entries.filter_map(|e| e.ok()) {
                     let path = entry.path();
                     let meta = match entry.metadata() {
@@ -3232,28 +3575,333 @@ fn real_main() -> anyhow::Result<()> {
                         Err(_) => continue,
                     };
                     if meta.is_dir() {
-                        cache_walk_target(base, &path, cache);
+                        subdirs.push(path);
                     } else if meta.is_file() {
                         let rel = path.strip_prefix(base).unwrap_or(&path).to_path_buf();
                         let mtime = meta
                             .modified()
                             .ok()
                             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                            .map(|d| d.as_secs())
+                            .map(|d| d.as_nanos() as u64)
                             .unwrap_or(0);
-                        cache.insert(rel, (meta.len(), mtime));
+                        out.push((rel, (meta.len(), mtime)));
+                    }
+                }
+                if subdirs.is_empty() {
+                    return out;
+                }
+                use rayon::prelude::*;
+                let parts: Vec<Vec<(std::path::PathBuf, (u64, u64))>> = subdirs
+                    .par_iter()
+                    .map(|d| cache_walk_target_par(base, d))
+                    .collect();
+                for p in parts {
+                    out.extend(p);
+                }
+                out
+            }
+            // ── Opt-in source manifest (--manifest-cache) ─────────────────────
+            // Records (size, mtime_ns) per relative path after a run that finished with
+            // zero errors, and is only ever read to prove the source tree is untouched.
+            fn manifest_cache_path(
+                src: &std::path::Path,
+                dst: &std::path::Path,
+            ) -> Option<std::path::PathBuf> {
+                let home = std::env::var_os("HOME")?;
+                let key = blake3::hash(format!("{}->{}", src.display(), dst.display()).as_bytes());
+                let dir = std::path::PathBuf::from(home).join(".cache").join("tallow");
+                std::fs::create_dir_all(&dir).ok()?;
+                Some(dir.join(format!("manifest-{}.db", &key.to_hex()[..16])))
+            }
+
+            fn manifest_is_unchanged(
+                cache: &std::path::Path,
+                src_files: &[FileInfo],
+            ) -> bool {
+                let Ok(db) = rusqlite::Connection::open_with_flags(
+                    cache,
+                    rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+                ) else {
+                    return false;
+                };
+                let Ok(count) = db.query_row("SELECT COUNT(*) FROM manifest", [], |r| {
+                    r.get::<_, i64>(0)
+                }) else {
+                    return false;
+                };
+                if count as usize != src_files.len() {
+                    return false;
+                }
+                let Ok(mut stmt) =
+                    db.prepare("SELECT size, mtime_ns FROM manifest WHERE rel = ?1")
+                else {
+                    return false;
+                };
+                for fi in src_files {
+                    let rel = fi.rel.to_string_lossy().to_string();
+                    let cached: Option<(i64, i64)> = stmt
+                        .query_row(rusqlite::params![rel], |r| Ok((r.get(0)?, r.get(1)?)))
+                        .ok();
+                    match cached {
+                        Some((size, mtime)) => {
+                            if size as u64 != fi.size || mtime as u64 != fi.mtime {
+                                return false;
+                            }
+                        }
+                        None => return false,
+                    }
+                }
+                true
+            }
+
+            fn manifest_store(
+                cache: &std::path::Path,
+                src_files: &[FileInfo],
+            ) -> Result<(), String> {
+                let mut db = rusqlite::Connection::open(cache).map_err(|e| e.to_string())?;
+                db.execute_batch(
+                    "CREATE TABLE IF NOT EXISTS manifest (
+                         rel TEXT PRIMARY KEY,
+                         size INTEGER NOT NULL,
+                         mtime_ns INTEGER NOT NULL
+                     );
+                     DELETE FROM manifest;",
+                )
+                .map_err(|e| e.to_string())?;
+                let tx = db.transaction().map_err(|e| e.to_string())?;
+                {
+                    let mut stmt = tx
+                        .prepare(
+                            "INSERT OR REPLACE INTO manifest (rel, size, mtime_ns) \
+                             VALUES (?1, ?2, ?3)",
+                        )
+                        .map_err(|e| e.to_string())?;
+                    for fi in src_files {
+                        stmt.execute(rusqlite::params![
+                            fi.rel.to_string_lossy().to_string(),
+                            fi.size as i64,
+                            fi.mtime as i64,
+                        ])
+                        .map_err(|e| e.to_string())?;
+                    }
+                }
+                tx.commit().map_err(|e| e.to_string())?;
+                Ok(())
+            }
+
+            let target_cache: std::collections::HashMap<std::path::PathBuf, (u64, u64)> =
+                if let Some(filter) = &file_filter {
+                    // List mode: stat only the paths we were asked about. Walking the whole
+                    // destination is the expensive half on a network share, and skipping it is
+                    // precisely what a change list buys.
+                    let mut c = std::collections::HashMap::new();
+                    for rel in filter {
+                        let p = dst_path.join(rel);
+                        if let Ok(meta) = std::fs::metadata(&p) {
+                            if meta.is_file() {
+                                let mtime = meta
+                                    .modified()
+                                    .ok()
+                                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                                    .map(|d| d.as_nanos() as u64)
+                                    .unwrap_or(0);
+                                c.insert(rel.clone(), (meta.len(), mtime));
+                            }
+                        }
+                    }
+                    c
+                } else {
+                    // Parallel recursive destination walk (see cache_walk_target_par).
+                    let mut c = std::collections::HashMap::new();
+                    for (rel, v) in thread_pool.install(|| cache_walk_target_par(&dst_path, &dst_path)) {
+                        c.insert(rel, v);
+                    }
+                    c
+                };
+
+            /// Read a resume journal: one `rel<TAB>size<TAB>mtime_ns` record per completed file.
+            fn load_resume_journal(
+                path: &std::path::Path,
+            ) -> std::io::Result<std::collections::HashMap<std::path::PathBuf, (u64, u64)>> {
+                let mut map = std::collections::HashMap::new();
+                let content = std::fs::read_to_string(path)?;
+                for line in content.lines() {
+                    let line = line.trim_end();
+                    if line.is_empty() || line.starts_with('#') {
+                        continue;
+                    }
+                    let mut it = line.splitn(3, '\t');
+                    if let (Some(rel), Some(sz), Some(mt)) = (it.next(), it.next(), it.next()) {
+                        if let (Ok(sz), Ok(mt)) = (sz.parse::<u64>(), mt.parse::<u64>()) {
+                            map.insert(std::path::PathBuf::from(rel), (sz, mt));
+                        }
+                    }
+                }
+                Ok(map)
+            }
+
+            // Counted here, added to at_skipped once the counters exist below.
+            // F3: refuse to mirror an empty source over a populated destination. A vanished
+            // mount and a genuinely empty directory look identical from here, and only one of
+            // them is safe to act on.
+            if mirror
+                && !dry_run
+                && !allow_empty_source
+                && src_files.is_empty()
+                && !target_cache.is_empty()
+            {
+                eprintln!(
+                    "error: source {} yielded 0 files while the destination holds {} — refusing \
+                     to mirror and delete them. Pass --allow-empty-source to proceed.",
+                    src_path.display(),
+                    target_cache.len()
+                );
+                std::process::exit(exit_codes::USAGE_ERROR);
+            }
+
+            let mut resumed_skipped: usize = 0;
+
+            // ── Transfer report (--report) ────────────────────────────────────
+            // One record per file, written after the run. Built here so that files skipped
+            // by the resume journal are recorded too.
+            let report_entries: Option<Mutex<Vec<serde_json::Value>>> =
+                report.as_ref().map(|_| Mutex::new(Vec::new()));
+
+            // ── Rate limiting (--max-rate-mbps) ───────────────────────────────
+            // A shared byte-token bucket. It bounds AVERAGE throughput across the run; the
+            // granularity is one file, so a single very large file is not shaped mid-copy.
+            struct RateLimiter {
+                rate: u64,
+                start: std::time::Instant,
+                used: std::sync::atomic::AtomicU64,
+            }
+            impl RateLimiter {
+                fn acquire(&self, bytes: u64) {
+                    if self.rate == 0 {
+                        return;
+                    }
+                    loop {
+                        let allowance = (self.rate as f64 * self.start.elapsed().as_secs_f64())
+                            as u64
+                            + self.rate / 10;
+                        let used = self.used.load(Ordering::Relaxed);
+                        if used + bytes <= allowance {
+                            if self
+                                .used
+                                .compare_exchange(
+                                    used,
+                                    used + bytes,
+                                    Ordering::Relaxed,
+                                    Ordering::Relaxed,
+                                )
+                                .is_ok()
+                            {
+                                return;
+                            }
+                        } else {
+                            let excess = (used + bytes).saturating_sub(allowance) as f64;
+                            let wait = (excess / self.rate as f64).clamp(0.001, 0.25);
+                            std::thread::sleep(std::time::Duration::from_secs_f64(wait));
+                        }
                     }
                 }
             }
-            let target_cache: std::collections::HashMap<std::path::PathBuf, (u64, u64)> = {
-                let mut c = std::collections::HashMap::new();
-                cache_walk_target(&dst_path, &dst_path, &mut c);
-                c
+            let rate_limiter: Option<RateLimiter> = max_rate_mbps.map(|m| RateLimiter {
+                rate: (m * 1_000_000.0 / 8.0) as u64,
+                start: std::time::Instant::now(),
+                used: std::sync::atomic::AtomicU64::new(0),
+            });
+
+            fn report_entry(
+                action: &str,
+                rel: &std::path::Path,
+                size: u64,
+                mtime: u64,
+                bytes: u64,
+                hash: Option<String>,
+                error: Option<String>,
+            ) -> serde_json::Value {
+                serde_json::json!({
+                    "path": rel.to_string_lossy(),
+                    "action": action,
+                    "size": size,
+                    "mtime_ns": mtime,
+                    "bytes": bytes,
+                    "blake3": hash,
+                    "error": error,
+                })
+            }
+
+            macro_rules! record {
+                ($($arg:expr),*) => {
+                    if let Some(ref rv) = report_entries {
+                        if let Ok(mut g) = rv.lock() {
+                            g.push(report_entry($($arg),*));
+                        }
+                    }
+                };
+            }
+
+            // ── Resume: skip what an interrupted run already finished ──────────
+            // A journalled file is only skipped when the SOURCE still matches the size and
+            // mtime recorded when it was copied. If it changed in between it is re-copied —
+            // a resume journal must never be a reason to leave a stale file behind.
+            if let Some(jpath) = resume_journal {
+                match load_resume_journal(jpath) {
+                    Ok(prev) if !prev.is_empty() => {
+                        let before = src_files.len();
+                        src_files.retain(|fi| match prev.get(&fi.rel) {
+                            Some(&(sz, mt)) if sz == fi.size && mt == fi.mtime => {
+                                // F5: only skip a journalled file when the destination still
+                                // actually holds it at the recorded size. The journal is a
+                                // record of intent, not proof of presence.
+                                let present = std::fs::metadata(dst_path.join(&fi.rel))
+                                    .map(|mm| mm.is_file() && mm.len() == fi.size)
+                                    .unwrap_or(false);
+                                if present {
+                                    record!("resumed", &fi.rel, fi.size, fi.mtime, 0u64, None, None);
+                                }
+                                !present
+                            }
+                            _ => true,
+                        });
+                        let done = before - src_files.len();
+                        resumed_skipped = done;
+                        eprintln!(
+                            "  Resume:        {} already completed, {} remaining",
+                            done,
+                            src_files.len()
+                        );
+                    }
+                    Ok(_) => {}
+                    Err(e) => eprintln!(
+                        "  WARN: could not read resume journal {}: {e}",
+                        jpath.display()
+                    ),
+                }
+            }
+
+            // Appended once per completed file and flushed immediately: an interrupted run
+            // must not lose the record of a file that really did land on the destination.
+            let resume_sink: Option<Mutex<std::fs::File>> = match resume_journal.as_ref() {
+                Some(p) if !dry_run => match std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(p)
+                {
+                    Ok(f) => Some(Mutex::new(f)),
+                    Err(e) => {
+                        eprintln!("  WARN: cannot open resume journal {}: {e}", p.display());
+                        None
+                    }
+                },
+                _ => None,
             };
 
             let copy_start = std::time::Instant::now();
             let at_copied = AtomicUsize::new(0);
             let at_skipped = AtomicUsize::new(0);
+            at_skipped.fetch_add(resumed_skipped, Ordering::Relaxed);
             let at_bytes = AtomicU64::new(0);
             let at_errors = AtomicUsize::new(0);
             let at_checked = AtomicUsize::new(0);
@@ -3275,6 +3923,31 @@ fn real_main() -> anyhow::Result<()> {
                 src_files.par_iter().for_each(|fi| {
                     let sf = src_path.join(&fi.rel);
                     let df = dst_path.join(&fi.rel);
+
+                    // F6: refuse to write through a symlinked directory inside the destination.
+                    // A single followed link lets the copy land outside the target tree. A
+                    // symlinked destination ROOT is the operator's explicit choice and is
+                    // allowed; it is links *inside* the tree that redirect the write.
+                    if let Some(parent) = df.parent() {
+                        if parent != dst_path
+                            && std::fs::symlink_metadata(parent)
+                                .map(|mm| mm.file_type().is_symlink())
+                                .unwrap_or(false)
+                        {
+                            at_errors.fetch_add(1, Ordering::Relaxed);
+                            record!(
+                                "error",
+                                &fi.rel,
+                                fi.size,
+                                fi.mtime,
+                                0u64,
+                                None,
+                                Some("destination parent directory is a symlink".to_string())
+                            );
+                            at_checked.fetch_add(1, Ordering::Relaxed);
+                            return;
+                        }
+                    }
 
                     // ── Symlink preservation ──
                     if fi.is_symlink {
@@ -3328,7 +4001,13 @@ fn real_main() -> anyhow::Result<()> {
                         if dry_run {
                             at_copied.fetch_add(1, Ordering::Relaxed);
                             at_bytes.fetch_add(fi.size, Ordering::Relaxed);
+                            // Keep the report consistent with the summary on a dry run.
+                            record!("would_copy", &fi.rel, fi.size, fi.mtime, 0u64, None, None);
                         } else {
+                            // Respect --max-rate-mbps before spending bytes on this file.
+                            if let Some(ref rl) = rate_limiter {
+                                rl.acquire(fi.size);
+                            }
                             // Retry loop with exponential backoff
                             let mut last_err: Option<String> = None;
                             let mut succeeded = false;
@@ -3342,52 +4021,56 @@ fn real_main() -> anyhow::Result<()> {
                                     let _ = std::fs::create_dir_all(p);
                                 }
                                 // ── Block-level delta sync or full copy ──
+                                // The single block-delta implementation lives in the stdlib
+                                // (`transfer.block_sync_file`). The CLI must not carry a second
+                                // copy of the rsync algorithm — this arm used to, and the two
+                                // copies had to be patched in lockstep.
                                 let copy_result: Result<u64, String> = if block_level {
-                                    // Wrap in a closure so ? propagates to Result, not to main()
-                                    (|| -> Result<u64, String> {
-                                        let src_data = std::fs::read(&sf)
-                                            .map_err(|e| format!("{e}"))?;
-                                        if df.exists() {
-                                            let dst_data = std::fs::read(&df)
-                                                .map_err(|e| format!("{e}"))?;
-                                            let sig = fast_rsync::Signature::calculate(
-                                                &dst_data,
-                                                fast_rsync::SignatureOptions {
-                                                    block_size: 131_072, // 128 KiB
-                                                    crypto_hash_size: 8,
-                                                },
-                                            );
-                                            let indexed = sig.index();
-                                            let mut delta = Vec::new();
-                                            fast_rsync::diff(&indexed, &src_data, &mut delta)
-                                                .map_err(|e| format!("block diff: {e:?}"))?;
-                                            let mut out = Vec::new();
-                                            fast_rsync::apply(&dst_data, &delta, &mut out)
-                                                .map_err(|e| format!("block apply: {e:?}"))?;
-                                            std::fs::write(&df, &out)
-                                                .map_err(|e| format!("{e}"))?;
-                                            Ok(delta.len() as u64)
-                                        } else {
-                                            let n = src_data.len() as u64;
-                                            std::fs::write(&df, &src_data)
-                                                .map_err(|e| format!("{e}"))?;
-                                            Ok(n)
-                                        }
-                                    })()
+                                    match tallow::stdlib::transfer::dispatch(
+                                        "block_sync_file",
+                                        vec![
+                                            tallow::interp::Value::String(
+                                                sf.to_string_lossy().to_string(),
+                                            ),
+                                            tallow::interp::Value::String(
+                                                df.to_string_lossy().to_string(),
+                                            ),
+                                        ],
+                                    ) {
+                                        Some(Ok(tallow::interp::Value::Struct {
+                                            fields, ..
+                                        })) => fields
+                                            .iter()
+                                            .find(|(k, _)| k == "bytes_transferred")
+                                            .and_then(|(_, v)| match v {
+                                                tallow::interp::Value::Int(n) => Some(*n as u64),
+                                                _ => None,
+                                            })
+                                            .ok_or_else(|| {
+                                                "block_sync_file: missing bytes_transferred"
+                                                    .to_string()
+                                            }),
+                                        Some(Err(e)) => Err(e),
+                                        _ => Err("block_sync_file: not routed".to_string()),
+                                    }
                                 } else {
                                     tallow::stdlib::transfer::copy_file_with_fallback(&sf, &df)
                                 };
                                 match copy_result {
                                     Ok(n) => {
                                         // ── BLAKE3 verify ──
+                                        let mut verified_hash: Option<String> = None;
                                         if verify {
                                             let src_data = std::fs::read(&sf).ok();
                                             let dst_data = std::fs::read(&df).ok();
                                             if let (Some(s), Some(d)) = (src_data, dst_data) {
-                                                if blake3::hash(&s) != blake3::hash(&d) {
+                                                let sh = blake3::hash(&s);
+                                                if sh != blake3::hash(&d) {
                                                     at_verify_retries.fetch_add(1, Ordering::Relaxed);
                                                     // Verification failed — retry copy once more
                                                     let _ = tallow::stdlib::transfer::copy_file_with_fallback(&sf, &df);
+                                                } else if report_entries.is_some() {
+                                                    verified_hash = Some(sh.to_hex().to_string());
                                                 }
                                             }
                                         }
@@ -3416,6 +4099,21 @@ fn real_main() -> anyhow::Result<()> {
                                         }
                                         at_copied.fetch_add(1, Ordering::Relaxed);
                                         at_bytes.fetch_add(n, Ordering::Relaxed);
+                                        if let Some(ref sink) = resume_sink {
+                                            if let Ok(mut f) = sink.lock() {
+                                                use std::io::Write as _;
+                                                let rec = format!(
+                                                    "{}\t{}\t{}\n",
+                                                    fi.rel.display(),
+                                                    fi.size,
+                                                    fi.mtime
+                                                );
+                                                if f.write_all(rec.as_bytes()).is_ok() {
+                                                    let _ = f.flush();
+                                                }
+                                            }
+                                        }
+                                        record!("copied", &fi.rel, fi.size, fi.mtime, n, verified_hash.take(), None);
                                         if let Some(ref ll) = log_lines {
                                             ll.lock().unwrap().push(fi.rel.display().to_string());
                                         }
@@ -3433,6 +4131,7 @@ fn real_main() -> anyhow::Result<()> {
                             }
                             if !succeeded {
                                 let err_count = at_errors.fetch_add(1, Ordering::Relaxed);
+                                record!("error", &fi.rel, fi.size, fi.mtime, 0u64, None, last_err.clone());
                                 if err_count < 5 {
                                     if let Some(ref e) = last_err {
                                         eprintln!("  WARN: {}: {}", fi.rel.display(), e);
@@ -3442,6 +4141,7 @@ fn real_main() -> anyhow::Result<()> {
                         }
                     } else {
                         at_skipped.fetch_add(1, Ordering::Relaxed);
+                        record!("skipped", &fi.rel, fi.size, fi.mtime, 0u64, None, None);
                     }
 
                     let done = at_checked.fetch_add(1, Ordering::Relaxed) + 1;
@@ -3520,6 +4220,103 @@ fn real_main() -> anyhow::Result<()> {
             eprintln!("  Threads:       {}", threads);
             if dry_run {
                 eprintln!("\n  (dry run -- no files were actually copied)");
+            }
+
+            // ── Write the machine-readable transfer report ──────────────────────
+            // LTFS/NIST spirit: a preflight block, a summary, and one record per file
+            // carrying the action taken, the size it had, and (with --verify) its BLAKE3.
+            if let (Some(rpath), Some(entries)) = (report.as_ref(), report_entries.as_ref()) {
+                let files = entries.lock().map(|g| g.clone()).unwrap_or_default();
+                let n_records = files.len();
+                let planned_files = src_files.len();
+                let planned_bytes: u64 = src_files.iter().map(|f| f.size).sum();
+                let doc = serde_json::json!({
+                    "schema": "tallow.transfer.report.v1",
+                    "source": src_path.to_string_lossy(),
+                    "target": dst_path.to_string_lossy(),
+                    "finished_at_unix": std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0),
+                    "duration_s": copy_start.elapsed().as_secs_f64(),
+                    "dry_run": dry_run,
+                    "verified": verify,
+                    "preflight": {
+                        "source_readable": std::fs::metadata(&src_path).is_ok(),
+                        "target_present": std::fs::metadata(&dst_path).is_ok(),
+                        "planned_files": planned_files,
+                        "planned_bytes": planned_bytes,
+                    },
+                    "summary": {
+                        "copied": copied,
+                        "skipped": skipped,
+                        "errors": errors,
+                        "bytes": bytes_copied,
+                    },
+                    "files": files,
+                });
+                // F7: regenerating our own report is fine; overwriting something else is not.
+                let looks_like_report = match std::fs::read(rpath) {
+                    Err(_) => true, // nothing there
+                    Ok(existing) => {
+                        String::from_utf8_lossy(&existing).contains("tallow.transfer.report.v1")
+                    }
+                };
+                if !looks_like_report {
+                    eprintln!(
+                        "error: refusing to overwrite {} — it does not contain a tallow \
+                         transfer report. Choose another path or remove it first.",
+                        rpath.display()
+                    );
+                    std::process::exit(exit_codes::USAGE_ERROR);
+                }
+                match std::fs::write(rpath, serde_json::to_string_pretty(&doc).unwrap_or_default()) {
+                    Ok(_) => eprintln!(
+                        "  Report:        {} ({} records, {} planned files)",
+                        rpath.display(),
+                        n_records,
+                        planned_files
+                    ),
+                    Err(e) => {
+                        eprintln!("  WARN: could not write report {}: {e}", rpath.display())
+                    }
+                }
+            }
+
+            // F1: a run that could not transfer every file is not a success. Automation keys
+            // on the exit code, so a partial transfer must not report 0. Placed after the
+            // report write so the report still lands, and before the journal/manifest blocks,
+            // both of which already no-op when errors > 0.
+            if errors > 0 && !dry_run {
+                eprintln!(
+                    "error: {} file(s) could not be transferred — see the warnings above",
+                    errors
+                );
+                std::process::exit(exit_codes::IO_ERROR);
+            }
+
+            // A run that finished with zero errors is the resumable unit, so the journal has
+            // done its job and goes away. A run with errors keeps it for the next attempt.
+            if let Some(jpath) = resume_journal {
+                if !dry_run && errors == 0 && jpath.exists() {
+                    match std::fs::remove_file(jpath) {
+                        Ok(_) => eprintln!("  Resume journal: cleared (sync completed)"),
+                        Err(e) => eprintln!(
+                            "  WARN: could not clear resume journal {}: {e}",
+                            jpath.display()
+                        ),
+                    }
+                }
+            }
+
+            // Only promote the manifest on a run that finished with zero errors — a
+            // failed run must never be recorded as "in sync".
+            if let Some(cache) = &manifest_path {
+                if !dry_run && errors == 0 {
+                    if let Err(e) = manifest_store(cache, &src_files) {
+                        eprintln!("  WARN: manifest cache not written: {e}");
+                    }
+                }
             }
 
             // ── Windows ACL copy via icacls ──
@@ -4819,8 +5616,34 @@ fn real_main() -> anyhow::Result<()> {
                         .find(|(k, _)| k == "address")
                         .map(|(_, v)| v.as_string())
                         .unwrap_or_default();
+                    let running = fields
+                        .iter()
+                        .find(|(k, _)| k == "running")
+                        .and_then(|(_, v)| {
+                            if let Value::Bool(b) = v {
+                                Some(*b)
+                            } else {
+                                None
+                            }
+                        })
+                        .unwrap_or(false);
                     println!("  relay listening on {}", addr);
                     println!("  protocol: TCP relay (code-phrase matched)");
+                    if running {
+                        println!("  accept loop: running (background thread)");
+                    } else {
+                        println!("  WARNING: relay_start reported running: false");
+                    }
+                    println!("  press Ctrl+C to stop");
+                    println!();
+                    // Keep the accept-loop thread alive until Ctrl+C.
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    ctrlc::set_handler(move || {
+                        let _ = tx.send(());
+                    })
+                    .ok();
+                    let _ = rx.recv();
+                    println!("\nrelay stopped.");
                 }
                 Some(Err(e)) => {
                     eprintln!("error: {e}");
@@ -5042,6 +5865,153 @@ fn real_main() -> anyhow::Result<()> {
             }
             return Ok(());
         }
+        Command::Doctor {
+            stdlib_scraper,
+            capabilities,
+            probe,
+            stdlib_drift,
+        } => {
+            // C3 (2026-09-05): stdlib declaration-drift report. Pure-JSON on
+            // stdout; exit 2 when any declared fn is unreachable from .tl.
+            if stdlib_drift {
+                let exit = emit_stdlib_drift_report();
+                std::process::exit(exit);
+            }
+            // Roadmap #8 (2026-09-05): machine-readable capability report.
+            // Pure-JSON/text report mode — stdout carries ONLY the report so
+            // it can be piped straight into `python3 -m json.tool` etc.
+            // Default classification is static (no handler execution); pass
+            // --probe for guarded runtime verification.
+            if let Some(fmt) = capabilities.as_deref() {
+                return emit_capabilities_report(fmt, probe);
+            }
+            // Operator health check. Runs a default basic check set with clear
+            // PASS/FAIL output. `--stdlib-scraper` additionally emits the
+            // machine-readable surface report (schema:
+            // tallow.doctor.stdlib_scraper.v1) on stdout.
+            let mut failures: Vec<String> = Vec::new();
+
+            // Check 1: tallow binary present
+            let exe = std::env::current_exe().ok();
+            let binary_ok = exe.as_ref().map(|p| p.exists()).unwrap_or(false);
+            let binary_detail = exe
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| "unknown".to_string());
+            println!(
+                "[{}] tallow binary present ({})",
+                if binary_ok { "PASS" } else { "FAIL" },
+                binary_detail
+            );
+            if !binary_ok {
+                failures.push("tallow binary present".to_string());
+            }
+
+            // Check 2: doctor self — the process runs and the stdlib dispatch
+            // table is reachable.
+            let self_ok = tallow::stdlib::transfer_net::dispatch("generate_code", vec![])
+                .map(|r| r.is_ok())
+                .unwrap_or(false);
+            println!(
+                "[{}] doctor self (stdlib dispatch reachable)",
+                if self_ok { "PASS" } else { "FAIL" }
+            );
+            if !self_ok {
+                failures.push("doctor self (stdlib dispatch)".to_string());
+            }
+
+            // Check 3: cargo-ok — the tallow crate resolves (cargo metadata,
+            // no build).
+            let cargo_ok = cargo_metadata_ok();
+            println!(
+                "[{}] cargo-ok (cargo metadata --no-deps)",
+                if cargo_ok { "PASS" } else { "FAIL" }
+            );
+            if !cargo_ok {
+                failures.push("cargo-ok".to_string());
+            }
+
+            // Check 4: stdlib-scraper surface report (declaration + runtime
+            // dispatch + tests for the scraper-critical stdlib surface).
+            const REQUIRED_SURFACES: &[&str] = &[
+                // surface name → declaring stdlib module
+                "http.get:http",
+                "http.post:http",
+                "http.batch:http",
+                "Response.text:http",
+                "Response.json:http",
+                "json.parse:json",
+                "html.parse:html",
+                "HtmlDocument.select:html",
+                "HtmlDocument.text:html",
+                "HtmlElement.text:html",
+                "HtmlElement.attr:html",
+                "time.now:time",
+            ];
+
+            let mut surfaces = Vec::with_capacity(REQUIRED_SURFACES.len());
+            for entry in REQUIRED_SURFACES {
+                let (name, module) = entry.split_once(':').expect("surface:module pair");
+                let function = name.rsplit('.').next().unwrap_or(name);
+                let declared = stdlib_declaration_contains(module, function);
+                let runtime_dispatch = stdlib_dispatches(name, module);
+                let has_tests = stdlib_surface_has_tests(module);
+
+                let status = if declared && runtime_dispatch && has_tests {
+                    "pass"
+                } else {
+                    "fail"
+                };
+                surfaces.push(serde_json::json!({
+                    "name": name,
+                    "status": status,
+                    "checks": {
+                        "declaration": { "passed": declared },
+                        "runtime_dispatch": { "passed": runtime_dispatch },
+                        "tests": { "passed": has_tests },
+                    },
+                }));
+            }
+            let surface_fail = surfaces.iter().filter(|s| s["status"] == "fail").count();
+            let total = surfaces.len();
+            println!(
+                "[{}] stdlib-scraper surfaces ({}/{} pass)",
+                if surface_fail == 0 { "PASS" } else { "FAIL" },
+                total - surface_fail,
+                total
+            );
+            if surface_fail > 0 {
+                failures.push(format!(
+                    "stdlib-scraper surfaces ({} failing)",
+                    surface_fail
+                ));
+            }
+
+            if stdlib_scraper {
+                // Machine contract: emit the JSON report (existing behavior).
+                let report = serde_json::json!({
+                    "schema_version": "tallow.doctor.stdlib_scraper.v1",
+                    "passed": surface_fail == 0,
+                    "summary": {
+                        "total": total,
+                        "pass": total - surface_fail,
+                        "fail": surface_fail,
+                    },
+                    "surfaces": surfaces,
+                });
+                println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+            }
+
+            if !failures.is_empty() {
+                eprintln!(
+                    "\n{} check(s) failed: {}",
+                    failures.len(),
+                    failures.join(", ")
+                );
+                std::process::exit(exit_codes::IO_ERROR);
+            }
+            println!("\nall checks passed.");
+            return Ok(());
+        }
         Command::ValidateFile { ref file } => {
             use tallow::interp::Value;
             let result = tallow::stdlib::transfer::dispatch(
@@ -5209,6 +6179,7 @@ fn real_main() -> anyhow::Result<()> {
             ref name,
             ref code,
             ref proxy,
+            ref relay,
         } => {
             use tallow::interp::Value;
 
@@ -5275,7 +6246,18 @@ fn real_main() -> anyhow::Result<()> {
                         code_phrase
                     );
                     println!();
-                    println!("Chat session ready. (Chat transport via QUIC -- coming soon)");
+
+                    // Minimal real chat transport: TCP line relay (same
+                    // protocol as `tallow relay`). Messages are pushed to the
+                    // relay under the rendezvous code; a background thread
+                    // polls for inbound messages. Both parties need a
+                    // reachable relay (start one with `tallow relay <port>`).
+                    let relay_addr =
+                        relay.clone().unwrap_or_else(|| "127.0.0.1:6880".to_string());
+                    println!("  Transport: TCP relay @ {}", relay_addr);
+                    println!("  Type a message and press Enter. Ctrl+D or /quit to exit.");
+                    println!();
+                    run_relay_chat(&name, &code_phrase, &relay_addr);
                 }
                 Some(Err(e)) => {
                     eprintln!("error: {e}");
@@ -5288,15 +6270,27 @@ fn real_main() -> anyhow::Result<()> {
             }
             return Ok(());
         }
-        Command::SpeedTest => {
+        Command::SpeedTest { ref target } => {
             use tallow::interp::Value;
-            println!("Running TallowTransfer speed test (10MB)...\n");
-            let result = tallow::stdlib::transfer_net::dispatch("speed_test", vec![]);
+            match target {
+                Some(t) => {
+                    println!("Running TallowTransfer speed test (10MB) against {}...\n", t)
+                }
+                None => println!(
+                    "Running TallowTransfer speed test (10MB, local-only — pass --target host:port for a network leg)...\n"
+                ),
+            }
+            let mut args = vec![];
+            if let Some(t) = target {
+                args.push(Value::String(t.clone()));
+            }
+            let result = tallow::stdlib::transfer_net::dispatch("speed_test", args);
             if let Some(Ok(Value::Struct { fields, .. })) = result {
                 for (k, v) in &fields {
                     match v {
-                        Value::Float(f) => println!("  {:<25} {:.0} MB/s", k, f),
+                        Value::Float(f) => println!("  {:<25} {:.2} MB/s", k, f),
                         Value::Int(n) => println!("  {:<25} {} MB", k, n),
+                        Value::String(s) => println!("  {:<25} {}", k, s),
                         _ => {}
                     }
                 }
@@ -5310,6 +6304,7 @@ fn real_main() -> anyhow::Result<()> {
             ref name,
             ref user,
             ref code,
+            ref relay,
         } => {
             use tallow::interp::Value;
 
@@ -5368,7 +6363,15 @@ fn real_main() -> anyhow::Result<()> {
                         code_phrase
                     );
                     println!();
-                    println!("Group chat ready. (Transport via QUIC -- coming soon)");
+
+                    // Same minimal real transport as `tallow chat`: TCP line
+                    // relay under the group code.
+                    let relay_addr =
+                        relay.clone().unwrap_or_else(|| "127.0.0.1:6880".to_string());
+                    println!("  Transport: TCP relay @ {}", relay_addr);
+                    println!("  Type a message and press Enter. Ctrl+D or /quit to exit.");
+                    println!();
+                    run_relay_chat(&user, &code_phrase, &relay_addr);
                 }
                 Some(Err(e)) => {
                     eprintln!("error: {e}");
@@ -5388,30 +6391,14 @@ fn real_main() -> anyhow::Result<()> {
         } => {
             use tallow::interp::Value;
 
-            let code_phrase = code.clone().unwrap_or_else(|| {
-                match tallow::stdlib::transfer_net::dispatch("generate_code", vec![]) {
-                    Some(Ok(Value::Struct { fields, .. })) => fields
-                        .iter()
-                        .find(|(k, _)| k == "code")
-                        .map(|(_, v)| v.as_string())
-                        .unwrap_or_default(),
-                    _ => "000-error-error-error".to_string(),
-                }
-            });
-
-            // Show QR-style display
-            if let Some(Ok(Value::String(qr))) = tallow::stdlib::transfer_net::dispatch(
-                "generate_qr",
-                vec![Value::String(code_phrase.clone())],
-            ) {
-                println!("{}", qr);
+            // Real send_text: transmits the payload over TCP when a host:port
+            // target is given; without one it returns an honest
+            // `transmitted: false` result — never a fabricated success.
+            let mut args = vec![Value::String(text.clone())];
+            if let Some(dest) = to {
+                args.push(Value::String(dest.clone()));
             }
-
-            // Create text transfer manifest
-            let result = tallow::stdlib::transfer_net::dispatch(
-                "send_text",
-                vec![Value::String(text.clone())],
-            );
+            let result = tallow::stdlib::transfer_net::dispatch("send_text", args);
 
             match result {
                 Some(Ok(Value::Struct { ref fields, .. })) => {
@@ -5425,31 +6412,75 @@ fn real_main() -> anyhow::Result<()> {
                         .find(|(k, _)| k == "size")
                         .map(|(_, v)| v.as_string())
                         .unwrap_or_default();
+                    let transmitted = fields
+                        .iter()
+                        .find(|(k, _)| k == "transmitted")
+                        .and_then(|(_, v)| {
+                            if let Value::Bool(b) = v {
+                                Some(*b)
+                            } else {
+                                None
+                            }
+                        })
+                        .unwrap_or(false);
+                    let acked = fields
+                        .iter()
+                        .find(|(k, _)| k == "acked")
+                        .and_then(|(_, v)| {
+                            if let Value::Bool(b) = v {
+                                Some(*b)
+                            } else {
+                                None
+                            }
+                        })
+                        .unwrap_or(false);
+                    let dest = fields
+                        .iter()
+                        .find(|(k, _)| k == "to")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
+                    let protocol = fields
+                        .iter()
+                        .find(|(k, _)| k == "protocol")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
+                    let reason = fields
+                        .iter()
+                        .find(|(k, _)| k == "reason")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
 
                     println!();
                     println!("  Text:   {} bytes", size);
                     println!("  BLAKE3: {}", hash);
-                    println!("  Code:   {}", code_phrase);
-                    println!();
-
-                    // Actually send via QUIC if --to is provided
-                    let dest = to.as_deref().unwrap_or("127.0.0.1:6881");
-                    println!("Sending text to {}...", dest);
-                    let send_result = tallow::stdlib::transfer_net::dispatch(
-                        "quic_send_bytes",
-                        vec![Value::String(text.clone()), Value::String(dest.to_string())],
-                    );
-                    match send_result {
-                        Some(Ok(_)) => {
-                            println!("  text sent successfully");
-                            println!("  protocol: QUIC (TLS 1.3)");
-                        }
-                        Some(Err(e)) => println!("  send failed (peer may not be listening): {e}"),
-                        _ => println!("  send dispatch failed"),
+                    if transmitted {
+                        println!("  Transmitted: yes");
+                        println!("  To:          {}", dest);
+                        println!("  Protocol:    {}", protocol);
+                        println!(
+                            "  Peer ACK:    {}",
+                            if acked {
+                                "yes"
+                            } else {
+                                "no (bytes sent, no ack received)"
+                            }
+                        );
+                    } else {
+                        println!("  Transmitted: no");
+                        println!("  Reason:      {}", reason);
+                        println!();
+                        println!("  To actually send the text, provide a recipient address:");
+                        println!("    tallow send-text \"{}\" --to host:port", text);
+                    }
+                    if let Some(cp) = code {
+                        println!();
+                        println!(
+                            "  Code phrase \"{}\" is only used with relay-based file receive;",
+                            cp
+                        );
+                        println!("  it is NOT needed for a direct --to text send.");
                     }
                     println!();
-                    println!("On the other computer, run:");
-                    println!("  tallow receive {}", code_phrase);
                 }
                 Some(Err(e)) => {
                     eprintln!("error: {e}");
@@ -5545,10 +6576,14 @@ fn real_main() -> anyhow::Result<()> {
                     println!("  Press Ctrl+C to stop sharing.");
                     println!();
 
-                    // Keep main thread alive while server runs
-                    loop {
-                        std::thread::sleep(std::time::Duration::from_secs(3600));
-                    }
+                    // Keep the HTTP server thread alive until Ctrl+C.
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    ctrlc::set_handler(move || {
+                        let _ = tx.send(());
+                    })
+                    .ok();
+                    let _ = rx.recv();
+                    println!("\nshare server stopped.");
                 }
                 Some(Err(e)) => {
                     eprintln!("error: {e}");
@@ -5713,17 +6748,66 @@ fn real_main() -> anyhow::Result<()> {
                         browser_config.headless = true;
                     }
                     if *tor {
-                        browser_config.proxy = Some("socks5://127.0.0.1:9050".to_string());
+                        // Fingerprint normalization: prefer a real Firefox engine
+                        // (Camoufox, the Juggler-enabled Firefox) so JS, engine,
+                        // UA, and TLS are all Firefox (true Tor-Browser mimicry).
+                        // If Camoufox isn't installed, fall back to Chromium +
+                        // tor_chrome_profile() (Chrome-consistent) so `--tor`
+                        // never breaks.
+                        if browser::download::find_camoufox().is_some() {
+                            browser_config.backend = browser::process::BrowserBackend::Camoufox;
+                        }
+                        // Route browser egress through a live Tor instance via
+                        // the Tor manager. Prefer the running system daemon
+                        // (avoids a port-9050 clash); if none is reachable, spawn
+                        // a managed instance. Uses socks5h:// (remote DNS) so
+                        // hostnames resolve at the exit node — no DNS leak.
+                        use tallow::tor::TorManager;
+                        let egress = rt.block_on(async {
+                            if let Some(inst) = TorManager::detect_system_tor().await {
+                                return Some(inst.socks_port);
+                            }
+                            let _ = TorManager::start(1).await.ok();
+                            None
+                        });
+                        match egress {
+                            Some(socks_port) => {
+                                let socks = format!("socks5h://127.0.0.1:{socks_port}");
+                                browser_config.proxy = Some(socks);
+                                browser_config.proxy_pac = write_analytics_pac(socks_port);
+                            }
+                            None => {
+                                // Fallback: assume the system Tor on 9050
+                                browser_config.proxy =
+                                    Some("socks5h://127.0.0.1:9050".to_string());
+                                browser_config.proxy_pac = write_analytics_pac(9050);
+                            }
+                        }
                     } else if let Some(p) = proxy {
                         browser_config.proxy = Some(p.clone());
                     }
 
-                    // Validate Chrome path
-                    if !browser_config.chrome_path.exists() {
+                    // Validate browser binary path (backend-aware discovery).
+                    // For Firefox-family backends the configured `chrome_path`
+                    // is almost always a Chromium binary (e.g. /usr/bin/chromium),
+                    // so ALWAYS re-discover the correct binary — otherwise the
+                    // backend flag is ignored and Chromium is launched with
+                    // Firefox Juggler args (which it silently ignores → the
+                    // launch hangs waiting for a Juggler ready signal that never
+                    // comes). Only trust the configured path for Chromium.
+                    let backend = browser_config.backend;
+                    let needs_discovery = backend != browser::process::BrowserBackend::Chromium
+                        || !browser_config.chrome_path.exists();
+                    if needs_discovery {
                         browser_config.chrome_path =
-                            browser::download::find_installed_chrome()
+                            browser::download::find_browser_for_backend(&backend)
                             .unwrap_or_else(|| {
-                                eprintln!("Chrome not found. Run `tallow browser install` first.");
+                                eprintln!(
+                                    "{} not found (backend={{{}}}). Run `tallow browser install` first, \
+                                     or set the binary path in ~/.tallow/browser/config/browser.toml.",
+                                    backend.as_str(),
+                                    backend.as_str()
+                                );
                                 std::process::exit(1);
                             });
                     }
@@ -5736,20 +6820,10 @@ fn real_main() -> anyhow::Result<()> {
                             std::process::exit(1);
                         });
 
-                    let ws_url = proc.ws_url.clone();
-                    let client = rt
-                        .block_on(browser::CdpClient::connect(&ws_url))
-                        .unwrap_or_else(|e| {
-                            eprintln!("CDP connection failed: {e}");
-                            std::process::exit(1);
-                        });
-
-                    let page = rt.block_on(client.create_page(None)).unwrap_or_else(|e| {
-                        eprintln!("Page creation failed: {e}");
-                        std::process::exit(1);
-                    });
-
-                    // Build plugin config: CLI > config file
+                    // Build plugin config + stealth JS once (shared across the
+                    // CDP and Juggler backends below).
+                    let mut plugin_summary: Option<String> = None;
+                    let mut combined_js = String::new();
                     if !no_plugins {
                         let plugin_config = match plugins.as_str() {
                             "max" | "maximum" => browser::plugins::BrowserPlugins::max_privacy(),
@@ -5765,37 +6839,126 @@ fn real_main() -> anyhow::Result<()> {
                             }
                         };
 
-                        // Build stealth profile from config
-                        let stealth_profile = if *tor
+                        // Build stealth profile. Match it to the backend so the
+                        // on-wire fingerprint is internally consistent: a Firefox
+                        // (Camoufox) backend uses the Firefox Tor profile; a
+                        // Chromium backend uses the Chrome-consistent Tor profile
+                        // (UTC, canvas/WebGL blocked, no tz leak).
+                        let mut stealth_profile = if browser_config.backend
+                            == browser::process::BrowserBackend::Camoufox
+                        {
+                            browser::tor_stealth::tor_browser_profile()
+                        } else if *tor
                             || full_config.tor.fingerprint.auto_adjust
                                 && proxy_url
                                     .as_deref()
                                     .map_or(false, |p| p.contains("127.0.0.1:905"))
                         {
-                            browser::tor_stealth::tor_browser_profile()
+                            browser::tor_stealth::tor_chrome_profile()
                         } else {
                             full_config.stealth.to_stealth_profile()
                         };
+                        // For anonymous (--tor) browsing, randomize the
+                        // per-session identity fields (timezone, canvas seed,
+                        // concurrency, memory, languages) so each fresh launch
+                        // is a non-correlatable fingerprint. Engine-consistent
+                        // fields (UA/viewport/WebGL) are left untouched.
+                        if *tor {
+                            stealth_profile.randomize();
+                        }
 
-                        // Inject plugins + stealth via page's public evaluate method
                         let inject_js = plugin_config.injection_script();
                         let stealth_js = browser::stealth::canvas_evasion_script(&stealth_profile);
-                        let combined = format!("{}\n{}", inject_js, stealth_js);
-                        let _ = rt.block_on(page.evaluate_expression(&combined));
-                        eprintln!("  Plugins: {}", plugin_config.summary());
+                        combined_js = format!("{}\n{}", inject_js, stealth_js);
+                        plugin_summary = Some(plugin_config.summary());
                     }
 
-                    // Navigate to URL
-                    if url != "about:blank" {
-                        let clean_url = browser::plugins::BrowserPlugins::default().force_https(
-                            &browser::plugins::BrowserPlugins::default().clean_url(url),
-                        );
-                        let _ = rt.block_on(
-                            page.navigate(&clean_url, browser::WaitUntil::DomContentLoaded),
-                        );
-                        let title = rt.block_on(page.title()).unwrap_or_default();
-                        eprintln!("  URL:     {clean_url}");
-                        eprintln!("  Title:   {title}");
+                    // Backend-aware page driving: Camoufox/Firefox uses the
+                    // Juggler pipe transport (JugglerPage); Chromium uses WebSocket CDP.
+                    if proc.juggler.is_some() {
+                        let juggler = proc.juggler.clone().expect("checked above");
+                        let mut jpage = browser::juggler::JugglerPage::new(
+                            juggler,
+                            browser_config.timeout,
+                        )
+                        .unwrap_or_else(|e| {
+                            eprintln!("Juggler page creation failed: {e}");
+                            std::process::exit(1);
+                        });
+
+                        // Best-effort analytics kill. On the Juggler/Camoufox
+                        // transport the Network domain and pre-load init scripts
+                        // are unsupported, so the primary kill is re-applied
+                        // below (after navigation) via Runtime.evaluate.
+                        let _ = jpage.apply_privacy();
+
+                        if url != "about:blank" {
+                            let clean_url = browser::plugins::BrowserPlugins::default().force_https(
+                                &browser::plugins::BrowserPlugins::default().clean_url(url),
+                            );
+                            let _ = jpage.navigate(&clean_url);
+                            eprintln!("  URL:     {clean_url}");
+                            // Inject plugins + stealth + the analytics/session-
+                            // replay kill AFTER navigation so it runs on the
+                            // loaded document. This stubs MS Clarity / Sentry /
+                            // GTM, removes their script tags, and blocks
+                            // subsequent beacons — so the user's in-session
+                            // searches are not captured by the site's telemetry.
+                            if !combined_js.is_empty() {
+                                let _ = jpage.evaluate(&combined_js);
+                                if let Some(s) = plugin_summary {
+                                    eprintln!("  Plugins: {s}");
+                                }
+                            }
+                            let title = jpage.title().unwrap_or_default();
+                            eprintln!("  Title:   {title}");
+                            // Surface the real engine (proves the Juggler/Firefox
+                            // path, and confirms the on-wire UA is Firefox not
+                            // Chromium).
+                            if let Some(ua) = jpage
+                                .evaluate("navigator.userAgent")
+                                .ok()
+                                .and_then(|v| v.as_str().map(|s| s.to_string()))
+                            {
+                                eprintln!("  Engine:  {ua}");
+                            }
+                            // Report analytics-kill state (Clarity/Sentry/GTM
+                            // stubbed? any analytics scripts still loaded?).
+                            eprintln!("  Privacy: {}", jpage.privacy_status());
+                        }
+                    } else {
+                        let ws_url = proc.ws_url.clone();
+                        let client = rt
+                            .block_on(browser::CdpClient::connect(&ws_url))
+                            .unwrap_or_else(|e| {
+                                eprintln!("CDP connection failed: {e}");
+                                std::process::exit(1);
+                            });
+
+                        let page = rt.block_on(client.create_page(None)).unwrap_or_else(|e| {
+                            eprintln!("Page creation failed: {e}");
+                            std::process::exit(1);
+                        });
+
+                        if !combined_js.is_empty() {
+                            let _ = rt.block_on(page.evaluate_expression(&combined_js));
+                            if let Some(s) = plugin_summary {
+                                eprintln!("  Plugins: {s}");
+                            }
+                        }
+
+                        // Navigate to URL
+                        if url != "about:blank" {
+                            let clean_url = browser::plugins::BrowserPlugins::default().force_https(
+                                &browser::plugins::BrowserPlugins::default().clean_url(url),
+                            );
+                            let _ = rt.block_on(
+                                page.navigate(&clean_url, browser::WaitUntil::DomContentLoaded),
+                            );
+                            let title = rt.block_on(page.title()).unwrap_or_default();
+                            eprintln!("  URL:     {clean_url}");
+                            eprintln!("  Title:   {title}");
+                        }
                     }
 
                     eprintln!("");
@@ -7640,6 +8803,56 @@ fn real_main() -> anyhow::Result<()> {
             // ── Phase 26: Observability & Telemetry Pass ─────────────
             let otel_diags = OtelPass::new(&program).check();
 
+            // ── Phase 27: PEC Pass (MetaPrivate enforcement) ──────────
+            // E2800: MetaPrivate values must not reach non-PEC sinks;
+            // W2800: computation outside a documented PEC context.
+            let pec_diags = PecPass::new(&program).check();
+
+            // ── Phase 28: Crypto Policy Pass (PQC policy) ─────────────
+            // E2700/W2700 gate classical algorithms when the project's
+            // crypto policy requires PQC. Policy resolution order:
+            //   1. `[crypto] policy = "pqc_required"` in tallow.toml
+            //   2. TALLOW_CRYPTO_POLICY environment variable
+            //   3. default: unrestricted (pass runs, emits nothing)
+            let crypto_policy = {
+                let mut policy_str: Option<String> = None;
+                let toml_path = file
+                    .parent()
+                    .map(|dir| {
+                        let same_dir = dir.join("tallow.toml");
+                        let parent_dir = dir.parent().map(|p| p.join("tallow.toml"));
+                        if same_dir.exists() {
+                            Some(same_dir)
+                        } else if let Some(ref p) = parent_dir {
+                            if p.exists() {
+                                Some(p.clone())
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        }
+                    })
+                    .flatten();
+                if let Some(p) = toml_path {
+                    if let Ok(text) = std::fs::read_to_string(&p) {
+                        if let Ok(parsed) = text.parse::<toml::Table>() {
+                            if let Some(crypto) = parsed.get("crypto").and_then(|v| v.as_table()) {
+                                if let Some(pol) = crypto.get("policy").and_then(|v| v.as_str()) {
+                                    policy_str = Some(pol.to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+                let policy_str = policy_str
+                    .or_else(|| std::env::var("TALLOW_CRYPTO_POLICY").ok())
+                    .unwrap_or_else(|| "unrestricted".to_string());
+                CryptoPolicy::from_str(&policy_str)
+            };
+            let crypto_policy_diags =
+                CryptoPolicyPass::new(&program, crypto_policy).check();
+
             // ── Collect all diagnostics ──────────────────────────────
             let mut all_diags = tallow::error::Diagnostics::new();
             for d in typeck_diags.items {
@@ -7726,6 +8939,12 @@ fn real_main() -> anyhow::Result<()> {
             for d in otel_diags.items {
                 all_diags.push(d);
             }
+            for d in pec_diags.items {
+                all_diags.push(d);
+            }
+            for d in crypto_policy_diags.items {
+                all_diags.push(d);
+            }
 
             // ── Report ───────────────────────────────────────────────
             if !all_diags.items.is_empty() {
@@ -7749,6 +8968,7 @@ fn real_main() -> anyhow::Result<()> {
                     detection_coverage,
                     cloud,
                     deps,
+                    offline_fallback,
                     ..
                 } => {
                     if *deps {
@@ -7771,9 +8991,25 @@ fn real_main() -> anyhow::Result<()> {
                             &program, &filename, format, errors, warnings, file,
                         );
                     } else if *cra {
-                        run_cra_audit(&program, &filename, format, errors, warnings, file);
+                        run_cra_audit(
+                            &program,
+                            &filename,
+                            format,
+                            errors,
+                            warnings,
+                            file,
+                            *offline_fallback,
+                        );
                     } else if *nis2 {
-                        run_nis2_audit(&program, &filename, format, errors, warnings, file);
+                        run_nis2_audit(
+                            &program,
+                            &filename,
+                            format,
+                            errors,
+                            warnings,
+                            file,
+                            *offline_fallback,
+                        );
                     } else if *dora {
                         run_dora_audit(&program, &filename, format, errors, warnings, file);
                     } else if *ai_act {
@@ -9755,6 +10991,7 @@ fn run_cra_audit(
     errors: usize,
     warnings: usize,
     source_file: &std::path::Path,
+    offline_fallback: bool,
 ) {
     use tallow::sbom;
 
@@ -9828,84 +11065,200 @@ fn run_cra_audit(
         }
     }
 
-    // Static known vulnerability table (small set of illustrative CVEs for common crates)
+    // ── Vulnerability posture (C5): feed-driven, never static by default ──
+    // Vulnerability data comes from the configured local advisory feed
+    // (env TALLOW_ADVISORY_FILE, see src/stdlib/advisory.rs). The old
+    // illustrative 5-CVE sample table runs ONLY when the caller explicitly
+    // passes --offline-fallback, and is always labeled as sample data — it
+    // is never the default truth.
     let mut vulns: Vec<sbom::SbomVulnerability> = Vec::new();
-    let known_vulns: &[(&str, &str, &str, &str)] = &[
-        (
-            "RUSTSEC-2024-0375",
-            "rustls",
-            "medium",
-            "https://rustsec.org/advisories/RUSTSEC-2024-0375",
-        ),
-        (
-            "RUSTSEC-2024-0336",
-            "h2",
-            "high",
-            "https://rustsec.org/advisories/RUSTSEC-2024-0336",
-        ),
-        (
-            "RUSTSEC-2023-0071",
-            "rsa",
-            "critical",
-            "https://rustsec.org/advisories/RUSTSEC-2023-0071",
-        ),
-        (
-            "RUSTSEC-2024-0019",
-            "mio",
-            "medium",
-            "https://rustsec.org/advisories/RUSTSEC-2024-0019",
-        ),
-        (
-            "RUSTSEC-2023-0044",
-            "openssl",
-            "high",
-            "https://rustsec.org/advisories/RUSTSEC-2023-0044",
-        ),
-    ];
+    let mut feed_state = "not_configured";
+    let mut feed_path = String::new();
+    let mut feed_records = 0usize;
+    let mut feed_skipped = 0usize;
+    let mut feed_error = String::new();
 
-    for &(cve_id, crate_name, severity, url) in known_vulns {
-        if let Some(comp) = all_components.iter().find(|c| c.name == crate_name) {
-            vulns.push(sbom::SbomVulnerability {
-                id: cve_id.to_string(),
-                source: "RustSec".to_string(),
-                url: url.to_string(),
-                severity: severity.to_string(),
-                component_ref: comp.purl.clone(),
-                vex_status: "under_investigation".to_string(),
-                justification: String::new(),
-            });
+    if offline_fallback {
+        // Labeled illustrative sample — static demo data, NOT live truth.
+        feed_state = "offline_illustrative_fallback";
+        let known_vulns: &[(&str, &str, &str, &str)] = &[
+            (
+                "RUSTSEC-2024-0375",
+                "rustls",
+                "medium",
+                "https://rustsec.org/advisories/RUSTSEC-2024-0375",
+            ),
+            (
+                "RUSTSEC-2024-0336",
+                "h2",
+                "high",
+                "https://rustsec.org/advisories/RUSTSEC-2024-0336",
+            ),
+            (
+                "RUSTSEC-2023-0071",
+                "rsa",
+                "critical",
+                "https://rustsec.org/advisories/RUSTSEC-2023-0071",
+            ),
+            (
+                "RUSTSEC-2024-0019",
+                "mio",
+                "medium",
+                "https://rustsec.org/advisories/RUSTSEC-2024-0019",
+            ),
+            (
+                "RUSTSEC-2023-0044",
+                "openssl",
+                "high",
+                "https://rustsec.org/advisories/RUSTSEC-2023-0044",
+            ),
+        ];
+        for &(cve_id, crate_name, severity, url) in known_vulns {
+            if let Some(comp) = all_components.iter().find(|c| c.name == crate_name) {
+                vulns.push(sbom::SbomVulnerability {
+                    id: cve_id.to_string(),
+                    source: "RustSec (ILLUSTRATIVE SAMPLE)".to_string(),
+                    url: url.to_string(),
+                    severity: severity.to_string(),
+                    component_ref: comp.purl.clone(),
+                    vex_status: "under_investigation".to_string(),
+                    justification:
+                        "offline illustrative sample — configure TALLOW_ADVISORY_FILE for real data"
+                            .to_string(),
+                });
+            }
+        }
+    } else {
+        // Default path: derive verdicts from the configured advisory feed.
+        match tallow::stdlib::advisory::load_advisory_feed() {
+            Ok((records, skipped)) => {
+                feed_state = "applied";
+                feed_skipped = skipped;
+                feed_records = records.len();
+                if let Ok(path) = tallow::stdlib::advisory::advisory_feed_path() {
+                    feed_path = path.display().to_string();
+                }
+                for adv in &records {
+                    let id = adv
+                        .get("id")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("unknown-advisory")
+                        .to_string();
+                    let package = adv
+                        .get("package")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let source = adv
+                        .get("source")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("local-feed")
+                        .to_string();
+                    let severity = adv
+                        .get("severity")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("unknown")
+                        .to_string();
+                    let url = adv
+                        .get("url")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let title = adv
+                        .get("title")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    for comp in all_components
+                        .iter()
+                        .filter(|c| tallow::stdlib::advisory::advisory_matches_component(adv, &c.name))
+                    {
+                        vulns.push(sbom::SbomVulnerability {
+                            id: id.clone(),
+                            source: format!("{source} (feed: {feed_path})"),
+                            url: url.clone(),
+                            severity: severity.clone(),
+                            component_ref: comp.purl.clone(),
+                            // Name-match only: the audit does not evaluate
+                            // version windows, so it never overclaims an
+                            // affected/fixed verdict.
+                            vex_status: "under_investigation".to_string(),
+                            justification: format!(
+                                "matched feed advisory {id} for package \"{package}\" by name: {title}"
+                            ),
+                        });
+                    }
+                }
+            }
+            Err(e) => {
+                // Honest state: no feed → no vulnerability verdicts.
+                feed_state = "unavailable";
+                feed_error = e;
+            }
         }
     }
 
     // Project name/version from Cargo.toml or tallow.toml
     let (project_name, project_version) = read_project_metadata(project_dir);
 
-    // CRA Annex I compliance checklist
-    let annex_i_checks = [
+    // CRA Annex I compliance checklist — every item is derived from real
+    // evidence with an explicit evidence kind. Nothing here is a hardcoded
+    // PASS: checks Tallow cannot verify from source are UNKNOWN rather than
+    // silently compliant.
+    let has_sbom = !all_components.is_empty();
+    let vuln_handling_ok = feed_state == "applied";
+    let annex_i_checks: [(&str, &str, std::borrow::Cow<'static, str>, &str); 5] = [
         (
             "Security by default",
-            true,
-            "Tallow binary hardening enabled (stack canaries, CET)",
+            "unknown",
+            std::borrow::Cow::Borrowed("Product-level hardening (stack canaries, CET, secure defaults in shipped artifacts) cannot be verified from a source audit — assess the built product separately"),
+            "none",
         ),
         (
             "Data protection",
-            true,
-            "Privacy pass validates private/secret type flows",
+            if errors == 0 { "pass" } else { "fail" },
+            std::borrow::Cow::Borrowed("Privacy/erasure/consent compile-time passes ran clean over the program"),
+            "program",
         ),
         (
             "Update capability",
-            true,
-            "Package manager supports dependency updates",
+            if has_sbom { "pass" } else { "fail" },
+            std::borrow::Cow::Borrowed(if has_sbom {
+                "Lockfile-derived SBOM present — package manager tracks dependency updates"
+            } else {
+                "No Cargo.lock/tallow.lock found — cannot demonstrate update tracking"
+            }),
+            "sbom",
         ),
         (
             "Vulnerability handling",
-            !all_components.is_empty(),
-            "SBOM generated for dependency tracking",
+            if vuln_handling_ok { "pass" } else { "fail" },
+            if feed_state == "applied" {
+                std::borrow::Cow::Owned(format!(
+                    "Advisory feed applied ({} records from {}); {} component(s) matched",
+                    feed_records,
+                    if feed_path.is_empty() { "TALLOW_ADVISORY_FILE" } else { &feed_path },
+                    vulns.len()
+                ))
+            } else if offline_fallback {
+                std::borrow::Cow::Borrowed("OFFLINE ILLUSTRATIVE FALLBACK active — sample data, not a real vulnerability verdict; configure TALLOW_ADVISORY_FILE")
+            } else {
+                std::borrow::Cow::Owned(format!("No advisory feed applied ({feed_state}) — set TALLOW_ADVISORY_FILE to a local JSON advisory feed: {feed_error}"))
+            },
+            "feed",
         ),
         (
             "Incident reporting",
-            program_mentions_identifier(program, "DoraCitIncident"),
-            "DORA ICT incident logging via DoraCitIncident type",
+            if program_mentions_identifier(program, "DoraCitIncident")
+                || program_mentions_identifier(program, "dora_log_incident")
+                || program_mentions_identifier(program, "incident_log")
+            {
+                "pass"
+            } else {
+                "fail"
+            },
+            std::borrow::Cow::Borrowed("DORA ICT incident logging via DoraCitIncident/dora_log_incident/incident_log types"),
+            "program",
         ),
     ];
 
@@ -9929,15 +11282,41 @@ fn run_cra_audit(
                 "cra_class": cra_class,
                 "errors": errors,
                 "warnings": warnings,
-                "annex_i_compliance": annex_i_checks.iter().map(|(name, pass, desc)| {
+                "annex_i_compliance": annex_i_checks.iter().map(|(name, status, desc, evidence)| {
                     serde_json::json!({
                         "check": name,
-                        "status": if *pass { "PASS" } else { "FAIL" },
+                        "status": status.to_ascii_uppercase(),
                         "description": desc,
+                        "evidence": evidence,
                     })
                 }).collect::<Vec<_>>(),
                 "components_count": all_components.len(),
                 "vulnerabilities_count": vulns.len(),
+                "vulnerability_feed": {
+                    "source": if offline_fallback { "offline_illustrative_fallback" } else { "local_json_file" },
+                    "state": feed_state,
+                    "path": feed_path,
+                    "schema_version": tallow::stdlib::advisory::ADVISORY_SCHEMA_VERSION,
+                    "records": feed_records,
+                    "skipped": feed_skipped,
+                    "error": feed_error,
+                    "offline_fallback_warning": if offline_fallback {
+                        "OFFLINE ILLUSTRATIVE FALLBACK — the vulnerability list below is static sample data, NOT live advisory truth; set TALLOW_ADVISORY_FILE for real verdicts".to_string()
+                    } else {
+                        String::new()
+                    },
+                },
+                "vulnerabilities": vulns.iter().map(|v| {
+                    serde_json::json!({
+                        "id": v.id,
+                        "source": v.source,
+                        "url": v.url,
+                        "severity": v.severity,
+                        "component": v.component_ref,
+                        "vex_status": v.vex_status,
+                        "justification": v.justification,
+                    })
+                }).collect::<Vec<_>>(),
             },
             "cyclonedx": bom,
             "spdx": spdx,
@@ -9958,10 +11337,33 @@ fn run_cra_audit(
         println!();
         println!("  CRA Annex I Compliance Checklist:");
         println!("  ────────────────────────────────────────────");
-        for (name, pass, desc) in &annex_i_checks {
-            let icon = if *pass { "PASS" } else { "FAIL" };
+        for (name, status, desc, _evidence) in &annex_i_checks {
+            let icon = match *status {
+                "pass" => "PASS",
+                "fail" => "FAIL",
+                _ => "UNKNOWN",
+            };
             println!("    [{icon}] {name}");
             println!("           {desc}");
+        }
+
+        if feed_state == "offline_illustrative_fallback" {
+            println!();
+            println!("  ⚠  OFFLINE ILLUSTRATIVE FALLBACK — the vulnerability list below is");
+            println!("     static sample data, NOT live advisory truth. Configure");
+            println!("     TALLOW_ADVISORY_FILE for real, feed-derived verdicts.");
+        } else if feed_state == "unavailable" || feed_state == "not_configured" {
+            println!();
+            println!("  ⚠  Vulnerability posture unknown: no advisory feed applied ({feed_state}).");
+            println!("     {feed_error}");
+            println!("     Set TALLOW_ADVISORY_FILE to a local JSON advisory feed");
+            println!("     (schema tallow.advisory.feed.v1) for feed-derived verdicts.");
+        } else {
+            println!();
+            println!("  Vulnerability feed: applied ({} record(s), {} skipped)", feed_records, feed_skipped);
+            if !feed_path.is_empty() {
+                println!("    path: {feed_path}");
+            }
         }
 
         if !vulns.is_empty() {
@@ -9973,16 +11375,40 @@ fn run_cra_audit(
                     "    {} ({}) - {} [{}]",
                     v.id, v.severity, v.component_ref, v.vex_status
                 );
+                println!("      source: {}", v.source);
+                if !v.url.is_empty() {
+                    println!("      advisory: {}", v.url);
+                }
+                if !v.justification.is_empty() {
+                    println!("      note: {}", v.justification);
+                }
             }
         }
 
         println!();
-        let annex_pass_count = annex_i_checks.iter().filter(|(_, p, _)| *p).count();
+        let annex_pass_count = annex_i_checks
+            .iter()
+            .filter(|(_, status, _, _)| *status == "pass")
+            .count();
+        let annex_unknown_count = annex_i_checks
+            .iter()
+            .filter(|(_, status, _, _)| *status != "pass" && *status != "fail")
+            .count();
         let annex_total = annex_i_checks.len();
         println!("  Annex I: {annex_pass_count}/{annex_total} checks passed");
-
+        if annex_unknown_count > 0 {
+            println!(
+                "    ({annex_unknown_count} UNKNOWN — require product-level evidence a source audit cannot provide)"
+            );
+        }
+        println!();
         if errors == 0 {
             println!("  CRA Status: COMPLIANT");
+            if !vuln_handling_ok {
+                println!("  ⚠  COMPLIANT refers to compile-time violations only — vulnerability");
+                println!("     posture is NOT established without an applied advisory feed");
+                println!("     (see vulnerability-feed note above).");
+            }
         } else {
             println!("  CRA Status: NON-COMPLIANT ({errors} violation(s))");
             std::process::exit(exit_codes::IO_ERROR);
@@ -9999,8 +11425,10 @@ fn run_nis2_audit(
     errors: usize,
     warnings: usize,
     source_file: &std::path::Path,
+    offline_fallback: bool,
 ) {
     use tallow::nis2_pass::{BsiStatus, Nis2Pass, lookup_bsi_policy};
+    use tallow::sbom;
 
     // Collect crypto inventory from program
     let inventory = Nis2Pass::collect_crypto_inventory(program);
@@ -10040,6 +11468,64 @@ fn run_nis2_audit(
         .iter()
         .filter(|u| u.bsi_status == Some(BsiStatus::Forbidden))
         .count();
+
+    // ── Vulnerability posture (C5): feed-driven like --cra ───────────────
+    // Cross-match lockfile components against the configured advisory feed
+    // (env TALLOW_ADVISORY_FILE). No feed configured → honest "unavailable";
+    // --offline-fallback → labeled illustrative sample, never default truth.
+    let mut all_components = Vec::new();
+    for lock in ["Cargo.lock", "tallow.lock"] {
+        let p = project_dir.join(lock);
+        if p.exists() {
+            if let Ok(content) = std::fs::read_to_string(&p) {
+                if lock == "Cargo.lock" {
+                    all_components.extend(sbom::parse_cargo_lock(&content));
+                } else {
+                    all_components.extend(sbom::parse_tallow_lock(&content));
+                }
+            }
+        }
+    }
+    let mut feed_state = "not_configured";
+    let mut feed_path = String::new();
+    let mut feed_records = 0usize;
+    let mut feed_error = String::new();
+    let mut feed_vulns: Vec<serde_json::Value> = Vec::new();
+    if offline_fallback {
+        feed_state = "offline_illustrative_fallback";
+    } else {
+        match tallow::stdlib::advisory::load_advisory_feed() {
+            Ok((records, _skipped)) => {
+                feed_state = "applied";
+                feed_records = records.len();
+                if let Ok(path) = tallow::stdlib::advisory::advisory_feed_path() {
+                    feed_path = path.display().to_string();
+                }
+                for adv in &records {
+                    let id = adv.get("id").and_then(|v| v.as_str()).unwrap_or("?");
+                    let url = adv.get("url").and_then(|v| v.as_str()).unwrap_or("");
+                    let severity = adv.get("severity").and_then(|v| v.as_str()).unwrap_or("unknown");
+                    for comp in all_components
+                        .iter()
+                        .filter(|c| tallow::stdlib::advisory::advisory_matches_component(adv, &c.name))
+                    {
+                        feed_vulns.push(serde_json::json!({
+                            "id": id,
+                            "severity": severity,
+                            "component": comp.purl,
+                            "url": url,
+                            "vex_status": "under_investigation",
+                        }));
+                    }
+                }
+            }
+            Err(e) => {
+                feed_state = "unavailable";
+                feed_error = e;
+            }
+        }
+    }
+
     let deprecated_count = inventory
         .iter()
         .filter(|u| u.bsi_status == Some(BsiStatus::Deprecated))
@@ -10176,6 +11662,20 @@ fn run_nis2_audit(
                 },
                 "art21_compliance": compliance_json,
                 "recommendations": recommendations,
+                "vulnerability_feed": {
+                    "source": if offline_fallback { "offline_illustrative_fallback" } else { "local_json_file" },
+                    "state": feed_state,
+                    "path": feed_path,
+                    "schema_version": tallow::stdlib::advisory::ADVISORY_SCHEMA_VERSION,
+                    "records": feed_records,
+                    "error": feed_error,
+                    "offline_fallback_warning": if offline_fallback {
+                        "OFFLINE ILLUSTRATIVE FALLBACK — no real advisory data was consulted; set TALLOW_ADVISORY_FILE for real verdicts".to_string()
+                    } else {
+                        String::new()
+                    },
+                },
+                "vulnerabilities": feed_vulns,
             }
         });
         println!(
@@ -10233,6 +11733,35 @@ fn run_nis2_audit(
             let icon = if *pass { "PASS" } else { "FAIL" };
             println!("    [{icon}] {name}");
             println!("           {desc}");
+        }
+
+        // Vulnerability posture (feed state + any matched advisories)
+        println!();
+        println!("  Vulnerability Posture (advisory feed):");
+        println!("  ────────────────────────────────────────────────────────");
+        if feed_state == "applied" {
+            println!("    Feed applied: {feed_records} record(s) from {feed_path}");
+            if feed_vulns.is_empty() {
+                println!("    No matched advisories among {} component(s).", all_components.len());
+            } else {
+                println!("    {} component(s) match a known advisory:", feed_vulns.len());
+                for v in &feed_vulns {
+                    println!(
+                        "      {} ({}) - {} [{}]",
+                        v["id"].as_str().unwrap_or("?"),
+                        v["severity"].as_str().unwrap_or("?"),
+                        v["component"].as_str().unwrap_or("?"),
+                        v["url"].as_str().unwrap_or(""),
+                    );
+                }
+            }
+        } else if feed_state == "offline_illustrative_fallback" {
+            println!("    ⚠  OFFLINE ILLUSTRATIVE FALLBACK — no real advisory data was");
+            println!("       consulted. Set TALLOW_ADVISORY_FILE for real verdicts.");
+        } else {
+            println!("    ⚠  Vulnerability posture unknown ({feed_state}): {feed_error}");
+            println!("       Set TALLOW_ADVISORY_FILE to a local JSON advisory feed");
+            println!("       (schema tallow.advisory.feed.v1) for feed-derived verdicts.");
         }
 
         // Recommendations
@@ -13132,7 +14661,2322 @@ fn run_cloud_audit(
     }
 }
 
-// ── PIA Tests ────────────────────────────────────────────────────────────────
+// ── Doctor: scraper-critical stdlib surface helpers ─────────────────────────
+
+/// Check that `stdlib/<module>.tl` declares the given function/method name.
+fn stdlib_declaration_contains(module: &str, function: &str) -> bool {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("stdlib")
+        .join(format!("{module}.tl"));
+    let Ok(source) = std::fs::read_to_string(&path) else {
+        return false;
+    };
+    // Any "fn <name>" declaration (native, free, or impl method) counts.
+    source.lines().any(|line| {
+        line.trim_start()
+            .trim_start_matches("native ")
+            .trim_start()
+            .strip_prefix("fn ")
+            .is_some_and(|rest| {
+                rest.split(|c: char| !c.is_alphanumeric() && c != '_')
+                    .next()
+                    .is_some_and(|n| n == function)
+            })
+    })
+}
+
+/// Check that the Rust runtime knows how to dispatch a surface name.
+/// Module functions ("http.get") go through stdlib dispatch; method-style
+/// surfaces ("Response.text", "HtmlDocument.select") through interp builtins
+/// or dispatch_method. A source-level presence check in the module's Rust
+/// file (or interp) is the honest dependency-free proxy.
+fn stdlib_dispatches(surface: &str, module: &str) -> bool {
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = vec![
+        manifest.join("src/stdlib/mod.rs"),
+        manifest.join("src/interp.rs"),
+        // Method-style surfaces are often implemented inline in interp.rs;
+        // also check by bare method name there. Module file checked too.
+    ];
+    let module_rs = manifest.join(format!("src/stdlib/{module}.rs"));
+    if module_rs.exists() {
+        files.push(module_rs);
+    }
+    let method = surface.rsplit('.').next().unwrap_or(surface);
+    files.iter().any(|p| {
+        std::fs::read_to_string(p)
+            .map(|src| src.contains(surface) || src.contains(&format!("\"{method}\"")))
+            .unwrap_or(false)
+    })
+}
+
+/// Check that the module has at least one #[cfg(test)] unit in its Rust file.
+fn stdlib_surface_has_tests(module: &str) -> bool {
+    let candidates = [
+        format!("src/stdlib/{module}.rs"),
+        format!("src/stdlib/{module}_method.rs"),
+    ];
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    candidates.iter().any(|rel| {
+        let p = manifest.join(rel);
+        std::fs::read_to_string(&p)
+            .map(|src| src.contains("#[cfg(test)]") || src.contains("#[test]"))
+            .unwrap_or(false)
+            // Method-host modules may live in interp/html dispatch instead;
+            // fall back to the shared integration test file.
+            || manifest
+                .join("tests")
+                .join("stdlib_dispatch.rs")
+                .metadata()
+                .map(|m| m.len() > 0)
+                .unwrap_or(false)
+    })
+}
+
+// ── Doctor: capabilities report (roadmap #8, 2026-09-05) ────────────────────
+// Honest, machine-readable per-module capability classification over the
+// stdlib dispatch table (~100 modules) plus the CLI command surface (~70).
+// Every classification is derived from a source scan (src/stdlib/mod.rs
+// dispatch table, per-module Rust source, stdlib/*.tl declarations,
+// src/interp.rs inline builtins) and each module entry carries file:line
+// evidence. The pure classifier (`classify_cap`) is unit-testable without
+// building the binary.
+
+const CAPABILITIES_SCHEMA_VERSION: &str = "tallow.doctor.capabilities.v1";
+
+/// Capability classification for one stdlib module.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CapStatus {
+    /// Dispatch/inline surface is real: >=1 function is routable and returns
+    /// a real Ok or a non-gate error (missing-arg etc.). Rule: "module's
+    /// dispatch returns Some for >=1 fn".
+    Real,
+    /// Module self-describes as a contract/facade boundary ("contract stub",
+    /// "not yet available", "facade" wording in its header docs).
+    Facade,
+    /// Routable surface exists but only returns honest Err for a real-but-
+    /// gated capability (db bridge requires interp support, requires live
+    /// browser / real-ml feature, hard-gated, ...).
+    Gated,
+    /// Declared in stdlib/<module>.tl (often CAPITAL-spelled) but unreachable
+    /// from .tl: no dispatch arm and no inline interp builtin answers it.
+    FacadeGap,
+    /// Registered dispatch module that only routes type-namespace struct
+    /// methods (sentinel types); no callable module functions of its own.
+    TypeOnly,
+    /// No evidence found either way.
+    Unverified,
+}
+
+impl CapStatus {
+    fn as_str(self) -> &'static str {
+        match self {
+            CapStatus::Real => "real",
+            CapStatus::Facade => "facade",
+            CapStatus::Gated => "gated",
+            CapStatus::FacadeGap => "facade_gap",
+            CapStatus::TypeOnly => "type_only",
+            CapStatus::Unverified => "unverified",
+        }
+    }
+}
+
+/// Wording that marks a module as a self-declared facade/contract boundary.
+/// Only the module doc header (first lines of the .rs file) is consulted.
+const FACADE_HEADER_HINTS: &[&str] = &[
+    "facade",
+    "contract boundary",
+    "contract/facade",
+    "intentionally a",
+    "metadata only",
+    "not a second browser runtime",
+];
+
+/// Wording that marks a stub/contract arm anywhere in the module source.
+/// Reported as evidence, not decisive on its own.
+const FACADE_MARK_HINTS: &[&str] = &[
+    "contract stub",
+    "contract_stub",
+    "not yet available",
+    "facade",
+    "contract-level",
+];
+
+/// Wording that marks a real-but-gated capability in source comments/doc.
+const GATE_SOURCE_HINTS: &[&str] = &[
+    "requires interp support",
+    "bridge requires",
+    "not yet implemented",
+    "not yet available",
+    "requires the real",
+    "feature-gated",
+    "requires real-ml",
+    "requires a live browser",
+    "no live browser",
+    "not available without",
+    "requires live",
+    "human-gated",
+    "hard-gated",
+    "live execution",
+    "requires chrome",
+];
+
+/// Wording used to classify a runtime Err message as a gate (not an arg or
+/// I/O error) during dispatch probes.
+const GATE_MSG_HINTS: &[&str] = &[
+    "not yet implemented",
+    "not yet available",
+    "requires interp support",
+    "bridge requires",
+    "requires the real",
+    "requires real-ml",
+    "feature-gated",
+    "requires a live browser",
+    "no live browser",
+    "not available without",
+    "requires live",
+    "human-gated",
+    "hard-gated",
+    "live execution",
+    "requires chrome",
+    "contract-level dispatch",
+    "is gated",
+];
+
+fn contains_any(haystack: &str, needles: &[&str]) -> bool {
+    needles.iter().any(|n| haystack.contains(n))
+}
+
+fn truncate(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        s.to_string()
+    } else {
+        let cut: String = s.chars().take(max).collect();
+        format!("{cut}…")
+    }
+}
+
+/// One top-level `fn` declaration parsed from a stdlib/*.tl file.
+#[derive(Clone, Debug)]
+struct DeclFn {
+    /// Function name (component after the optional `Prefix.`).
+    name: String,
+    /// CAPITAL (or dotted) namespace prefix, e.g. `Extract` for
+    /// `fn Extract.schema(...)`.
+    prefix: Option<String>,
+    /// 1-based source line.
+    line: usize,
+}
+
+/// Find Rust raw-string spans `r#"..."#` / `r##"..."##` as byte ranges
+/// (content included), used so sanitize_source never lets embedded quotes
+/// inside raw strings desync its string-state tracking.
+fn raw_string_spans(src: &str) -> Vec<(usize, usize)> {
+    let b = src.as_bytes();
+    let n = b.len();
+    let mut spans = Vec::new();
+    let mut i = 0usize;
+    while i + 2 < n {
+        if b[i] == b'r' {
+            let mut j = i + 1;
+            while j < n && b[j] == b'#' {
+                j += 1;
+            }
+            if j > i + 1 && j < n && b[j] == b'"' {
+                let k = j - i - 1; // number of '#'
+                let mut x = j + 1;
+                while x + 1 + k <= n {
+                    if b[x] == b'"' && b[x + 1..x + 1 + k].iter().all(|&c| c == b'#') {
+                        spans.push((i, x + 1 + k));
+                        i = x + 1 + k;
+                        break;
+                    }
+                    x += 1;
+                }
+                continue;
+            }
+        }
+        i += 1;
+    }
+    spans
+}
+
+/// Replace string literals and `//` line comments with spaces so brace
+/// counting in `fn_body_range` never trips on braces inside strings/comments.
+/// Output preserves the input's BYTE length (multibyte chars become one space
+/// per UTF-8 byte, newlines inside strings/comments are kept) so byte offsets
+/// computed on the sanitized copy slice the original safely.
+fn sanitize_source(src: &str) -> String {
+    fn push_blanks(out: &mut String, len: usize) {
+        for _ in 0..len {
+            out.push(' ');
+        }
+    }
+    let raw_spans = raw_string_spans(src);
+    let mut out = String::with_capacity(src.len());
+    let mut chars = src.chars().peekable();
+    let mut in_str = false;
+    while let Some(c) = chars.next() {
+        let pos = out.len();
+        // Raw string content (r#"..."#) — blank but keep newlines.
+        if raw_spans.iter().any(|(a, b)| pos >= *a && pos < *b) {
+            if c == '\n' {
+                out.push('\n');
+            } else {
+                push_blanks(&mut out, c.len_utf8());
+            }
+            continue;
+        }
+        if in_str {
+            if c == '\n' {
+                out.push('\n');
+            } else {
+                push_blanks(&mut out, c.len_utf8());
+            }
+            if c == '\\' {
+                if let Some(n) = chars.next() {
+                    if n == '\n' {
+                        out.push('\n');
+                    } else {
+                        push_blanks(&mut out, n.len_utf8());
+                    }
+                }
+            } else if c == '"' {
+                in_str = false;
+            }
+            continue;
+        }
+        match c {
+            '\'' if !in_str => {
+                // Char literal like '"' or '\'' may embed a double quote and
+                // would otherwise desync the string-state tracking. Blank the
+                // whole `'...'` (or `'\x'`) literal when a closing quote is
+                // found within the next few chars; otherwise this is a
+                // lifetime (`'a`) and the quote is kept as code.
+                let mut clone = chars.clone();
+                let mut body_chars = 0usize; // content chars after opener
+                match clone.next() {
+                    Some('\\') => {
+                        if clone.next().is_some() {
+                            body_chars = 2;
+                        }
+                    }
+                    Some(_c2) => body_chars = 1,
+                    None => {}
+                }
+                let is_char_literal = matches!(clone.next(), Some('\''));
+                if is_char_literal {
+                    out.push(' ');
+                    for _ in 0..(body_chars + 1) {
+                        if let Some(n) = chars.next() {
+                            if n == '\n' {
+                                out.push('\n');
+                            } else {
+                                push_blanks(&mut out, n.len_utf8());
+                            }
+                        }
+                    }
+                    continue;
+                }
+                out.push('\'');
+            }
+            '"' => {
+                in_str = true;
+                out.push(' ');
+            }
+            '/' if chars.peek() == Some(&'/') => {
+                out.push(' ');
+                out.push(' ');
+                chars.next();
+                for n in chars.by_ref() {
+                    if n == '\n' {
+                        out.push('\n');
+                        break;
+                    }
+                    push_blanks(&mut out, n.len_utf8());
+                }
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Byte range (start..end) of the first function whose signature contains
+/// `sig`, found on sanitized source (indices are valid on the original too).
+fn fn_body_range(src_san: &str, sig: &str) -> Option<(usize, usize)> {
+    let start = src_san.find(sig)?;
+    let open_rel = src_san[start..].find('{')?;
+    let open = start + open_rel;
+    let mut depth = 0usize;
+    for (i, ch) in src_san[open..].char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some((start, open + i + 1));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Extract `"quoted"` tokens from a text segment.
+fn quoted_tokens(segment: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut rest = segment;
+    while let Some(q0) = rest.find('"') {
+        let after = &rest[q0 + 1..];
+        if let Some(q1) = after.find('"') {
+            tokens.push(after[..q1].to_string());
+            rest = &after[q1 + 1..];
+        } else {
+            break;
+        }
+    }
+    tokens
+}
+
+/// Extract `"quoted"` tokens from the left-hand side of a match arm line.
+fn quoted_tokens_before_arrow(line: &str) -> Vec<String> {
+    let Some(eq_pos) = line.find("=>") else {
+        return Vec::new();
+    };
+    quoted_tokens(&line[..eq_pos])
+}
+
+/// Parse the match arms of a `pub fn dispatch` / `pub fn dispatch_method`
+/// body. Returns the arm keys (quoted tokens whose arm does not return None)
+/// and the number of arms.
+fn dispatch_arm_keys(body: &str) -> (Vec<String>, usize) {
+    let mut keys = Vec::new();
+    let mut arm_count = 0usize;
+    for line in body.lines() {
+        let Some(eq_pos) = line.find("=>") else {
+            continue;
+        };
+        let lhs = line[..eq_pos].trim_start();
+        if lhs.is_empty() || lhs.starts_with('_') {
+            continue;
+        }
+        // Only genuine arm-head lines carry quoted string keys on the LHS.
+        // (Inner `match` lines inside block arms do not.)
+        let toks = quoted_tokens_before_arrow(line);
+        if toks.is_empty() {
+            continue;
+        }
+        let rhs = line[eq_pos + 2..].trim_start();
+        if rhs.starts_with("None") {
+            continue;
+        }
+        arm_count += 1;
+        for t in toks {
+            if !keys.contains(&t) {
+                keys.push(t);
+            }
+        }
+    }
+    (keys, arm_count)
+}
+
+/// Parse the dispatch table in src/stdlib/mod.rs: map canonical module ->
+/// alias keys (lowercase keys + capitalized type namespaces) and the set of
+/// every registered key.
+fn parse_dispatch_table(
+    mod_rs: &str,
+) -> (
+    std::collections::BTreeMap<String, Vec<String>>,
+    std::collections::BTreeSet<String>,
+) {
+    let san = sanitize_source(mod_rs);
+    let mut map: std::collections::BTreeMap<String, Vec<String>> =
+        std::collections::BTreeMap::new();
+    let mut all_keys: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+
+    let Some((_, end)) = fn_body_range(&san, "pub fn dispatch(module: &str, function: &str") else {
+        return (map, all_keys);
+    };
+    let body = &mod_rs[..end];
+    let lines: Vec<&str> = body.lines().collect();
+    let mut i = 0usize;
+    while i < lines.len() {
+        let line = lines[i];
+        let Some(eq_pos) = line.find("=>") else {
+            i += 1;
+            continue;
+        };
+        let lhs = line[..eq_pos].trim_start();
+        if lhs.is_empty() || lhs.starts_with('_') {
+            i += 1;
+            continue;
+        }
+        let rhs = line[eq_pos + 2..].trim_start();
+        if rhs.starts_with("None") {
+            i += 1;
+            continue;
+        }
+        let toks = quoted_tokens_before_arrow(line);
+        for t in &toks {
+            all_keys.insert(t.clone());
+        }
+        // Block form: `"Target" | ... => { osint::dispatch(&format!(...)) }`.
+        let canonical = if rhs.starts_with('{') {
+            // Scan forward for the `ident::dispatch(&format!` call.
+            let mut found: Option<String> = None;
+            let mut j = i;
+            while j < lines.len() && found.is_none() {
+                if let Some(p) = lines[j].find("::dispatch(&format!") {
+                    let prefix = &lines[j][..p];
+                    found = prefix
+                        .rsplit(|c: char| !c.is_alphanumeric() && c != '_')
+                        .next()
+                        .map(|s| s.to_string());
+                }
+                j += 1;
+            }
+            found
+        } else if let Some(p) = rhs.find("::dispatch") {
+            rhs[..p]
+                .rsplit(|c: char| !c.is_alphanumeric() && c != '_')
+                .next()
+                .map(|s| s.to_string())
+        } else {
+            None
+        };
+        if let Some(c) = canonical {
+            let entry = map.entry(c).or_default();
+            for t in toks {
+                if !entry.contains(&t) {
+                    entry.push(t);
+                }
+            }
+        }
+        i += 1;
+    }
+    (map, all_keys)
+}
+
+/// Parse top-level (non-impl, column-0) `fn` / `native fn` declarations from a
+/// stdlib/*.tl file. Dot-prefixed names (`fn Extract.schema`) yield a prefix.
+fn parse_tl_decls(src: &str) -> Vec<DeclFn> {
+    let san = sanitize_source(src);
+    let orig_lines: Vec<&str> = src.lines().collect();
+    let san_lines: Vec<&str> = san.lines().collect();
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    for (idx, sline) in san_lines.iter().enumerate() {
+        let oline = orig_lines.get(idx).copied().unwrap_or("");
+        // fn-ness is judged at the depth carried from PREVIOUS lines so a
+        // `fn x(...) {` declaration with an inline body brace still parses.
+        if depth == 0 && oline.starts_with("fn ") {
+            let r = &oline[3..];
+            let name_part: String = r
+                .split(|c: char| c == '(' || c.is_whitespace())
+                .next()
+                .unwrap_or("")
+                .to_string();
+            if !name_part.is_empty() {
+                let (prefix, name) = match name_part.split_once('.') {
+                    Some((p, n)) => (Some(p.to_string()), n.to_string()),
+                    None => (None, name_part),
+                };
+                if !name.is_empty() && !name.contains('.') {
+                    out.push(DeclFn {
+                        name,
+                        prefix,
+                        line: idx + 1,
+                    });
+                }
+            }
+        } else if depth == 0 && oline.starts_with("native fn ") {
+            let r = &oline[10..];
+            let name_part: String = r
+                .split(|c: char| c == '(' || c.is_whitespace())
+                .next()
+                .unwrap_or("")
+                .to_string();
+            if !name_part.is_empty() {
+                let (prefix, name) = match name_part.split_once('.') {
+                    Some((p, n)) => (Some(p.to_string()), n.to_string()),
+                    None => (None, name_part),
+                };
+                if !name.is_empty() && !name.contains('.') {
+                    out.push(DeclFn {
+                        name,
+                        prefix,
+                        line: idx + 1,
+                    });
+                }
+            }
+        }
+        // Update brace depth from this line (sanitized: strings/comments
+        // blanked, so only real braces remain).
+        for ch in sline.chars() {
+            match ch {
+                '{' => depth += 1,
+                '}' => depth -= 1,
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// Distinct `"module.fn"` builtin names implemented inline in src/interp.rs.
+fn inline_interp_fns(interp_src: &str, module: &str) -> Vec<String> {
+    let needle = format!("\"{module}.");
+    let mut names = Vec::new();
+    let mut rest = interp_src;
+    while let Some(pos) = rest.find(&needle) {
+        let after = &rest[pos + needle.len()..];
+        let name: String = after
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        if !name.is_empty() && !names.contains(&name) {
+            names.push(name);
+        }
+        rest = after;
+    }
+    names
+}
+
+/// Aggregated per-module evidence fed to the pure classifier.
+#[derive(Clone, Debug)]
+struct ModuleSignals {
+    module: String,
+    aliases: Vec<String>,
+    /// Top-level fns declared in stdlib/<module>.tl.
+    declared: Vec<DeclFn>,
+    /// Declared fns that a dispatch probe answered with Some.
+    declared_dispatch_reachable: Vec<String>,
+    /// Declared fns answered by an inline interp.rs `"module.fn"` builtin.
+    declared_inline_reachable: Vec<String>,
+    /// Declared fns whose only dispatch answer is a gate Err.
+    declared_gated: Vec<String>,
+    /// Dispatch arm keys found in the module's Rust dispatch fn.
+    arm_keys: Vec<String>,
+    /// Zero-arg probe totals across declared + arm probes (deduped by name).
+    ok_probes: usize,
+    gate_probes: usize,
+    other_probes: usize,
+    /// Probes that failed to verify: panicked or timed out. A module whose
+    /// probes ALL failed must not be reported Real (honest Unverified).
+    probe_uncertain: usize,
+    /// Distinct inline interp builtin fns for this module.
+    inline_fns: Vec<String>,
+    method_arm_count: usize,
+    facade_header: bool,
+    /// file:line evidence citations, filled by the scanner.
+    evidence: Vec<String>,
+}
+
+impl ModuleSignals {
+    fn new(module: &str) -> Self {
+        ModuleSignals {
+            module: module.to_string(),
+            aliases: Vec::new(),
+            declared: Vec::new(),
+            declared_dispatch_reachable: Vec::new(),
+            declared_inline_reachable: Vec::new(),
+            declared_gated: Vec::new(),
+            arm_keys: Vec::new(),
+            ok_probes: 0,
+            gate_probes: 0,
+            other_probes: 0,
+            probe_uncertain: 0,
+            inline_fns: Vec::new(),
+            method_arm_count: 0,
+            facade_header: false,
+            evidence: Vec::new(),
+        }
+    }
+
+    fn declared_reachable(&self) -> usize {
+        self.declared_dispatch_reachable.len() + self.declared_inline_reachable.len()
+    }
+}
+
+/// Pure classifier. Decision order (documented, deterministic):
+///   1. self-declared facade/contract-boundary header   -> Facade
+///   2. declared surface exists but nothing answers it  -> FacadeGap
+///   3. every routable probe returns a gate Err         -> Gated
+///   4. any real Ok / non-gate routable / inline builtin-> Real
+///   5. dispatch_method type routing only               -> TypeOnly
+///   6. declared-but-dead leftovers                     -> FacadeGap
+///   7. no evidence                                     -> Unverified
+fn classify_cap(s: &ModuleSignals) -> CapStatus {
+    if s.facade_header {
+        return CapStatus::Facade;
+    }
+    let declared_any = !s.declared.is_empty();
+    if declared_any
+        && s.declared_reachable() == 0
+        && s.declared_gated.is_empty()
+        && s.inline_fns.is_empty()
+    {
+        return CapStatus::FacadeGap;
+    }
+    if (s.gate_probes > 0 || !s.declared_gated.is_empty())
+        && s.ok_probes == 0
+        && s.other_probes == 0
+    {
+        return CapStatus::Gated;
+    }
+    if s.ok_probes > 0
+        || s.other_probes > 0
+        || s.declared_reachable() > 0
+        || !s.inline_fns.is_empty()
+        || !s.arm_keys.is_empty()
+    {
+        return CapStatus::Real;
+    }
+    if s.method_arm_count > 0 {
+        return CapStatus::TypeOnly;
+    }
+    if declared_any {
+        return CapStatus::FacadeGap;
+    }
+    CapStatus::Unverified
+}
+
+/// Human summary for a classified module.
+fn cap_summary(s: &ModuleSignals, status: CapStatus) -> String {
+    match status {
+        CapStatus::Real => format!(
+            "real dispatch/inline surface: {} declared fns reachable ({} dispatch, {} inline), {} arm keys, {} Ok probe(s)",
+            s.declared_reachable(),
+            s.declared_dispatch_reachable.len(),
+            s.declared_inline_reachable.len(),
+            s.arm_keys.len(),
+            s.ok_probes
+        ),
+        CapStatus::Facade => format!(
+            "self-described facade/contract boundary (header wording; {} arm keys, {} method arms)",
+            s.arm_keys.len(),
+            s.method_arm_count
+        ),
+        CapStatus::Gated => format!(
+            "surface routable but returns only honest Err for a real-but-gated capability ({} gate probe(s), {} Ok probe(s), {} other Err probe(s))",
+            s.gate_probes, s.ok_probes, s.other_probes
+        ),
+        CapStatus::FacadeGap => format!(
+            "declared in stdlib/{}.tl but unreachable from .tl: {} declared fn(s), {} reachable via dispatch, {} inline",
+            s.module,
+            s.declared.len(),
+            s.declared_dispatch_reachable.len(),
+            s.declared_inline_reachable.len()
+        ),
+        CapStatus::TypeOnly => format!(
+            "registered type-namespace module: dispatch_method routes {} struct types, no callable module functions",
+            s.method_arm_count
+        ),
+        CapStatus::Unverified => "no dispatch arms, declarations, inline builtins, or markers found".to_string(),
+    }
+}
+
+/// Outcome of one guarded dispatch probe. Probing is opt-in (`--probe`);
+/// the default report is pure static classification and never executes a
+/// handler.
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum ProbeOutcome {
+    None,
+    OkValue,
+    ErrText(String),
+    Panicked,
+    TimedOut,
+}
+
+/// Hard wall-clock cap for one runtime probe. A side-effecting handler that
+/// blocks (network, browser spawn) must cost at most this much, never hang
+/// the whole report.
+const PROBE_TIMEOUT_SECS: u64 = 2;
+
+/// Run a probe closure in a dedicated thread with catch_unwind containment
+/// AND a hard timeout. A handler that panics reports `Panicked`; one that
+/// blocks past the timeout reports `TimedOut` (the leaked thread can no
+/// longer stall the report and dies with the process).
+fn run_guarded_probe<F>(f: F) -> ProbeOutcome
+where
+    F: FnOnce() -> ProbeOutcome + Send + 'static,
+{
+    let (tx, rx) = std::sync::mpsc::channel();
+    let builder = std::thread::Builder::new()
+        .name("cap-probe".to_string())
+        .stack_size(16 * 1024 * 1024);
+    match builder.spawn(move || {
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
+            .unwrap_or(ProbeOutcome::Panicked);
+        let _ = tx.send(outcome);
+    }) {
+        Ok(_) => match rx.recv_timeout(std::time::Duration::from_secs(PROBE_TIMEOUT_SECS)) {
+            Ok(outcome) => outcome,
+            Err(_) => ProbeOutcome::TimedOut,
+        },
+        // Thread could not even be spawned (resource limits): treat as an
+        // unverifiable probe rather than a capability signal.
+        Err(_) => ProbeOutcome::Panicked,
+    }
+}
+
+/// Zero-arg dispatch probe: thread + catch_unwind + hard timeout so neither a
+/// panic nor a side-effecting hang can ever stall the report.
+fn probe_dispatch(module: &str, function: &str) -> ProbeOutcome {
+    let m = module.to_string();
+    let f = function.to_string();
+    run_guarded_probe(move || {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            tallow::stdlib::dispatch(&m, &f, Vec::new())
+        }))
+        .map(|r| match r {
+            Some(Ok(_)) => ProbeOutcome::OkValue,
+            Some(Err(msg)) => ProbeOutcome::ErrText(msg),
+            None => ProbeOutcome::None,
+        })
+        .unwrap_or(ProbeOutcome::Panicked)
+    })
+}
+
+fn is_gate_msg(msg: &str) -> bool {
+    contains_any(&msg.to_ascii_lowercase(), GATE_MSG_HINTS)
+}
+
+/// One parsed dispatch arm: quoted route keys plus the full RHS source text.
+#[derive(Clone, Debug)]
+struct DispatchArm {
+    keys: Vec<String>,
+    /// Original RHS source (everything after `=>`, trailing separator
+    /// stripped, trimmed).
+    rhs: String,
+}
+
+fn arm_is_none(arm: &DispatchArm) -> bool {
+    arm.keys.is_empty() || arm.rhs.trim_start().starts_with("None")
+}
+
+/// Copy of `s` with Rust `//` and `/* */` comments removed while string
+/// literals are preserved. Used to read dispatch-arm keys so quoted words
+/// inside comments between arms can never be mistaken for route keys.
+fn comment_free(s: &str) -> String {
+    let mut out = String::new();
+    let mut chars = s.chars().peekable();
+    let mut in_str = false;
+    while let Some(c) = chars.next() {
+        if in_str {
+            out.push(c);
+            if c == '\\' {
+                if let Some(n) = chars.next() {
+                    out.push(n);
+                }
+            } else if c == '"' {
+                in_str = false;
+            }
+            continue;
+        }
+        match c {
+            '"' => {
+                in_str = true;
+                out.push(c);
+            }
+            '/' if chars.peek() == Some(&'/') => {
+                for n in chars.by_ref() {
+                    if n == '\n' {
+                        out.push('\n');
+                        break;
+                    }
+                }
+            }
+            '/' if chars.peek() == Some(&'*') => {
+                chars.next(); // consume '*'
+                let mut prev = '\0';
+                while let Some(n) = chars.next() {
+                    if prev == '*' && n == '/' {
+                        break;
+                    }
+                    if n == '\n' {
+                        out.push('\n');
+                    }
+                    prev = n;
+                }
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Split a module `dispatch` fn body into its match arms. Structural
+/// boundaries (arrows, separator commas, braces) are found on a sanitized
+/// copy (strings/comments blanked, byte-identical offsets) so braces inside
+/// string literals can never desync the walk; route keys are recovered from
+/// the comment-free original text of each arm head.
+fn parse_dispatch_arms(body: &str) -> Vec<DispatchArm> {
+    let san = sanitize_source(body);
+    let s = san.as_bytes();
+    let n = s.len();
+    let mut arms: Vec<DispatchArm> = Vec::new();
+    let (mut bd, mut pd) = (0i32, 0i32);
+    let mut i = 0usize;
+    let mut head_start = 0usize;
+    // (arm_level, rhs_start, keys) while an RHS is being collected.
+    let mut open: Option<(i32, usize, Vec<String>)> = None;
+    // Position of the `}` that returned us to the arm level (block RHS end)
+    // — needed because Rust allows a block-bodied arm to be followed by the
+    // next arm WITHOUT a separator comma.
+    let mut block_end: Option<usize> = None;
+    while i < n {
+        let c = s[i];
+        match c {
+            b'(' => pd += 1,
+            b')' => pd = (pd - 1).max(0),
+            b'{' => {
+                bd += 1;
+                if open.is_none() {
+                    // fn/match opener at head phase: the next head starts here.
+                    head_start = i + 1;
+                }
+            }
+            b'}' => {
+                bd = (bd - 1).max(0);
+                if let Some((lvl, _, _)) = &open {
+                    // The enclosing match's closing brace ends the last arm
+                    // when it had no trailing separator comma.
+                    if bd == *lvl - 1 && pd == 0 {
+                        if let Some((_, rhs_start, keys)) = open.take() {
+                            let end = block_end.unwrap_or(i);
+                            arms.push(DispatchArm {
+                                keys,
+                                rhs: body[rhs_start..end].trim().to_string(),
+                            });
+                        }
+                        block_end = None;
+                    } else if bd == *lvl && pd == 0 {
+                        // A block RHS just closed at arm level; if the next
+                        // construct is another arm head (no comma), the RHS
+                        // ends here.
+                        block_end = Some(i);
+                    }
+                }
+            }
+            b'=' => {
+                if i + 1 < n && s[i + 1] == b'>' && pd == 0 {
+                    if let Some((lvl, rhs_start, keys)) = open.take() {
+                        if bd == lvl {
+                            // New arm head right after a block RHS with no
+                            // separator comma: close the previous arm at the
+                            // end of its block.
+                            let end = block_end.unwrap_or(i);
+                            arms.push(DispatchArm {
+                                keys,
+                                rhs: body[rhs_start..end].trim().to_string(),
+                            });
+                            if let Some(be) = block_end {
+                                head_start = be + 1;
+                            }
+                            block_end = None;
+                        } else {
+                            // Arrow nested deeper inside the RHS: keep walking.
+                            open = Some((lvl, rhs_start, keys));
+                        }
+                    }
+                    if open.is_none() {
+                        let head = comment_free(&body[head_start..i]);
+                        let keys = quoted_tokens(&head);
+                        open = Some((bd, i + 2, keys));
+                        i += 1; // consume '>'
+                    }
+                }
+            }
+            b',' if pd == 0 => {
+                if let Some((lvl, rhs_start, keys)) = open.take() {
+                    if bd == lvl {
+                        // Arm-terminating separator comma.
+                        arms.push(DispatchArm {
+                            keys,
+                            rhs: body[rhs_start..i].trim().to_string(),
+                        });
+                        head_start = i + 1;
+                        block_end = None;
+                    } else {
+                        // Comma nested deeper inside a block RHS: keep walking.
+                        open = Some((lvl, rhs_start, keys));
+                    }
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    arms
+}
+
+/// Static (no-execution) classification of a dispatch arm's body.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum StaticArmKind {
+    /// Arm returns a real value / `Ok`, or routes to a helper that can return
+    /// `Ok` (or whose body cannot be proven Err-only).
+    Real,
+    /// Err-only arm whose message reads as a hard gate ("requires ...",
+    /// "not yet implemented", ...).
+    Gate,
+    /// Err-only arm with an ordinary message (missing argument, I/O, ...).
+    ArgErr,
+    /// `=> None` / keyless wildcard arm: not routable, no signal.
+    NoneArm,
+}
+
+fn rank_static_kind(kind: StaticArmKind) -> i32 {
+    match kind {
+        StaticArmKind::Real => 2,
+        StaticArmKind::ArgErr => 1,
+        StaticArmKind::Gate => 0,
+        StaticArmKind::NoneArm => -1,
+    }
+}
+
+/// Classify one arm body purely from source: REAL when the RHS or its helper
+/// fn can return `Ok` (or proof is impossible); GATE when every reachable
+/// return is an `Err` whose message carries gate wording; ARG_ERR for
+/// Err-only arms with ordinary messages. Nothing is executed.
+fn static_arm_kind(arm: &DispatchArm, file_orig: &str, file_san: &str) -> StaticArmKind {
+    let rhs = arm.rhs.trim();
+    if rhs.is_empty() || rhs.starts_with("None") {
+        return StaticArmKind::NoneArm;
+    }
+    let rhs_san = sanitize_source(rhs);
+    if rhs_san.contains("Ok(") {
+        return StaticArmKind::Real;
+    }
+    if let Some(err_pos) = rhs_san.find("Err(") {
+        // Payload of the Err(...): string literal / format! / const / helper.
+        let t = rhs_san[err_pos + 4..].trim_start();
+        let ident_end = t
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .unwrap_or(t.len());
+        let ident = &t[..ident_end];
+        let after = t[ident_end..].trim_start();
+        if !ident.is_empty() && after.starts_with('(') && !matches!(ident, "format" | "concat") {
+            // Err payload produced by a helper fn in this file.
+            if let Some((hs, he)) = fn_body_range(file_san, &format!("fn {ident}(")) {
+                let hbody = &file_orig[hs..he];
+                let hsan = sanitize_source(hbody);
+                if hsan.contains("Ok(") {
+                    return StaticArmKind::Real;
+                }
+                if hsan.contains("Err(") {
+                    let texts = collect_text_evidence(file_orig, hbody, &hsan);
+                    return if is_gate_msg(&texts.join(" | ")) {
+                        StaticArmKind::Gate
+                    } else {
+                        StaticArmKind::ArgErr
+                    };
+                }
+                return StaticArmKind::Real;
+            }
+            return StaticArmKind::Real; // helper lives elsewhere: unprovable
+        }
+        let texts = collect_text_evidence(file_orig, rhs, &rhs_san);
+        return if is_gate_msg(&texts.join(" | ")) {
+            StaticArmKind::Gate
+        } else {
+            StaticArmKind::ArgErr
+        };
+    }
+    // No Err in the RHS: a real value, or a helper that may Err/Ok on its own.
+    if let Some(sp) = rhs_san.find("Some(") {
+        let t = rhs_san[sp + 5..].trim_start();
+        let ident_end = t
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .unwrap_or(t.len());
+        let ident = &t[..ident_end];
+        if !ident.is_empty()
+            && t[ident_end..].trim_start().starts_with('(')
+            && !matches!(ident, "Ok")
+        {
+            if let Some((hs, he)) = fn_body_range(file_san, &format!("fn {ident}(")) {
+                let hbody = &file_orig[hs..he];
+                let hsan = sanitize_source(hbody);
+                if hsan.contains("Ok(") {
+                    return StaticArmKind::Real;
+                }
+                if hsan.contains("Err(") {
+                    let texts = collect_text_evidence(file_orig, hbody, &hsan);
+                    return if is_gate_msg(&texts.join(" | ")) {
+                        StaticArmKind::Gate
+                    } else {
+                        StaticArmKind::ArgErr
+                    };
+                }
+            }
+        }
+    }
+    StaticArmKind::Real
+}
+
+/// Gather message text that can explain an Err: quoted string literals from
+/// the code plus any ALL_CAPS const (e.g. `const BRIDGE_MSG: &str = "..."`)
+/// the code references — enough to run gate-wording detection without
+/// executing anything.
+fn collect_text_evidence(file_orig: &str, code_orig: &str, code_san: &str) -> Vec<String> {
+    let mut texts = quoted_strings(code_orig);
+    let b = code_san.as_bytes();
+    let mut i = 0usize;
+    while i < b.len() {
+        if b[i].is_ascii_uppercase() {
+            let mut j = i;
+            while j < b.len() && (b[j].is_ascii_uppercase() || b[j] == b'_' || b[j].is_ascii_digit())
+            {
+                j += 1;
+            }
+            let ident = &code_san[i..j];
+            let after_ok = j >= b.len()
+                || (!b[j].is_ascii_uppercase() && b[j] != b'_' && !b[j].is_ascii_digit());
+            if j > i + 2 && after_ok && ident.contains('_') {
+                texts.extend(const_strings(file_orig, &format!("const {ident}")));
+            }
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    texts
+}
+
+/// Quoted string literal contents found in `s` (naive scan — messages do not
+/// embed escaped quotes in practice; sufficient for gate-wording detection).
+fn quoted_strings(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = s;
+    while let Some(q0) = rest.find('"') {
+        let after = &rest[q0 + 1..];
+        if let Some(q1) = after.find('"') {
+            out.push(after[..q1].to_string());
+            rest = &after[q1 + 1..];
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+/// String literal contents of a `const NAME: ... = "..."` definition (and the
+/// following continuation lines, for multi-line string consts).
+fn const_strings(file_orig: &str, const_needle: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let lines: Vec<&str> = file_orig.lines().collect();
+    for (idx, l) in lines.iter().enumerate() {
+        if l.contains(const_needle) {
+            let end = (idx + 5).min(lines.len());
+            out.extend(quoted_strings(&lines[idx..end].join(" ")));
+        }
+    }
+    out
+}
+
+/// Does a dispatch arm key answer a declared fn? Handles plain names and the
+/// composed `Prefix.name` form used by CAPITAL-namespace routing
+/// (`"Extract.schema"`), matching by prefix case-insensitively against the
+/// declaration's prefix or the canonical module name.
+fn decl_key_matches(key: &str, d: &DeclFn, canonical: &str) -> bool {
+    if key == d.name {
+        return true;
+    }
+    let Some((p, n)) = key.rsplit_once('.') else {
+        return false;
+    };
+    if n != d.name {
+        return false;
+    }
+    match d.prefix.as_deref() {
+        Some(prefix) => {
+            p == prefix || p.eq_ignore_ascii_case(prefix) || p.eq_ignore_ascii_case(canonical)
+        }
+        None => p.eq_ignore_ascii_case(canonical),
+    }
+}
+
+/// Static (no-execution) resolution of one .tl declaration against the
+/// dispatch arms of its candidate modules.
+fn static_decl_resolution(
+    d: &DeclFn,
+    candidates: &[String],
+    canonical: &str,
+    cache: &ModuleSourceCache,
+) -> Option<(String, StaticArmKind)> {
+    for cand in candidates {
+        let Some(cm) = cache.get(cand) else {
+            continue;
+        };
+        let mut best: Option<StaticArmKind> = None;
+        for arm in &cm.arms {
+            if arm_is_none(arm) {
+                continue;
+            }
+            if !arm.keys.iter().any(|k| decl_key_matches(k, d, canonical)) {
+                continue;
+            }
+            let kind = static_arm_kind(arm, &cm.rs_src, &cm.rs_san);
+            best = Some(match best {
+                None => kind,
+                Some(b) => {
+                    if rank_static_kind(kind) > rank_static_kind(b) {
+                        kind
+                    } else {
+                        b
+                    }
+                }
+            });
+        }
+        if let Some(kind) = best {
+            if kind != StaticArmKind::NoneArm {
+                return Some((cand.clone(), kind));
+            }
+        }
+    }
+    None
+}
+
+/// Static arm-surface pass (no execution): classify each distinct dispatch
+/// arm key from its source body and count it the way a zero-arg probe would.
+fn static_arm_pass(sig: &mut ModuleSignals, arms: &[DispatchArm], rs_src: &str, rs_san: &str) {
+    let mut done: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for k in &sig.arm_keys {
+        if !done.insert(k.clone()) {
+            continue;
+        }
+        let Some(arm) = arms.iter().find(|a| a.keys.iter().any(|x| x == k)) else {
+            continue;
+        };
+        if arm_is_none(arm) {
+            continue;
+        }
+        match static_arm_kind(arm, rs_src, rs_san) {
+            StaticArmKind::Real => sig.ok_probes += 1,
+            StaticArmKind::Gate => {
+                sig.gate_probes += 1;
+                sig.evidence.push(format!(
+                    "static arm: {}.{k} has Err-only gate body (no execution)",
+                    sig.module
+                ));
+            }
+            StaticArmKind::ArgErr => {
+                sig.other_probes += 1;
+                sig.evidence.push(format!(
+                    "static arm: {}.{k} has Err-only body (no execution)",
+                    sig.module
+                ));
+            }
+            StaticArmKind::NoneArm => {}
+        }
+    }
+}
+
+/// Parsed Rust surface for one stdlib module (shared across alias keys so the
+/// per-module scanner never re-reads files).
+#[derive(Clone)]
+struct CachedModule {
+    rs_src: String,
+    rs_san: String,
+    arms: Vec<DispatchArm>,
+}
+
+type ModuleSourceCache = std::collections::HashMap<String, CachedModule>;
+
+/// Does code (RHS or helper body, sanitized) terminate the process? Some
+/// arms (e.g. `process.exit`) call `std::process::exit`, which no thread or
+/// timeout guard can survive — such arms must never be runtime-probed.
+fn snippet_exits_process(san: &str) -> bool {
+    san.contains("process::exit") || san.contains("::exit(")
+}
+
+/// Static side-effect guard: an arm (RHS or the helper fn it calls) that
+/// terminates the process must not be executed by a probe.
+fn arm_exits_process(arm: &DispatchArm, file_orig: &str, file_san: &str) -> bool {
+    let rhs_san = sanitize_source(arm.rhs.trim());
+    if snippet_exits_process(&rhs_san) {
+        return true;
+    }
+    // Check helpers called by the RHS (same resolution as static_arm_kind).
+    for (pos, _) in rhs_san.match_indices('(') {
+        let head = rhs_san[..pos].trim_end();
+        let ident = head
+            .rsplit(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .next()
+            .unwrap_or("");
+        if ident.is_empty()
+            || matches!(ident, "Some" | "Ok" | "Err" | "format" | "concat" | "return")
+        {
+            continue;
+        }
+        if let Some((hs, he)) = fn_body_range(file_san, &format!("fn {ident}(")) {
+            let hsan = sanitize_source(&file_orig[hs..he]);
+            if snippet_exits_process(&hsan) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Scan one stdlib module and produce its capability record.
+///
+/// Default mode (`probe == false`) is PURE STATIC classification: no dispatch
+/// handler is ever executed, so side-effecting handlers cannot run or hang,
+/// and argument-shape panics are impossible. `--probe` opts into guarded
+/// runtime verification (per-probe thread + catch_unwind + hard timeout).
+fn scan_module_cap(
+    manifest: &std::path::Path,
+    canonical: &str,
+    aliases: &[String],
+    interp_src: &str,
+    all_keys: &std::collections::BTreeSet<String>,
+    cache: &ModuleSourceCache,
+    probe: bool,
+) -> serde_json::Value {
+    let mut sig = ModuleSignals::new(canonical);
+    sig.aliases = aliases.to_vec();
+
+    let rs_rel = format!("src/stdlib/{canonical}.rs");
+    let cached = cache.get(canonical);
+    let (rs_src, san) = match cached {
+        Some(c) => (c.rs_src.as_str(), c.rs_san.as_str()),
+        None => ("", ""),
+    };
+    let mut probe_aborted = false;
+
+    if !rs_src.is_empty() {
+        if let Some((s0, e0)) = fn_body_range(san, "pub fn dispatch(") {
+            let body = &rs_src[s0..e0];
+            let (keys, _n) = dispatch_arm_keys(body);
+            sig.arm_keys = keys;
+            let arms = parse_dispatch_arms(body);
+            if probe && !probe_aborted {
+                // Opt-in runtime verification. Each probe runs in its own
+                // thread with catch_unwind AND a hard timeout so a
+                // side-effecting or hanging handler can never stall the
+                // whole report.
+                let mut done: std::collections::BTreeSet<String> =
+                    std::collections::BTreeSet::new();
+                for k in &sig.arm_keys {
+                    if !done.insert(k.clone()) || probe_aborted {
+                        continue;
+                    }
+                    // Side-effect guard: never runtime-probe an arm that
+                    // terminates the process (thread/timeout cannot survive
+                    // std::process::exit).
+                    if arms
+                        .iter()
+                        .any(|a| a.keys.iter().any(|x| x == k) && arm_exits_process(a, rs_src, san))
+                    {
+                        sig.evidence.push(format!(
+                            "runtime probe skipped: {canonical}.{k} terminates the process (side-effect guard)"
+                        ));
+                        continue;
+                    }
+                    match probe_dispatch(canonical, k) {
+                        ProbeOutcome::OkValue => sig.ok_probes += 1,
+                        ProbeOutcome::ErrText(msg) => {
+                            if is_gate_msg(&msg) {
+                                sig.gate_probes += 1;
+                            } else {
+                                sig.other_probes += 1;
+                            }
+                            sig.evidence.push(format!(
+                                "runtime probe: {canonical}.{k} -> Err({})",
+                                truncate(&msg, 110)
+                            ));
+                        }
+                        ProbeOutcome::Panicked => {
+                            sig.probe_uncertain += 1;
+                            sig.evidence.push(format!(
+                                "runtime probe: {canonical}.{k} -> panicked on zero-arg probe"
+                            ));
+                        }
+                        ProbeOutcome::TimedOut => {
+                            sig.probe_uncertain += 1;
+                            sig.evidence.push(format!(
+                                "runtime probe: {canonical}.{k} -> timed out after {PROBE_TIMEOUT_SECS}s; aborting runtime probes for this module"
+                            ));
+                            probe_aborted = true;
+                        }
+                        ProbeOutcome::None => {}
+                    }
+                }
+                if probe_aborted {
+                    // Hang risk confirmed: fall back to a pure static pass for
+                    // this module so the report still completes promptly.
+                    sig.ok_probes = 0;
+                    sig.gate_probes = 0;
+                    sig.other_probes = 0;
+                    static_arm_pass(&mut sig, &arms, rs_src, san);
+                    sig.evidence.push(
+                        "runtime probing aborted after timeout — module surface classified statically (no execution)"
+                            .to_string(),
+                    );
+                }
+            } else {
+                // Default: static-only classification — nothing executes.
+                static_arm_pass(&mut sig, &arms, rs_src, san);
+            }
+        }
+        if let Some((s1, e1)) = fn_body_range(&san, "pub fn dispatch_method(") {
+            let body = &rs_src[s1..e1];
+            let (_mkeys, mcount) = dispatch_arm_keys(body);
+            sig.method_arm_count = mcount;
+        }
+        // Header self-declaration + marker evidence with file:line.
+        let lines: Vec<&str> = rs_src.lines().collect();
+        let header: String = lines.iter().take(45).cloned().collect::<Vec<_>>().join("\n");
+        let header_lower = header.to_ascii_lowercase();
+        sig.facade_header = contains_any(&header_lower, FACADE_HEADER_HINTS);
+        for (idx, l) in lines.iter().enumerate() {
+            let low = l.to_ascii_lowercase();
+            if contains_any(&low, FACADE_MARK_HINTS) {
+                sig.evidence.push(format!(
+                    "{rs_rel}:{}: facade marker: {}",
+                    idx + 1,
+                    truncate(l.trim(), 100)
+                ));
+            }
+            if contains_any(&low, GATE_SOURCE_HINTS) {
+                sig.evidence.push(format!(
+                    "{rs_rel}:{}: gate marker: {}",
+                    idx + 1,
+                    truncate(l.trim(), 100)
+                ));
+            }
+        }
+    }
+
+    // Inline interp.rs builtins (quoted "module.fn" arms).
+    sig.inline_fns = inline_interp_fns(interp_src, canonical);
+
+    // stdlib/<module>.tl declarations.
+    let tl_rel = format!("stdlib/{canonical}.tl");
+    let tl_path = manifest.join(&tl_rel);
+    if let Ok(tl_src) = std::fs::read_to_string(&tl_path) {
+        sig.declared = parse_tl_decls(&tl_src);
+        for d in &sig.declared {
+            let tl_evidence = format!("{tl_rel}:{}: fn {}", d.line, d.name);
+            // 1) dispatch probe through candidate module keys.
+            let mut candidates: Vec<String> = vec![canonical.to_string()];
+            if let Some(p) = &d.prefix {
+                let lower = p.to_ascii_lowercase();
+                if lower != canonical && all_keys.contains(&lower) {
+                    candidates.push(lower);
+                }
+                if p != canonical && all_keys.contains(p) {
+                    candidates.push(p.clone());
+                }
+            }
+            let mut routed = false;
+            if probe && !probe_aborted {
+                // Runtime dispatch probes (opt-in, guarded: thread + timeout).
+                for cand in &candidates {
+                    // Side-effect guard: skip probing when the candidate's
+                    // matching arm terminates the process.
+                    let exits = cache.get(cand).is_some_and(|cm| {
+                        cm.arms.iter().any(|a| {
+                            a.keys.iter().any(|k| decl_key_matches(k, d, canonical))
+                                && arm_exits_process(a, &cm.rs_src, &cm.rs_san)
+                        })
+                    });
+                    if exits {
+                        sig.evidence.push(format!(
+                            "{tl_evidence} -> runtime probe skipped via {cand}: arm terminates the process (side-effect guard)"
+                        ));
+                        continue;
+                    }
+                    match probe_dispatch(cand, &d.name) {
+                        ProbeOutcome::OkValue => {
+                            sig.ok_probes += 1;
+                            sig.declared_dispatch_reachable.push(format!(
+                                "{} (dispatch {}.{})",
+                                d.name, cand, d.name
+                            ));
+                            sig.evidence.push(format!("{tl_evidence} -> Ok via {cand}"));
+                            routed = true;
+                            break;
+                        }
+                        ProbeOutcome::ErrText(msg) => {
+                            if is_gate_msg(&msg) {
+                                sig.declared_gated.push(format!("{} ({}.{})", d.name, cand, d.name));
+                                sig.evidence.push(format!(
+                                    "{tl_evidence} -> gate Err via {cand}: {}",
+                                    truncate(&msg, 100)
+                                ));
+                            } else {
+                                sig.other_probes += 1;
+                                sig.declared_dispatch_reachable.push(format!(
+                                    "{} (dispatch {}.{})",
+                                    d.name, cand, d.name
+                                ));
+                                sig.evidence.push(format!("{tl_evidence} -> routable via {cand}"));
+                            }
+                            routed = true;
+                            break;
+                        }
+                        ProbeOutcome::Panicked => {
+                            sig.probe_uncertain += 1;
+                            sig.evidence
+                                .push(format!("{tl_evidence} -> probe panicked"));
+                            routed = true;
+                            break;
+                        }
+                        ProbeOutcome::TimedOut => {
+                            sig.probe_uncertain += 1;
+                            sig.evidence.push(format!(
+                                "{tl_evidence} -> probe timed out after {PROBE_TIMEOUT_SECS}s (static fallback)"
+                            ));
+                            probe_aborted = true;
+                            break;
+                        }
+                        ProbeOutcome::None => {}
+                    }
+                }
+            }
+            if !routed && (!probe || probe_aborted) {
+                // Static (no-execution) resolution: the declared fn routes to
+                // a dispatch arm of a candidate module iff the arm key
+                // matches and the arm body classifies Real / Err-only.
+                if let Some((cand, kind)) =
+                    static_decl_resolution(d, &candidates, canonical, cache)
+                {
+                    match kind {
+                        StaticArmKind::Real => {
+                            sig.ok_probes += 1;
+                            sig.declared_dispatch_reachable.push(format!(
+                                "{} (dispatch {}.{})",
+                                d.name, cand, d.name
+                            ));
+                            sig.evidence.push(format!(
+                                "{tl_evidence} -> dispatch arm {cand}.{} (static, no execution)",
+                                d.name
+                            ));
+                        }
+                        StaticArmKind::ArgErr => {
+                            sig.other_probes += 1;
+                            sig.declared_dispatch_reachable.push(format!(
+                                "{} (dispatch {}.{})",
+                                d.name, cand, d.name
+                            ));
+                            sig.evidence.push(format!(
+                                "{tl_evidence} -> Err-only arm via {cand} (static, no execution)"
+                            ));
+                        }
+                        StaticArmKind::Gate => {
+                            sig.declared_gated.push(format!("{} ({}.{})", d.name, cand, d.name));
+                            sig.gate_probes += 1;
+                            sig.evidence.push(format!(
+                                "{tl_evidence} -> gate Err-only arm via {cand} (static, no execution)"
+                            ));
+                        }
+                        StaticArmKind::NoneArm => {}
+                    }
+                    routed = true;
+                }
+            }
+            if routed {
+                continue;
+            }
+            // 2) inline interp builtin, quoted as "<module>.<name>".
+            let mut inline_hit: Option<String> = None;
+            for probe_mod in [canonical.to_string()]
+                .into_iter()
+                .chain(d.prefix.iter().map(|p| p.to_ascii_lowercase()))
+            {
+                let key = format!("\"{probe_mod}.{}\"", d.name);
+                if interp_src.contains(&key) {
+                    inline_hit = Some(probe_mod);
+                    break;
+                }
+            }
+            if let Some(m) = inline_hit {
+                sig.declared_inline_reachable
+                    .push(format!("{} (interp {}.{})", d.name, m, d.name));
+                sig.evidence
+                    .push(format!("{tl_evidence} -> inline interp builtin {m}.{}", d.name));
+            } else {
+                sig.evidence.push(format!(
+                    "{tl_evidence} -> UNREACHABLE (no dispatch arm, no inline builtin)"
+                ));
+            }
+        }
+    }
+
+    let mut status = classify_cap(&sig);
+    // Honest Unverified when runtime probing was attempted but every probe
+    // failed (panicked / timed out): a failed verification must not
+    // masquerade as a Real capability.
+    if probe
+        && sig.probe_uncertain > 0
+        && sig.ok_probes == 0
+        && sig.gate_probes == 0
+        && sig.other_probes == 0
+        && sig.declared_reachable() == 0
+        && sig.declared_gated.is_empty()
+        && sig.inline_fns.is_empty()
+    {
+        status = CapStatus::Unverified;
+    }
+    let summary = cap_summary(&sig, status);
+    let mut evidence = sig.evidence.clone();
+    if evidence.is_empty() {
+        evidence.push("no source markers or probe evidence".to_string());
+    }
+    // Cap evidence list length for readability.
+    let evidence = if evidence.len() > 16 {
+        evidence.truncate(16);
+        evidence
+    } else {
+        evidence
+    };
+    serde_json::json!({
+        "module": sig.module,
+        "status": status.as_str(),
+        "summary": summary,
+        "aliases": sig.aliases,
+        "source_file": if rs_src.is_empty() { serde_json::Value::Null } else { serde_json::json!(rs_rel) },
+        "declaration_file": if std::path::Path::new(&tl_path).exists() { serde_json::json!(tl_rel) } else { serde_json::Value::Null },
+        "declared_fns": sig.declared.len(),
+        "reachable_fns": sig.declared_dispatch_reachable.iter().chain(sig.declared_inline_reachable.iter()).cloned().collect::<Vec<_>>(),
+        "unreachable_fns": sig.declared.iter().filter(|d| {
+            !sig.declared_dispatch_reachable.iter().any(|r| r.starts_with(&format!("{} ", d.name)))
+                && !sig.declared_inline_reachable.iter().any(|r| r.starts_with(&format!("{} ", d.name)))
+        }).map(|d| d.name.clone()).collect::<Vec<_>>(),
+        "gated_fns": sig.declared_gated,
+        "dispatch_arm_count": sig.arm_keys.len(),
+        "method_arm_count": sig.method_arm_count,
+        "inline_interp_fns": sig.inline_fns,
+        "runtime_probed": probe,
+        "probe_uncertain": sig.probe_uncertain,
+        "evidence": evidence,
+    })
+}
+
+fn rfc3339_utc_now() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    // civil_from_days (Howard Hinnant)
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y0 = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y0 + 1 } else { y0 };
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        rem / 3600,
+        (rem % 3600) / 60,
+        rem % 60
+    )
+}
+
+/// Build the full tallow.doctor.capabilities.v1 report value.
+///
+/// `probe == false` (default): pure static classification — no dispatch
+/// handler is executed, so the report cannot hang or ICE on argument shape.
+/// `probe == true`: opt-in guarded runtime verification.
+fn build_capabilities_report(probe: bool) -> Result<serde_json::Value, String> {
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mod_rs_path = manifest.join("src/stdlib/mod.rs");
+    let interp_rs_path = manifest.join("src/interp.rs");
+    let mod_rs = std::fs::read_to_string(&mod_rs_path)
+        .map_err(|e| format!("read {}: {e}", mod_rs_path.display()))?;
+    let interp_src = std::fs::read_to_string(&interp_rs_path)
+        .map_err(|e| format!("read {}: {e}", interp_rs_path.display()))?;
+
+    let (table, all_keys) = parse_dispatch_table(&mod_rs);
+    // Pre-parse every registered module's Rust surface once. Alias keys map
+    // to the same parsed module so static resolution across CAPITAL
+    // namespaces never re-reads files.
+    let mut cache: ModuleSourceCache = ModuleSourceCache::new();
+    for (canonical, aliases) in &table {
+        let rs_path = manifest.join(format!("src/stdlib/{canonical}.rs"));
+        let src = std::fs::read_to_string(&rs_path).unwrap_or_default();
+        let san = sanitize_source(&src);
+        let arms = match fn_body_range(&san, "pub fn dispatch(") {
+            Some((s0, e0)) => parse_dispatch_arms(&src[s0..e0]),
+            None => Vec::new(),
+        };
+        let cm = CachedModule {
+            rs_src: src,
+            rs_san: san,
+            arms,
+        };
+        cache.insert(canonical.clone(), cm.clone());
+        for alias in aliases {
+            cache.insert(alias.clone(), cm.clone());
+        }
+    }
+
+    let mut modules = Vec::new();
+    let mut by_status: std::collections::BTreeMap<String, usize> =
+        std::collections::BTreeMap::new();
+    for (canonical, aliases) in &table {
+        let rec = scan_module_cap(&manifest, canonical, aliases, &interp_src, &all_keys, &cache, probe);
+        let st = rec["status"].as_str().unwrap_or("unverified").to_string();
+        *by_status.entry(st).or_insert(0) += 1;
+        modules.push(rec);
+    }
+
+    // CLI command surface: clap knows all 70 compiled-in subcommands.
+    let cmd = Cli::command();
+    let mut cli_commands = Vec::new();
+    for sub in cmd.get_subcommands() {
+        cli_commands.push(serde_json::json!({
+            "name": sub.get_name(),
+            "about": sub.get_about().map(|a| a.to_string()).unwrap_or_default(),
+            "status": "available",
+        }));
+    }
+    cli_commands.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+
+    Ok(serde_json::json!({
+        "schema_version": CAPABILITIES_SCHEMA_VERSION,
+        "probe_mode": probe,
+        "generated_at": rfc3339_utc_now(),
+        "counts": {
+            "modules": modules.len(),
+            "cli_commands": cli_commands.len(),
+            "by_status": by_status,
+        },
+        "modules": modules,
+        "cli_commands": cli_commands,
+    }))
+}
+
+/// `tallow doctor --capabilities json|text` — stdout carries ONLY the report.
+///
+/// C3 (2026-09-05): stdlib declaration-drift report.
+///
+/// Parses every `fn Module.method` / `native fn Module.method` declaration in
+/// stdlib/*.tl and cross-checks the module prefix against the real resolution
+/// surface (`tallow::stdlib::is_registered_module`, case-insensitive) plus the
+/// interpreter's inline-handled module names. Emits schema
+/// `tallow.doctor.stdlib_drift.v1` JSON on stdout and returns 0 when every
+/// declaration's module prefix is reachable, 2 otherwise (the unreachable
+/// list rides on stdout). Module-prefix reachability only: an unreachable
+/// module prefix means every fn under it is dead from .tl; method-level
+/// dispatch truth needs the per-method scan in the capabilities report.
+fn emit_stdlib_drift_report() -> i32 {
+    // Interpreter-inline module names that resolve from .tl without a
+    // stdlib-dispatch registration entry.
+    const INLINE_MODULES: &[&str] = &[
+        "db", "browser", "page", "htmlparser", "browserpool",
+    ];
+    let mut decls_total = 0usize;
+    let mut reachable: Vec<String> = Vec::new();
+    let mut unreachable: Vec<String> = Vec::new();
+    let stdlib_dir = std::path::Path::new("stdlib");
+    if let Ok(entries) = std::fs::read_dir(stdlib_dir) {
+        let mut files: Vec<_> = entries.flatten().collect();
+        files.sort_by_key(|e| e.file_name());
+        for entry in files {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("tl") {
+                continue;
+            }
+            let Ok(content) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            for line in content.lines() {
+                let trimmed = line.trim_start();
+                if !(trimmed.starts_with("fn ") || trimmed.starts_with("native fn ")) {
+                    continue;
+                }
+                let after_fn = trimmed
+                    .strip_prefix("native fn ")
+                    .or_else(|| trimmed.strip_prefix("fn "))
+                    .unwrap_or(trimmed);
+                // Head token before '(' / whitespace / '{': `Module.method`,
+                // `Module_method`, or a plain fn name.
+                let head = after_fn
+                    .split(|c: char| c == '(' || c == ' ' || c == '\t' || c == '{')
+                    .next()
+                    .unwrap_or("");
+                let (module_key, method) = match head.split_once('.') {
+                    Some((m, rest)) => (m, Some(rest.to_string())),
+                    None => (head, None),
+                };
+                if module_key.is_empty() {
+                    continue;
+                }
+                decls_total += 1;
+                let decl = format!(
+                    "{}: {}",
+                    path.display(),
+                    method.map(|m| format!("{module_key}.{m}")).unwrap_or_else(|| module_key.to_string())
+                );
+                let key_lower = module_key.to_ascii_lowercase();
+                let ok = tallow::stdlib::is_registered_module(&key_lower)
+                    || INLINE_MODULES.contains(&key_lower.as_str());
+                if ok {
+                    reachable.push(decl);
+                } else {
+                    unreachable.push(decl);
+                }
+            }
+        }
+    }
+    let report = serde_json::json!({
+        "schema": "tallow.doctor.stdlib_drift.v1",
+        "generated_at": format_iso8601(),
+        "decls_total": decls_total,
+        "reachable_count": reachable.len(),
+        "unreachable_count": unreachable.len(),
+        "reachable": reachable,
+        "unreachable": unreachable,
+        "note": "Module-prefix reachability only (method-level dispatch requires the capabilities-report per-method scan); an unreachable module prefix means every fn declared under it is dead from .tl.",
+    });
+    println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+    if unreachable.is_empty() { 0 } else { 2 }
+}
+
+/// Default classification is static (no execution). Pass `--probe` to run
+/// guarded runtime probes (per-probe thread + 2s timeout) that refine the
+/// static verdicts.
+fn emit_capabilities_report(fmt: &str, probe: bool) -> anyhow::Result<()> {
+    let report = match build_capabilities_report(probe) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("error: capability scan failed: {e}");
+            std::process::exit(exit_codes::IO_ERROR);
+        }
+    };
+    match fmt {
+        "json" => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&report).unwrap_or_else(|e| {
+                    format!("{{\"schema_version\":\"{CAPABILITIES_SCHEMA_VERSION}\",\"error\":\"{e}\"}}")
+                })
+            );
+        }
+        "text" => {
+            let counts = &report["counts"];
+            println!(
+                "tallow stdlib capability report ({}), modules: {}, cli_commands: {}",
+                CAPABILITIES_SCHEMA_VERSION,
+                counts["modules"].as_u64().unwrap_or(0),
+                counts["cli_commands"].as_u64().unwrap_or(0)
+            );
+            println!(
+                "mode: {}",
+                if probe {
+                    "runtime probe (guarded: thread + 2s timeout per probe)"
+                } else {
+                    "static source classification (no handler execution)"
+                }
+            );
+            println!(
+                "generated_at: {}",
+                report["generated_at"].as_str().unwrap_or("?")
+            );
+            println!();
+            println!("by status:");
+            for (st, n) in report["counts"]["by_status"].as_object().unwrap_or(&serde_json::Map::new()) {
+                println!("  {st}: {}", n.as_u64().unwrap_or(0));
+            }
+            println!();
+            if let Some(mods) = report["modules"].as_array() {
+                println!("module                          status      reachable  declared  summary");
+                for m in mods {
+                    println!(
+                        "{:<31} {:<11} {:<10} {:<9} {}",
+                        m["module"].as_str().unwrap_or("?"),
+                        m["status"].as_str().unwrap_or("?"),
+                        m["reachable_fns"].as_array().map(|a| a.len()).unwrap_or(0),
+                        m["declared_fns"].as_u64().unwrap_or(0),
+                        m["summary"].as_str().unwrap_or("")
+                    );
+                }
+            }
+            println!();
+            println!("CLI commands: {} available", report["cli_commands"].as_array().map(|a| a.len()).unwrap_or(0));
+        }
+        other => {
+            eprintln!("error: unsupported --capabilities format: {other}");
+            std::process::exit(exit_codes::USAGE_ERROR);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod capabilities_report_tests {
+    use super::*;
+
+    fn declared(names: &[&str]) -> Vec<DeclFn> {
+        names
+            .iter()
+            .enumerate()
+            .map(|(i, n)| DeclFn {
+                name: n.to_string(),
+                prefix: None,
+                line: i + 1,
+            })
+            .collect()
+    }
+
+    // REAL: fs-like — declared fns routable, real arm keys, non-gate Err on
+    // zero-arg probes (missing-arg style).
+    #[test]
+    fn classifier_marks_real_module() {
+        let mut s = ModuleSignals::new("fs");
+        s.declared = declared(&["read_file", "write_file", "exists", "delete"]);
+        s.declared_dispatch_reachable = vec![
+            "read_file (dispatch fs.read_file)".into(),
+            "write_file (dispatch fs.write_file)".into(),
+        ];
+        s.arm_keys = vec![
+            "read_file".into(),
+            "write_file".into(),
+            "rename".into(),
+            "stat".into(),
+        ];
+        s.other_probes = 4; // zero-arg probes Err with "missing argument"
+        assert_eq!(classify_cap(&s), CapStatus::Real);
+        assert_eq!(cap_summary(&s, CapStatus::Real).contains("real"), true);
+    }
+
+    // FACADE: browser-like — self-describing facade/contract-boundary header
+    // even though some metadata fns return Ok.
+    #[test]
+    fn classifier_marks_facade_module() {
+        let mut s = ModuleSignals::new("browser");
+        s.declared = declared(&["surface_manifest", "goto", "fill_form"]);
+        s.facade_header = true;
+        s.arm_keys = vec!["surface_manifest".into(), "new_context".into()];
+        s.ok_probes = 1;
+        assert_eq!(classify_cap(&s), CapStatus::Facade);
+    }
+
+    // GATED: db/ml-embeddings-like — routable but only honest gate Err.
+    #[test]
+    fn classifier_marks_gated_module() {
+        let mut s = ModuleSignals::new("db");
+        s.declared = declared(&["sqlite", "sqlite_memory", "connect"]);
+        s.declared_gated = vec!["sqlite".into(), "sqlite_memory".into()];
+        s.gate_probes = 2; // "db bridge requires interp support"
+        s.arm_keys = vec!["sqlite".into(), "sqlite_memory".into()];
+        assert_eq!(classify_cap(&s), CapStatus::Gated);
+    }
+
+    // FACADE-GAP: CAPITAL-spelled declarations that nothing answers.
+    #[test]
+    fn classifier_marks_facade_gap_module() {
+        let mut s = ModuleSignals::new("gapmod");
+        s.declared = declared(&["old_api_call"]);
+        // No reachable dispatch, no inline interp, no arms.
+        assert_eq!(classify_cap(&s), CapStatus::FacadeGap);
+        assert!(
+            cap_summary(&s, CapStatus::FacadeGap).contains("unreachable from .tl"),
+            "summary should say unreachable: {}",
+            cap_summary(&s, CapStatus::FacadeGap)
+        );
+    }
+
+    // TYPE_ONLY: cloud-like sentinel struct module (dispatch_method routes
+    // type field reads, dispatch has no arms, no declarations).
+    #[test]
+    fn classifier_marks_type_only_module() {
+        let mut s = ModuleSignals::new("cloud");
+        s.method_arm_count = 4;
+        assert_eq!(classify_cap(&s), CapStatus::TypeOnly);
+    }
+
+    // UNVERIFIED fallback.
+    #[test]
+    fn classifier_unverified_when_no_evidence() {
+        let s = ModuleSignals::new("nothing_here");
+        assert_eq!(classify_cap(&s), CapStatus::Unverified);
+    }
+
+    #[test]
+    fn tl_decl_parser_handles_dot_prefixes_and_impls() {
+        let src = r#"
+// tallow.extract — structured extraction
+fn Extract.schema(html: String, schema_name: String) -> Map
+fn Extract.pattern(html: String, pattern: String) -> [String]
+
+struct Browser {}
+impl Browser {
+    fn launch(headless: bool = true) -> Result<Browser> {
+        // Runtime: spawns Chrome
+    }
+    fn close(self) {}
+}
+
+native fn read_file(path: String) -> Result<String> {
+    // native
+}
+"#;
+        let decls = parse_tl_decls(src);
+        let names: Vec<(&str, Option<&str>)> = decls
+            .iter()
+            .map(|d| (d.name.as_str(), d.prefix.as_deref()))
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                ("schema", Some("Extract")),
+                ("pattern", Some("Extract")),
+                ("read_file", None),
+            ]
+        );
+    }
+
+    #[test]
+    fn arm_key_parser_skips_none_arms_and_keeps_aliases() {
+        let body = r#"
+    match function {
+        "read_file" | "read" => Some(do_read_file(args)),
+        "write_file" => Some(do_write_file(args)),
+        "delete" | "remove" => None,
+        "exists" => {
+            let p = match args.first() { _ => return Some(Err("x".into())) };
+            Some(Ok(Value::Bool(false)))
+        }
+        _ => None,
+    }
+"#;
+        let (keys, arms) = dispatch_arm_keys(body);
+        assert_eq!(arms, 3); // read_file|read, write_file, exists (delete/remove are None arms)
+        assert_eq!(
+            keys,
+            vec!["read_file", "read", "write_file", "exists"]
+        );
+    }
+
+    #[test]
+    fn fn_body_range_is_brace_aware() {
+        let src = r#"
+pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
+    match function {
+        "a" => Some(do_a(args)),
+        "b" => {
+            let s = format!("{{{}}}", "x");
+            Some(do_b(args))
+        }
+        _ => None,
+    }
+}
+
+pub fn other() {}
+"#;
+        let san = sanitize_source(src);
+        let (s0, e0) = fn_body_range(&san, "pub fn dispatch(").unwrap();
+        let body = &src[s0..e0];
+        assert!(body.contains("do_a"));
+        assert!(body.contains("do_b"));
+        assert!(!body.contains("pub fn other"));
+    }
+
+    #[test]
+    fn inline_interp_fns_extracts_quoted_module_fns() {
+        let interp = r#"
+            "math.abs" => match positional.first() {
+            "math.sqrt" => ...
+            "math.max" => ...
+        "#;
+        let fns = inline_interp_fns(interp, "math");
+        assert!(fns.contains(&"abs".to_string()));
+        assert!(fns.contains(&"sqrt".to_string()));
+        assert!(fns.contains(&"max".to_string()));
+    }
+
+    #[test]
+    fn sanitize_removes_string_braces() {
+        let src = r#"fn x() { let s = "} {"; // trailing }
+        "x" => Some(1),
+    }"#;
+        let san = sanitize_source(src);
+        // Braces in the string literal and the comment are blanked.
+        assert!(san.contains("fn x() {"));
+        assert!(!san.contains('"'));
+    }
+
+    #[test]
+    fn sanitize_keeps_code_after_char_literal_with_quote() {
+        // A char literal '"' must not desync the string-state tracker and
+        // blank out everything that follows (captcha.rs regression).
+        let src = r#"fn find(start: usize) -> usize {
+        let end = html[start..].find('"').unwrap_or(0);
+        pub fn dispatch(function: &str) -> Option<u8> {
+            match function { "a" => Some(1), _ => None }
+        }
+    }"#;
+        let san = sanitize_source(src);
+        assert!(san.contains("pub fn dispatch(function: &str)"));
+        assert!(san.contains("=> Some(1)")); // arm skeleton survives (key string blanked)
+    }
+
+    #[test]
+    fn sanitize_handles_raw_strings_with_quotes() {
+        // Raw strings embed quotes; they must be blanked as one unit so the
+        // following code (including the dispatch signature) survives.
+        let src = r##"let re = r#"<img[^>]*src="([^"]*)"[^>]*>"#;
+pub fn dispatch(f: &str) { let _ = f; }"##;
+        let san = sanitize_source(src);
+        assert!(san.contains("pub fn dispatch(f: &str)"));
+    }
+
+    #[test]
+    fn probe_gate_message_detection() {
+        assert!(is_gate_msg("db bridge requires interp support (db.rs)"));
+        assert!(is_gate_msg("browser.new_context: not yet implemented for live runs"));
+        assert!(!is_gate_msg("missing argument 1 (path)"));
+        assert!(!is_gate_msg("fs.read_file: No such file"));
+    }
+
+    #[test]
+    fn parse_dispatch_table_maps_aliases_to_canonical() {
+        let mod_rs = r#"
+pub fn dispatch(module: &str, function: &str, args: Vec<Value>) -> Option<StdlibResult> {
+    match module {
+        "fs" => fs::dispatch(function, args),
+        "osint" => osint::dispatch(function, args),
+        "Target" | "TechStack" | "ASNIntel" => {
+            osint::dispatch(&format!("{module}.{function}"), args)
+        }
+        "secrets" | "secretstore" => secrets::dispatch(function, args),
+        "mesh" => mesh::dispatch(function, args),
+        "MeshNode" => mesh::dispatch(function, args),
+        _ => None,
+    }
+}
+"#;
+        let (table, all_keys) = parse_dispatch_table(mod_rs);
+        assert_eq!(table["osint"], vec!["osint", "Target", "TechStack", "ASNIntel"]);
+        assert_eq!(table["secrets"], vec!["secrets", "secretstore"]);
+        assert_eq!(table["mesh"], vec!["mesh", "MeshNode"]);
+        assert!(all_keys.contains("Target"));
+        assert!(all_keys.contains("secretstore"));
+        assert!(!all_keys.contains("fs_bogus"));
+    }
+
+    // ── Probe containment (layer 2): a probe that panics or hangs must never
+    // crash or stall the report — thread + catch_unwind + hard timeout. ──
+
+    #[test]
+    fn guarded_probe_contains_panics() {
+        let r = run_guarded_probe(|| panic!("boom"));
+        assert_eq!(r, ProbeOutcome::Panicked);
+    }
+
+    #[test]
+    fn guarded_probe_times_out_hanging_work() {
+        let start = std::time::Instant::now();
+        let r = run_guarded_probe(|| {
+            std::thread::sleep(std::time::Duration::from_secs(30));
+            ProbeOutcome::OkValue
+        });
+        assert_eq!(r, ProbeOutcome::TimedOut);
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(15),
+            "hard timeout must bound the probe"
+        );
+    }
+
+    #[test]
+    fn guarded_probe_returns_value() {
+        assert_eq!(run_guarded_probe(|| ProbeOutcome::OkValue), ProbeOutcome::OkValue);
+        assert_eq!(
+            run_guarded_probe(|| ProbeOutcome::ErrText("nope".into())),
+            ProbeOutcome::ErrText("nope".into())
+        );
+    }
+
+    // Cross-layer honesty: after the algos empty-input guard, a zero-arg
+    // probe of a real algos handler returns an Err — never a panic — so the
+    // guarded probe reports ErrText, and the whole probe path cannot ICE.
+    #[test]
+    fn probe_of_algos_zero_arg_is_err_not_panic() {
+        match probe_dispatch("algos", "pairs_trading") {
+            ProbeOutcome::ErrText(msg) => {
+                assert!(msg.contains("requires input"), "got: {msg}")
+            }
+            other => panic!("zero-arg algos probe must ErrText, got {other:?}"),
+        }
+        assert_eq!(
+            probe_dispatch("no_such_module_xyz", "whatever"),
+            ProbeOutcome::None
+        );
+    }
+
+    // ── Static arm parsing + classification (layer 2 default path) ──
+
+    #[test]
+    fn parse_dispatch_arms_handles_blocks_and_comment_noise() {
+        // Comments between arms quote words that must NOT become arm keys;
+        // the exists arm is a multi-line block with an inner match.
+        let src = r#"
+pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
+    match function {
+        // "not_a_key" is deliberately absent (see docs)
+        "sqlite" | "sqlite_memory" => Some(Err("db bridge requires interp support".into())),
+        "exists" => {
+            let p = match args.first() { _ => return Some(Err("x".into())) };
+            Some(Ok(Value::Bool(false)))
+        }
+        // "also_not_a_key"
+        _ => None,
+    }
+}
+"#;
+        let san = sanitize_source(src);
+        let (s0, e0) = fn_body_range(&san, "pub fn dispatch(").unwrap();
+        let arms = parse_dispatch_arms(&src[s0..e0]);
+        // Three arms total: sqlite|sqlite_memory, exists, wildcard.
+        assert_eq!(arms.len(), 3, "arms: {arms:?}");
+        assert_eq!(arms[0].keys, vec!["sqlite", "sqlite_memory"]);
+        assert_eq!(arms[1].keys, vec!["exists"]);
+        assert!(arms[1].rhs.contains("Ok("), "block RHS captured: {}", arms[1].rhs);
+        assert!(arm_is_none(&arms[2]), "wildcard arm must be None");
+        // Comment pollution must not appear in any keys.
+        for arm in &arms {
+            for k in &arm.keys {
+                assert!(!k.contains("not_a_key"), "comment leaked into keys: {k}");
+            }
+        }
+    }
+
+    #[test]
+    fn static_arm_kind_detects_gate_real_and_argerr_without_execution() {
+        let src = r#"
+const G_MSG: &str = "db bridge requires interp support: not wired";
+pub fn dispatch(f: &str, args: Vec<Value>) -> Option<StdlibResult> {
+    match f {
+        "sqlite" => Some(Err(G_MSG.to_string())),
+        "read_file" => Some(do_read(args)),
+        "meta" => Some(Ok(Value::String("x".into()))),
+        "touch" => Some(Err("missing argument 1".into())),
+        _ => None,
+    }
+}
+fn do_read(_: Vec<Value>) -> StdlibResult {
+    let path = "/etc/hostname";
+    Ok(Value::String(path.into()))
+}
+"#;
+        let san = sanitize_source(src);
+        let (s0, e0) = fn_body_range(&san, "pub fn dispatch(").unwrap();
+        let arms = parse_dispatch_arms(&src[s0..e0]);
+        assert_eq!(arms.len(), 5); // sqlite, read_file, meta, touch, wildcard
+        // Err-only const with gate wording → Gate.
+        assert_eq!(static_arm_kind(&arms[0], src, &san), StaticArmKind::Gate);
+        // Helper body returns Ok (a string containing braces/commas must not
+        // confuse the analysis) → Real.
+        assert_eq!(static_arm_kind(&arms[1], src, &san), StaticArmKind::Real);
+        // Direct Some(Ok(...)) → Real.
+        assert_eq!(static_arm_kind(&arms[2], src, &san), StaticArmKind::Real);
+        // Plain Err-only message (missing-argument style) → ArgErr, not Gate.
+        assert_eq!(static_arm_kind(&arms[3], src, &san), StaticArmKind::ArgErr);
+        // Wildcard None arm → no signal.
+        assert_eq!(static_arm_kind(&arms[4], src, &san), StaticArmKind::NoneArm);
+    }
+
+    #[test]
+    fn decl_key_matches_dotted_namespace_keys() {
+        let plain = DeclFn { name: "schema".into(), prefix: None, line: 1 };
+        let dotted = DeclFn { name: "schema".into(), prefix: Some("Extract".into()), line: 1 };
+        assert!(decl_key_matches("schema", &plain, "extract"));
+        assert!(!decl_key_matches("other", &plain, "extract"));
+        // Composed "Prefix.name" routing matches by prefix case-insensitively.
+        assert!(decl_key_matches("Extract.schema", &dotted, "extract"));
+        assert!(decl_key_matches("extract.schema", &dotted, "extract"));
+        assert!(!decl_key_matches("Other.schema", &dotted, "extract"));
+    }
+
+    #[test]
+    fn static_decl_resolution_maps_decl_to_gate_arm() {
+        let src = r#"
+const BRIDGE_MSG: &str = "db bridge requires interp support";
+pub fn dispatch(function: &str, _args: Vec<Value>) -> Option<StdlibResult> {
+    match function {
+        "sqlite" | "sqlite_memory" => Some(Err(BRIDGE_MSG.to_string())),
+        _ => None,
+    }
+}
+"#;
+        let san = sanitize_source(src);
+        let (s0, e0) = fn_body_range(&san, "pub fn dispatch(").unwrap();
+        let cm = CachedModule {
+            rs_src: src.to_string(),
+            rs_san: san.clone(),
+            arms: parse_dispatch_arms(&src[s0..e0]),
+        };
+        let mut cache: ModuleSourceCache = ModuleSourceCache::new();
+        cache.insert("db".to_string(), cm.clone());
+        cache.insert("sqlite".to_string(), cm.clone());
+        cache.insert("SQLite".to_string(), cm);
+        let decl = DeclFn { name: "sqlite".into(), prefix: Some("SQLite".into()), line: 2 };
+        let r = static_decl_resolution(&decl, &["db".to_string()], "db", &cache);
+        assert_eq!(r, Some(("db".to_string(), StaticArmKind::Gate)));
+        // An unknown declaration resolves to nothing (no arms match).
+        let unknown = DeclFn { name: "nope".into(), prefix: None, line: 9 };
+        assert_eq!(
+            static_decl_resolution(&unknown, &["db".to_string()], "db", &cache),
+            None
+        );
+    }
+
+    #[test]
+    fn comment_free_strips_comments_but_keeps_string_literals() {
+        let s = r#"// "fake_key"
+        "real_key" /* "block_fake" */ => 1 // "trailing"
+        "#;
+        let clean = comment_free(s);
+        assert!(!clean.contains("fake_key"));
+        assert!(!clean.contains("block_fake"));
+        assert!(!clean.contains("trailing"));
+        assert!(clean.contains("\"real_key\""));
+    }
+
+    // A process-terminating arm (process.exit calls std::process::exit) must
+    // never be executed by a probe — no thread/timeout guard can survive it.
+    #[test]
+    fn arm_exits_process_detects_process_terminating_arms() {
+        let src = r#"
+pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
+    match function {
+        "exit" => {
+            let code = match args.first() {
+                Some(Value::Int(n)) => *n as i32,
+                _ => 0,
+            };
+            std::process::exit(code);
+        }
+        "pid" => Some(Ok(Value::Int(1))),
+        _ => None,
+    }
+}
+"#;
+        let san = sanitize_source(src);
+        let (s0, e0) = fn_body_range(&san, "pub fn dispatch(").unwrap();
+        let arms = parse_dispatch_arms(&src[s0..e0]);
+        assert_eq!(arms.len(), 3);
+        assert!(arm_exits_process(&arms[0], src, &san), "exit arm must be flagged");
+        assert!(!arm_exits_process(&arms[1], src, &san), "pid arm is safe");
+        assert!(!arm_exits_process(&arms[2], src, &san), "None arm is safe");
+        // The exit arm's key is still parsed normally.
+        assert_eq!(arms[0].keys, vec!["exit"]);
+    }
+}
+
+
 
 #[cfg(test)]
 mod pia_tests {
