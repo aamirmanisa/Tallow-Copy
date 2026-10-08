@@ -39,6 +39,13 @@ fn verify_against_tree(path: String, out: String) -> String {
     process.exec("sh", ["-c", cmd]).unwrap().stdout.trim()
 }
 
+/// Compare a member count against an expected count. Tolerates 1% drift, matching the
+/// read-back comparison, and reports `OK <expected> <members>` or `FAIL <expected> <members>`.
+fn verify_members(expected: String, members: String) -> String {
+    let cmd = "s=" + sq(expected) + "; t=" + sq(members) + "; tol=$((s / 100 + 1)); d=$((s > t ? s - t : t - s)); if [ $t -gt 0 ] && [ $d -le $tol ]; then echo OK $s $t; else echo FAIL $s $t; fi"
+    process.exec("sh", ["-c", cmd]).unwrap().stdout.trim()
+}
+
 /// Compare an archive's member count against an exact expected count.
 fn verify_count(expected: String, out: String) -> String {
     let cmd = "t=$(tar -tf " + sq(out) + " 2>/dev/null | wc -l); if [ $t -eq " + expected + " ]; then echo OK " + expected + " $t; else echo FAIL " + expected + " $t; fi"
@@ -51,7 +58,21 @@ fn main() {
     let only = env.get_or("NAS_ONLY", "")
     let date = sh("date +%F")
     let dest = env.get_or("NAS_DEST", "/mnt/NAS/aamirmanisa/02_Business/Nixe/workstation/" + date)
-    let verify = env.get_or("NAS_VERIFY", "1")
+    // Verification modes:
+    //   full (default) — read each archive back off the NAS and count its members
+    //                    (independent, but costs a full second read of every byte)
+    //   members        — count the members tar prints while writing and compare that to
+    //                    a walk of the source tree; no read-back
+    //   none           — skip verification
+    // NAS_VERIFY=1 and NAS_VERIFY=0 keep their old meaning (full / none).
+    let verify_raw = env.get_or("NAS_VERIFY", "full")
+    var verify = "full"
+    if verify_raw == "0" || verify_raw == "none" {
+        verify = "none"
+    }
+    if verify_raw == "members" {
+        verify = "members"
+    }
 
     print("source      = " + src)
     print("destination = " + dest)
@@ -95,12 +116,19 @@ fn main() {
 
         let path = src + "/" + e
         let out = dest + "/" + e + ".tar"
-        let r = process.exec("tar", ["-cpf", out, "--warning=no-file-changed", "-C", src, "--", e]).unwrap()
+
+        // In "members" mode tar lists each member as it writes, so the count comes from the
+        // write itself; the listing is counted in the shell and never kept in memory.
+        var cmd = "tar -cpf " + sq(out) + " --warning=no-file-changed -C " + sq(src) + " -- " + sq(e)
+        if verify == "members" {
+            cmd = "t=$(mktemp); tar -cvf " + sq(out) + " --warning=no-file-changed -C " + sq(src) + " -- " + sq(e) + " > $t; rc=$?; wc -l < $t; rm -f $t; exit $rc"
+        }
+        let r = process.exec("sh", ["-c", cmd]).unwrap()
 
         var members = "0"
         var source_entries = "0"
         var verdict = "n/a"
-        if verify == "1" {
+        if verify == "full" {
             let v = verify_against_tree(path, out)
             let parts = v.split(" ")
             if v.starts_with("OK") == true {
@@ -111,6 +139,15 @@ fn main() {
             if parts.len >= 3 {
                 source_entries = parts[1]
                 members = parts[2]
+            }
+        } else if verify == "members" {
+            members = r.stdout.trim()
+            source_entries = sh("find " + sq(path) + " | wc -l")
+            let v = verify_members(source_entries, members)
+            if v.starts_with("OK") == true {
+                verdict = "OK"
+            } else {
+                verdict = "FAIL"
             }
         }
 
@@ -131,11 +168,22 @@ fn main() {
     // Loose top-level files travel as one archive.
     if file_count > 0 && only.len == 0 {
         let out = dest + "/_top-level-files.tar"
-        let cmd = "tar -cpf " + sq(out) + " --warning=no-file-changed -C " + sq(src) + file_args
+        var cmd = "tar -cpf " + sq(out) + " --warning=no-file-changed -C " + sq(src) + file_args
+        if verify == "members" {
+            cmd = "t=$(mktemp); tar -cvf " + sq(out) + " --warning=no-file-changed -C " + sq(src) + file_args + " > $t; rc=$?; wc -l < $t; rm -f $t; exit $rc"
+        }
         let r = process.exec("sh", ["-c", cmd]).unwrap()
         var verdict = "n/a"
         var members = "0"
-        if verify == "1" {
+        if verify == "members" {
+            members = r.stdout.trim()
+            let v = verify_members(file_count.to_string(), members)
+            if v.starts_with("OK") == true {
+                verdict = "OK"
+            } else {
+                verdict = "FAIL"
+            }
+        } else if verify == "full" {
             let v = verify_count(file_count.to_string(), out)
             if v.starts_with("OK") == true {
                 verdict = "OK"
@@ -162,7 +210,7 @@ fn main() {
 
     print("shipped=" + shipped.to_string() + "  failed=" + failed.to_string() + "  skipped=" + skipped.to_string())
 
-    let status = "\{\n  \"source\": \"" + src + "\",\n  \"dest\": \"" + dest + "\",\n  \"date\": \"" + date + "\",\n  \"shipped\": " + shipped.to_string() + ",\n  \"failed\": " + failed.to_string() + ",\n  \"skipped\": " + skipped.to_string() + ",\n  \"verify\": " + verify + "\n\}\n"
+    let status = "\{\n  \"source\": \"" + src + "\",\n  \"dest\": \"" + dest + "\",\n  \"date\": \"" + date + "\",\n  \"shipped\": " + shipped.to_string() + ",\n  \"failed\": " + failed.to_string() + ",\n  \"skipped\": " + skipped.to_string() + ",\n  \"verify\": \"" + verify + "\"\n\}\n"
     fs.write_file(dest + "/_transfer-status.json", status)
     fs.write_file(dest + "/_transfer-report.tsv", report)
     print("wrote " + dest + "/_transfer-status.json")
