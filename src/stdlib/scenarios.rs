@@ -229,7 +229,8 @@ fn sc_create(args: Vec<Value>) -> StdlibResult {
 
     // Check if it's a preset name
     for preset in Scenario::presets() {
-        if preset.name == input {
+        // FIX12 (2026-08-27): deref &String for comparison
+        if preset.name == *input {
             return Ok(scenario_to_value(&preset));
         }
     }

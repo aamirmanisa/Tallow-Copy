@@ -1,18 +1,28 @@
 //! Post-Quantum Hybrid Encryption -- ML-KEM-768 + AES-256-GCM double encryption.
 //! Even if AES is broken by quantum computers, ML-KEM protects the data.
 //! Even if ML-KEM has an unknown flaw, AES still protects.
+//!
+//! The two encryption layers are each *authenticated* (AEAD):
+//!   1. Classical layer: AES-256-GCM keyed by a password-derived key.
+//!   2. Post-quantum layer: AES-256-GCM keyed by the ML-KEM-768 shared
+//!      secret (via a BLAKE3 keyed KDF). This replaces the old
+//!      unauthenticated BLAKE3-XOR stream cipher, so every layer now
+//!      provides both confidentiality AND integrity.
 
 use serde::{Deserialize, Serialize};
+use zeroize::{Zeroize, Zeroizing};
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
 
 /// The double-encrypted blob produced by PQC hybrid encryption.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct PQCEncryptedBlob {
-    /// Hex-encoded 12-byte AES-256-GCM nonce.
+    /// Hex-encoded 12-byte AES-256-GCM nonce (classical layer).
     pub classical_nonce: String,
+    /// Hex-encoded 12-byte AES-256-GCM nonce (post-quantum layer).
+    pub pqc_nonce: String,
     /// Hex-encoded ML-KEM-768 ciphertext (encapsulated key).
     pub pqc_ciphertext: String,
     /// Hex-encoded ML-KEM-768 encapsulation (public) key.
@@ -24,12 +34,23 @@ pub struct PQCEncryptedBlob {
 }
 
 /// ML-KEM-768 key pair in hex-encoded form.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+///
+/// Contains a private decapsulation key; deliberately does NOT derive
+/// `Debug` so the private material is not accidentally logged.
+#[derive(Clone, Serialize, Deserialize)]
 pub struct PQCKeyPair {
     /// Hex-encoded encapsulation (public) key.
     pub encapsulation_key: String,
     /// Hex-encoded decapsulation (private) key.
     pub decapsulation_key: String,
+}
+
+// Ensure the private key is wiped from the on-heap String when dropped.
+impl Drop for PQCKeyPair {
+    fn drop(&mut self) {
+        self.decapsulation_key.zeroize();
+        self.encapsulation_key.zeroize();
+    }
 }
 
 /// Algorithm strength information.
@@ -108,33 +129,59 @@ fn aes_decrypt(key: &[u8; 32], nonce: &[u8; 12], ciphertext: &[u8]) -> Result<Ve
 }
 
 // ---------------------------------------------------------------------------
-// XOR with BLAKE3-expanded key stream
+// Second AEAD layer keyed by the ML-KEM shared secret
 // ---------------------------------------------------------------------------
 
-/// XOR `data` with a BLAKE3-keyed stream derived from `shared_secret`.
-/// Expands the 32-byte shared secret into an arbitrary-length key stream
-/// by hashing successive counter blocks.
-fn xor_with_blake3_stream(data: &[u8], shared_secret: &[u8]) -> Vec<u8> {
-    let base_key = blake3::hash(shared_secret);
-    let mut result = Vec::with_capacity(data.len());
-    let mut offset = 0usize;
+/// Derive a 32-byte AEAD key from the ML-KEM shared secret using a
+/// BLAKE3-keyed KDF (domain-separated so the same secret can never be
+/// confused with another purpose). Authenticated, unlike the old BLAKE3-XOR.
+fn pqc_layer_key(shared_secret: &[u8]) -> [u8; 32] {
+    let mut kdf = blake3::Hasher::new();
+    kdf.update(b"tallow-pqc-layer2-v1");
+    kdf.update(shared_secret);
+    let out = kdf.finalize();
+    let mut key = [0u8; 32];
+    key.copy_from_slice(out.as_bytes());
+    key
+}
 
-    while offset < data.len() {
-        let counter = (offset / 32) as u64;
-        let mut hasher = blake3::Hasher::new();
-        hasher.update(base_key.as_bytes());
-        hasher.update(&counter.to_le_bytes());
-        let block = hasher.finalize();
-        let block_bytes = block.as_bytes();
+/// Second AEAD layer (AES-256-GCM) over the classical ciphertext, keyed by
+/// the ML-KEM shared secret. Returns `(ciphertext, nonce)`.
+fn pqc_layer_encrypt(shared_secret: &[u8], data: &[u8]) -> Result<(Vec<u8>, [u8; 12]), String> {
+    use aes_gcm::{aead::Aead, Aes256Gcm, KeyInit, Nonce};
+    use rand::RngCore;
 
-        let chunk_end = std::cmp::min(offset + 32, data.len());
-        for i in offset..chunk_end {
-            result.push(data[i] ^ block_bytes[i - offset]);
-        }
-        offset = chunk_end;
-    }
+    let key = pqc_layer_key(shared_secret);
+    let mut nonce_bytes = [0u8; 12];
+    rand::rng().fill_bytes(&mut nonce_bytes);
 
-    result
+    let cipher = Aes256Gcm::new(aes_gcm::Key::<Aes256Gcm>::from_slice(&key));
+    let nonce = Nonce::from_slice(&nonce_bytes);
+    let ct = cipher
+        .encrypt(nonce, data)
+        .map_err(|e| format!("pqc: post-quantum AEAD encrypt failed: {e}"))?;
+
+    Zeroizing::new(key); // wipe the derived key
+    Ok((ct, nonce_bytes))
+}
+
+/// Decrypt the second AEAD layer.
+fn pqc_layer_decrypt(
+    shared_secret: &[u8],
+    ciphertext: &[u8],
+    nonce: &[u8; 12],
+) -> Result<Vec<u8>, String> {
+    use aes_gcm::{aead::Aead, Aes256Gcm, KeyInit, Nonce};
+
+    let key = pqc_layer_key(shared_secret);
+    let cipher = Aes256Gcm::new(aes_gcm::Key::<Aes256Gcm>::from_slice(&key));
+    let nonce = Nonce::from_slice(nonce);
+    let pt = cipher
+        .decrypt(nonce, ciphertext)
+        .map_err(|_| "pqc: post-quantum AEAD decrypt failed (wrong key or tampered data)".to_string())?;
+
+    Zeroizing::new(key); // wipe the derived key
+    Ok(pt)
 }
 
 // ---------------------------------------------------------------------------
@@ -166,7 +213,8 @@ pub fn generate_pqc_keypair() -> Result<PQCKeyPair, String> {
 /// 2. Derive AES key from password via Argon2id (salt = BLAKE3(EK))
 /// 3. AES-256-GCM encrypt the plaintext -> classical_ciphertext
 /// 4. Encapsulate with EK -> (shared_secret, ciphertext)
-/// 5. XOR classical_ciphertext with BLAKE3-expand(shared_secret) -> double_encrypted
+/// 5. AES-256-GCM encrypt classical_ciphertext with a key derived from
+///    the ML-KEM shared secret -> authenticated second layer
 pub fn pqc_hybrid_encrypt(
     plaintext: &[u8],
     password: &str,
@@ -185,7 +233,7 @@ pub fn pqc_hybrid_encrypt(
     let salt = salt_hash.as_bytes();
     let aes_key = derive_key(password, salt)?;
 
-    // 3. AES-256-GCM encrypt
+    // 3. AES-256-GCM encrypt (classical layer)
     let mut nonce_bytes = [0u8; 12];
     rand::rng().fill_bytes(&mut nonce_bytes);
     let classical_ciphertext = aes_encrypt(&aes_key, &nonce_bytes, plaintext)?;
@@ -197,24 +245,29 @@ pub fn pqc_hybrid_encrypt(
     let ss_bytes: Vec<u8> = ss.into_iter().collect();
     let ct_bytes: Vec<u8> = ct.into_iter().collect();
 
-    // 5. XOR with BLAKE3-expanded shared secret -> double encrypted
-    let double_encrypted = xor_with_blake3_stream(&classical_ciphertext, &ss_bytes);
+    // 5. Authenticated second layer keyed by the ML-KEM shared secret
+    let (double_encrypted, pqc_nonce) = pqc_layer_encrypt(&ss_bytes, &classical_ciphertext)?;
 
     let blob = PQCEncryptedBlob {
         classical_nonce: hex_encode(&nonce_bytes),
+        pqc_nonce: hex_encode(&pqc_nonce),
         pqc_ciphertext: hex_encode(&ct_bytes),
         pqc_encapsulation_key: hex_encode(&ek_bytes),
         encrypted_data: hex_encode(&double_encrypted),
-        version: 1,
+        version: 2,
     };
 
-    Ok((blob, hex_encode(&dk_bytes)))
+    // Wipe ephemeral secrets from the stack heap
+    let dk_hex = hex_encode(&dk_bytes);
+    Zeroizing::new(ss_bytes);
+    Zeroizing::new(aes_key);
+    Ok((blob, dk_hex))
 }
 
 /// Decrypt a PQC hybrid encrypted blob.
 ///
 /// 1. Decapsulate ML-KEM ciphertext with decapsulation key -> shared_secret
-/// 2. XOR double_encrypted with BLAKE3-expand(shared_secret) -> classical_ciphertext
+/// 2. AES-256-GCM decrypt the second layer (ML-KEM-keyed) -> classical_ciphertext
 /// 3. Derive AES key from password via Argon2id (salt = BLAKE3(EK))
 /// 4. AES-256-GCM decrypt -> plaintext
 pub fn pqc_hybrid_decrypt(
@@ -225,8 +278,11 @@ pub fn pqc_hybrid_decrypt(
     use ml_kem::kem::{DecapsulationKey, Decapsulate};
     use ml_kem::{EncodedSizeUser, MlKem768Params};
 
-    if blob.version != 1 {
-        return Err(format!("pqc: unsupported blob version {}", blob.version));
+    if blob.version != 2 {
+        return Err(format!(
+            "pqc: unsupported blob version {} (only v2 authenticated AEAD is supported)",
+            blob.version
+        ));
     }
 
     // 1. Decapsulate ML-KEM
@@ -252,9 +308,14 @@ pub fn pqc_hybrid_decrypt(
         .map_err(|_| "pqc: ML-KEM-768 decapsulation failed".to_string())?;
     let ss_bytes: Vec<u8> = ss.into_iter().collect();
 
-    // 2. Reverse the XOR
+    // 2. Decrypt the second AEAD layer
     let double_encrypted = hex_decode(&blob.encrypted_data)?;
-    let classical_ciphertext = xor_with_blake3_stream(&double_encrypted, &ss_bytes);
+    let pqc_nonce: [u8; 12] = {
+        let nb = hex_decode(&blob.pqc_nonce)?;
+        nb.try_into()
+            .map_err(|_| "pqc: invalid pqc nonce length".to_string())?
+    };
+    let classical_ciphertext = pqc_layer_decrypt(&ss_bytes, &double_encrypted, &pqc_nonce)?;
 
     // 3. Derive AES key -- salt from EK (same as encrypt)
     let ek_bytes = hex_decode(&blob.pqc_encapsulation_key)?;
@@ -269,7 +330,83 @@ pub fn pqc_hybrid_decrypt(
             .map_err(|_| "pqc: invalid nonce length".to_string())?
     };
 
-    aes_decrypt(&aes_key, &nonce_bytes, &classical_ciphertext)
+    let pt = aes_decrypt(&aes_key, &nonce_bytes, &classical_ciphertext)?;
+    Zeroizing::new(ss_bytes);
+    Zeroizing::new(aes_key);
+    Ok(pt)
+}
+
+// ---------------------------------------------------------------------------
+// Vault at-rest key wrapping (hybrid .twv v2)
+// ---------------------------------------------------------------------------
+
+/// ML-KEM-768 decapsulation key size in bytes.
+const MLKEM768_DK_LEN: usize = 2400;
+
+/// Wrap a hex-encoded ML-KEM-768 decapsulation key so a hybrid vault file can
+/// store it without ever exposing it in the clear.
+///
+/// The key is AES-256-GCM encrypted under `Argon2id(password, BLAKE3(EK))` —
+/// exactly the derivation used for the inner classical layer of
+/// [`pqc_hybrid_encrypt`] — so the file remains decryptable from the password
+/// alone and a stolen file yields no usable DK.
+///
+/// Returns `(nonce [12 bytes], wrapped_dk [MLKEM768_DK_LEN + 16 bytes])`.
+pub fn pqc_wrap_dk(
+    password: &str,
+    ek_hex: &str,
+    dk_hex: &str,
+) -> Result<([u8; 12], Vec<u8>), String> {
+    use rand::RngCore;
+
+    let dk = hex_decode(dk_hex)?;
+    if dk.len() != MLKEM768_DK_LEN {
+        return Err(format!(
+            "pqc: invalid ML-KEM-768 decapsulation key size (got {}, expected {MLKEM768_DK_LEN})",
+            dk.len()
+        ));
+    }
+
+    let ek = hex_decode(ek_hex)?;
+    let salt = blake3::hash(&ek);
+    let key = derive_key(password, salt.as_bytes())?;
+
+    let mut nonce = [0u8; 12];
+    rand::rng().fill_bytes(&mut nonce);
+    let wrapped = aes_encrypt(&key, &nonce, &dk)?;
+
+    Zeroizing::new(key);
+    Zeroizing::new(dk);
+    Ok((nonce, wrapped))
+}
+
+/// Unwrap a decapsulation key previously wrapped by [`pqc_wrap_dk`].
+///
+/// Fails (AEAD authentication) on the wrong password or a tampered header.
+/// Returns the hex-encoded ML-KEM-768 decapsulation key.
+pub fn pqc_unwrap_dk(
+    password: &str,
+    ek_hex: &str,
+    nonce: &[u8; 12],
+    wrapped_dk: &[u8],
+) -> Result<String, String> {
+    let ek = hex_decode(ek_hex)?;
+    let salt = blake3::hash(&ek);
+    let key = derive_key(password, salt.as_bytes())?;
+
+    let dk = aes_decrypt(&key, nonce, wrapped_dk)
+        .map_err(|e| format!("pqc: DK unwrap failed (wrong password or tampered header): {e}"))?;
+    if dk.len() != MLKEM768_DK_LEN {
+        return Err(format!(
+            "pqc: unwrapped key has invalid size {} (expected {MLKEM768_DK_LEN})",
+            dk.len()
+        ));
+    }
+
+    Zeroizing::new(key);
+    let dk_hex = hex_encode(&dk);
+    Zeroizing::new(dk);
+    Ok(dk_hex)
 }
 
 /// Serialize a `VaultEntry` to JSON and PQC-hybrid-encrypt it.
@@ -332,10 +469,11 @@ mod tests {
 
         let (blob, dk) = pqc_hybrid_encrypt(plaintext, password).expect("encrypt failed");
 
-        assert_eq!(blob.version, 1);
+        assert_eq!(blob.version, 2);
         assert!(!blob.encrypted_data.is_empty());
         assert!(!blob.pqc_ciphertext.is_empty());
         assert!(!blob.pqc_encapsulation_key.is_empty());
+        assert!(!blob.pqc_nonce.is_empty());
 
         let recovered = pqc_hybrid_decrypt(&blob, password, &dk).expect("decrypt failed");
         assert_eq!(recovered, plaintext);
@@ -382,7 +520,8 @@ mod tests {
         // Generate a different keypair and use its DK
         let other_kp = generate_pqc_keypair().expect("keygen failed");
         let result = pqc_hybrid_decrypt(&blob, "password", &other_kp.decapsulation_key);
-        // With wrong DK the XOR produces garbage -> AES decrypt fails
+        // With wrong DK the ML-KEM shared secret differs -> second-layer AEAD
+        // authentication fails
         assert!(result.is_err(), "decryption with wrong DK should fail");
     }
 
@@ -398,8 +537,80 @@ mod tests {
     }
 
     #[test]
+    fn wrap_unwrap_dk_roundtrip() {
+        let (blob, dk) = pqc_hybrid_encrypt(b"secret", "pw").expect("encrypt failed");
+
+        let (nonce, wrapped) =
+            pqc_wrap_dk("pw", &blob.pqc_encapsulation_key, &dk).expect("wrap failed");
+        assert_eq!(wrapped.len(), 2400 + 16, "wrapped DK must be DK + GCM tag");
+
+        // The DK must not be recoverable from the wrapped bytes alone.
+        assert!(!wrapped
+            .windows(dk.len())
+            .any(|w| w == dk.as_bytes()));
+
+        let unwrapped =
+            pqc_unwrap_dk("pw", &blob.pqc_encapsulation_key, &nonce, &wrapped)
+                .expect("unwrap failed");
+        assert_eq!(unwrapped, dk);
+    }
+
+    #[test]
+    fn wrap_dk_wrong_password_fails() {
+        let (blob, dk) = pqc_hybrid_encrypt(b"secret", "pw").expect("encrypt failed");
+        let (nonce, wrapped) =
+            pqc_wrap_dk("pw", &blob.pqc_encapsulation_key, &dk).expect("wrap failed");
+
+        let result = pqc_unwrap_dk("wrong", &blob.pqc_encapsulation_key, &nonce, &wrapped);
+        assert!(result.is_err(), "unwrap with wrong password must fail");
+    }
+
+    #[test]
+    fn wrap_dk_ek_tamper_fails() {
+        let (blob, dk) = pqc_hybrid_encrypt(b"secret", "pw").expect("encrypt failed");
+        let (nonce, wrapped) =
+            pqc_wrap_dk("pw", &blob.pqc_encapsulation_key, &dk).expect("wrap failed");
+
+        // Unwrap with a different EK -> different Argon2id salt -> auth failure.
+        let other = generate_pqc_keypair().expect("keygen failed");
+        let result = pqc_unwrap_dk("pw", &other.encapsulation_key, &nonce, &wrapped);
+        assert!(
+            result.is_err(),
+            "unwrapping with a tampered EK must fail (header integrity)"
+        );
+    }
+
+    #[test]
+    fn dk_from_one_blob_cannot_decrypt_another() {
+        let (blob_a, dk_a) = pqc_hybrid_encrypt(b"first", "pw").expect("encrypt a failed");
+        let (blob_b, _dk_b) = pqc_hybrid_encrypt(b"second", "pw").expect("encrypt b failed");
+
+        // dk_a belongs to blob_a only; using it on blob_b must fail at the
+        // authenticated outer AEAD layer.
+        let result = pqc_hybrid_decrypt(&blob_b, "pw", &dk_a);
+        assert!(result.is_err(), "cross-blob DK use must fail");
+        assert!(pqc_hybrid_decrypt(&blob_a, "pw", &dk_a).is_ok());
+    }
+
+    #[test]
+    fn wrap_dk_rejects_bad_sizes() {
+        let bad_dk = "abcd";
+        let ek = generate_pqc_keypair().expect("keygen failed");
+        assert!(
+            pqc_wrap_dk("pw", &ek.encapsulation_key, bad_dk).is_err(),
+            "DK of wrong size must be rejected"
+        );
+
+        let good = pqc_wrap_dk("pw", &ek.encapsulation_key, &ek.decapsulation_key)
+            .expect("wrap failed");
+        let bad_wrapped = good.1[..good.1.len() - 1].to_vec();
+        let result = pqc_unwrap_dk("pw", &ek.encapsulation_key, &good.0, &bad_wrapped);
+        assert!(result.is_err(), "truncated wrapped DK must fail");
+    }
+
+    #[test]
     fn large_payload_roundtrip() {
-        // 64 KB of data to exercise multi-block BLAKE3 XOR stream
+        // 64 KB of data to exercise multi-block AEAD second layer
         let plaintext: Vec<u8> = (0..65536).map(|i| (i % 256) as u8).collect();
         let password = "large-payload-test";
 

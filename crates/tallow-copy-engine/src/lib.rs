@@ -18,13 +18,34 @@ pub const MIN_BUFFER_SIZE_BYTES: usize = 4096;
 /// stdlib's `transfer.fast_copy` / `fast_copy_dir` and the CLI call through it, so
 /// sparse handling and mtime preservation live in exactly one place. Parent
 /// directories are NOT created — callers that need that must do it first.
+///
+/// The bytes land in a sibling temporary file which is then renamed over the destination.
+/// Both halves of that are load-bearing:
+///
+///   * **A read-only destination can still be replaced.** `fs::copy` opens the destination for
+///     write and truncates it, which fails with `EACCES` when the existing file is mode 444.
+///     Git writes its loose objects 0444, so re-pushing a repository over a populated share
+///     failed on every object — measured: 160 of 200 files, exit 5. A rename only needs write
+///     permission on the *directory*, which is exactly what rsync relies on.
+///   * **The replace is atomic.** A crash or a full disk can never leave a half-written file
+///     at the destination path; the old file stays intact until the rename.
+///
+/// The temporary is created in the same directory, so the rename stays on one filesystem and
+/// cannot fail with `EXDEV`.
 pub fn copy_file(src: &Path, dst: &Path) -> std::io::Result<u64> {
     let meta = fs::metadata(src)?;
     // Default to the kernel path: on Linux `fs::copy` uses copy_file_range, which both
     // preserves holes AND reflinks on btrfs/XFS (1 GiB in ~5 ms). Never pre-empt it with a
     // hand-rolled sparse copy — that was measured hundreds of times slower for no gain.
-    let written = fs::copy(src, dst)?;
-    preserve_mtime(&meta, dst);
+    let tmp = temp_sibling(dst);
+    let written = match fs::copy(src, &tmp) {
+        Ok(n) => n,
+        Err(e) => {
+            let _ = fs::remove_file(&tmp);
+            return Err(e);
+        }
+    };
+    preserve_mtime(&meta, &tmp);
 
     // ...but the kernel path does NOT preserve holes on every filesystem. Measured: on NTFS
     // via ntfs-3g a 64 MiB file holding 4 KiB of data came out fully materialised to 64 MiB.
@@ -33,17 +54,54 @@ pub fn copy_file(src: &Path, dst: &Path) -> std::io::Result<u64> {
     #[cfg(unix)]
     {
         if is_sparse(&meta) {
-            if let Ok(dst_meta) = fs::metadata(dst) {
-                if allocation(&dst_meta) > allocation(&meta).saturating_mul(2) + 4096 {
-                    if let Ok(n) = sparse_copy_extents(src, dst) {
-                        preserve_mtime(&meta, dst);
+            if let Ok(tmp_meta) = fs::metadata(&tmp) {
+                if allocation(&tmp_meta) > allocation(&meta).saturating_mul(2) + 4096 {
+                    if let Ok(n) = sparse_copy_extents(src, &tmp) {
+                        preserve_mtime(&meta, &tmp);
+                        replace_file(&tmp, dst)?;
                         return Ok(n);
                     }
                 }
             }
         }
     }
+    replace_file(&tmp, dst)?;
     Ok(written)
+}
+
+/// A unique temporary path beside `dst`, deliberately in the same directory so the final
+/// rename cannot cross a filesystem boundary. Dot-prefixed so a destination walk treats it as
+/// hidden. It is removed on every error path and consumed by the rename on success.
+fn temp_sibling(dst: &Path) -> PathBuf {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let name = dst
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "tallow-copy".to_string());
+    let tmp_name = format!(
+        ".{}.tallow-tmp.{}.{}",
+        name,
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    );
+    match dst.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.join(tmp_name),
+        _ => PathBuf::from(tmp_name),
+    }
+}
+
+/// Move `tmp` onto `dst`, replacing whatever is there.
+fn replace_file(tmp: &Path, dst: &Path) -> std::io::Result<()> {
+    if let Err(e) = fs::rename(tmp, dst) {
+        // `std::fs::rename` refuses to replace an existing destination on Windows.
+        if cfg!(windows) && dst.exists() {
+            fs::remove_file(dst)?;
+            return fs::rename(tmp, dst);
+        }
+        let _ = fs::remove_file(tmp);
+        return Err(e);
+    }
+    Ok(())
 }
 
 /// Bytes actually allocated on disk.

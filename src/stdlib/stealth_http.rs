@@ -7,6 +7,12 @@
 //! flag immediately. `wreq` produces Chrome-identical TLS so the raw HTTP
 //! layer can hit Tier-2/3 targets without a browser.
 //!
+//! Since the 1000x-upgrade HTTP-first unification, the wreq client is also
+//! proxy-aware: it honors `TALLOW_PROXY` / `TALLOW_TOR` (via `detect_proxy_url`
+//! in `http.rs`) so browser-accurate TLS *and* SOCKS5 routing are finally
+//! combined in a single client, instead of being split across ureq (proxy, no
+//! fingerprint) and wreq (fingerprint, no proxy).
+//!
 //! NOTE: building this feature requires `cmake` (BoringSSL via `boring-sys2`).
 
 use std::time::Duration;
@@ -29,13 +35,20 @@ fn emulation_for(profile: &str) -> wreq_util::Emulation {
     }
 }
 
-/// Build a browser-impersonated `wreq` client for the given TLS profile.
+/// Build a browser-impersonated `wreq` client for the given TLS profile,
+/// optionally routing every request through a SOCKS5/HTTP proxy (e.g.
+/// `TALLOW_PROXY` or `TALLOW_TOR=1` → `socks5://127.0.0.1:9050`).
 ///
 /// Timeout defaults to 30s; override per-request if needed.
-pub fn client(profile: &str) -> wreq::Client {
-    wreq::Client::builder()
+pub fn client(profile: &str, proxy: Option<&str>) -> wreq::Client {
+    let mut builder = wreq::Client::builder()
         .emulation(emulation_for(profile))
-        .timeout(Duration::from_secs(30))
+        .timeout(Duration::from_secs(30));
+    if let Some(p) = proxy {
+        // `&str` → IntoUrl → IntoProxyScheme → IntoProxy::all (intercepts http+https).
+        builder = builder.proxy(p);
+    }
+    builder
         .build()
         .expect("failed to build wreq stealth client")
 }
@@ -45,8 +58,9 @@ pub async fn get(
     profile: &str,
     url: &str,
     headers: &[(String, String)],
+    proxy: Option<&str>,
 ) -> Result<(u16, String), String> {
-    let c = client(profile);
+    let c = client(profile, proxy);
     let mut req = c.get(url);
     for (k, v) in headers {
         req = req.header(k.as_str(), v.as_str());
@@ -63,8 +77,9 @@ pub async fn post(
     url: &str,
     headers: &[(String, String)],
     body: &[u8],
+    proxy: Option<&str>,
 ) -> Result<(u16, String), String> {
-    let c = client(profile);
+    let c = client(profile, proxy);
     let mut req = c.post(url);
     for (k, v) in headers {
         req = req.header(k.as_str(), v.as_str());
@@ -87,8 +102,9 @@ pub fn get_blocking(
     profile: &str,
     url: &str,
     headers: &[(String, String)],
+    proxy: Option<&str>,
 ) -> Result<(u16, String), String> {
-    crate::interp::get_browser_runtime().block_on(get(profile, url, headers))
+    crate::interp::get_browser_runtime().block_on(get(profile, url, headers, proxy))
 }
 
 /// Blocking `POST` bridge (see [`get_blocking`]).
@@ -97,6 +113,7 @@ pub fn post_blocking(
     url: &str,
     headers: &[(String, String)],
     body: &[u8],
+    proxy: Option<&str>,
 ) -> Result<(u16, String), String> {
-    crate::interp::get_browser_runtime().block_on(post(profile, url, headers, body))
+    crate::interp::get_browser_runtime().block_on(post(profile, url, headers, body, proxy))
 }

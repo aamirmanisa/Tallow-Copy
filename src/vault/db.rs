@@ -1,11 +1,27 @@
-//! Vault database — encrypted storage using AES-256-GCM + Argon2id.
+//! Vault database — encrypted storage using AES-256-GCM + Argon2id, with an
+//! optional post-quantum hybrid layer (ML-KEM-768, see `pqc.rs`) at rest.
 //!
 //! File format: `.twv` (Tallow Vault)
 //!
+//! Two container versions share the `TWV1` magic and differ only in the
+//! version byte at offset 4, so legacy files open unchanged:
+//!
 //! ```text
-//! Header: b"TWV1" (4) + version u8 (1) + salt (32) + nonce (12)
-//!       + argon2_m_cost u32 LE (4) + argon2_t_cost u32 LE (4) + argon2_p_cost u32 LE (4)
-//! Body:   AES-256-GCM(Argon2id(password, salt), nonce, JSON payload)
+//! v1 (classical only — written when settings.pqc_enabled == false):
+//!   Header: b"TWV1" (4) + version = 1 (1) + salt (32) + nonce (12)
+//!         + argon2_m_cost u32 LE (4) + argon2_t_cost u32 LE (4) + argon2_p_cost u32 LE (4)
+//!   Body:   AES-256-GCM(Argon2id(password, salt), nonce, JSON payload)
+//!
+//! v2 (hybrid PQC — written when settings.pqc_enabled == true):
+//!   Header: b"TWV1" (4) + version = 2 (1)
+//!         + dk_nonce (12) + wrapped_mlkem_dk (2416)
+//!         -- ephemeral ML-KEM-768 decapsulation key, AES-256-GCM wrapped under
+//!            Argon2id(password, BLAKE3(EK)) so the file is decryptable from
+//!            the password alone and the DK never appears in the clear.
+//!   Body:   JSON of pqc::PQCEncryptedBlob (v2), i.e. the payload is double
+//!           encrypted: inner AES-256-GCM(Argon2id KEK) over the JSON payload,
+//!           then an authenticated outer AES-256-GCM layer keyed by the
+//!           ML-KEM-768 shared secret (see pqc.rs).
 //! ```
 
 use super::entry::{EntryData, VaultEntry};
@@ -13,10 +29,20 @@ use serde::{Deserialize, Serialize};
 
 /// Magic bytes identifying a Tallow Vault file.
 const TWV_MAGIC: &[u8; 4] = b"TWV1";
-/// Current file format version.
-const TWV_VERSION: u8 = 1;
-/// Header size: magic(4) + version(1) + salt(32) + nonce(12) + m_cost(4) + t_cost(4) + p_cost(4) = 61
+/// File format version: classical AES-256-GCM + Argon2id only.
+const TWV_VERSION_CLASSIC: u8 = 1;
+/// File format version: hybrid PQC — body is a v2 `PQCEncryptedBlob` whose
+/// outer AEAD layer is keyed by the ML-KEM-768 shared secret.
+const TWV_VERSION_HYBRID: u8 = 2;
+/// ML-KEM-768 decapsulation key size in bytes.
+const MLKEM768_DK_LEN: usize = 2400;
+/// AES-256-GCM authentication tag size in bytes.
+const GCM_TAG_LEN: usize = 16;
+/// v1 header size: magic(4) + version(1) + salt(32) + nonce(12) + m_cost(4) + t_cost(4) + p_cost(4) = 61
 const TWV_HEADER_SIZE: usize = 4 + 1 + 32 + 12 + 4 + 4 + 4;
+/// v2 fixed header size: magic(4) + version(1) + dk_nonce(12)
+/// + wrapped_dk(MLKEM768_DK_LEN + GCM_TAG_LEN) = 2433
+const TWV_HYBRID_HEADER_SIZE: usize = 4 + 1 + 12 + MLKEM768_DK_LEN + GCM_TAG_LEN;
 
 /// Default Argon2id parameters.
 const DEFAULT_M_COST: u32 = 65536; // 64 MB
@@ -62,7 +88,13 @@ pub struct VaultSettings {
     pub default_totp_digits: u8,
     /// Default TOTP period in seconds (usually 30).
     pub default_totp_period: u32,
-    /// Whether PQC encryption is enabled for entry-level crypto.
+    /// Whether PQC hybrid encryption is enabled.
+    ///
+    /// When true, `save` writes the v2 `.twv` format: the AES-256-GCM +
+    /// Argon2id payload is wrapped in a second authenticated AEAD layer keyed
+    /// by an ML-KEM-768 shared secret (`pqc.rs`). When false, the legacy v1
+    /// format is written. `open` detects the format from the version byte on
+    /// disk, so both formats load regardless of this flag.
     pub pqc_enabled: bool,
     /// Encryption cipher: "aes-256-gcm" (default) or "xchacha20-poly1305"
     #[serde(default = "default_cipher")]
@@ -238,11 +270,17 @@ impl VaultDatabase {
     }
 
     /// Open an existing `.twv` file, decrypt it, and return the database.
+    ///
+    /// The container version byte (offset 4) selects the format: v1 vaults
+    /// (classical AES-256-GCM + Argon2id only) open through the legacy path,
+    /// v2 vaults (hybrid PQC) are unwrapped through `pqc.rs` first. The
+    /// `settings.pqc_enabled` flag inside the payload is read-only here — what
+    /// is on disk decides how it is decrypted.
     pub fn open(path: &str, password: &str) -> Result<Self, String> {
         let data = std::fs::read(path)
             .map_err(|e| format!("vault: cannot read '{}': {e}", path))?;
 
-        if data.len() < TWV_HEADER_SIZE {
+        if data.len() < 5 {
             return Err("vault: file too small — not a valid .twv file".into());
         }
 
@@ -251,11 +289,19 @@ impl VaultDatabase {
             return Err("vault: invalid file — expected TWV1 magic".into());
         }
 
-        let version = data[4];
-        if version != TWV_VERSION {
-            return Err(format!(
-                "vault: unsupported version {version} (expected {TWV_VERSION})"
-            ));
+        match data[4] {
+            TWV_VERSION_CLASSIC => Self::open_classic(&data, password),
+            TWV_VERSION_HYBRID => Self::open_hybrid(&data, password),
+            other => Err(format!(
+                "vault: unsupported version {other} (expected {TWV_VERSION_CLASSIC} or {TWV_VERSION_HYBRID})"
+            )),
+        }
+    }
+
+    /// Legacy v1 path: single AES-256-GCM layer under the Argon2id KEK.
+    fn open_classic(data: &[u8], password: &str) -> Result<Self, String> {
+        if data.len() < TWV_HEADER_SIZE {
+            return Err("vault: file too small — not a valid .twv file".into());
         }
 
         // Parse header fields.
@@ -294,15 +340,74 @@ impl VaultDatabase {
         Ok(db)
     }
 
+    /// v2 hybrid path: unwrap the stored ML-KEM-768 decapsulation key with the
+    /// Argon2id KEK, then let `pqc.rs` peel the authenticated outer (ML-KEM
+    /// keyed) AEAD layer and the inner (Argon2id keyed) classical layer.
+    fn open_hybrid(data: &[u8], password: &str) -> Result<Self, String> {
+        if data.len() < TWV_HYBRID_HEADER_SIZE {
+            return Err("vault: file too small — not a valid hybrid .twv file".into());
+        }
+
+        let dk_nonce: [u8; 12] = data[5..17]
+            .try_into()
+            .map_err(|_| "vault: corrupt hybrid dk nonce".to_string())?;
+        let wrapped_dk = &data[17..17 + MLKEM768_DK_LEN + GCM_TAG_LEN];
+        let body = &data[TWV_HYBRID_HEADER_SIZE..];
+        if body.is_empty() {
+            return Err("vault: corrupt hybrid vault — empty payload body".into());
+        }
+
+        // The body is the JSON-serialized v2 PQCEncryptedBlob from pqc.rs.
+        let blob: super::pqc::PQCEncryptedBlob = serde_json::from_slice(body)
+            .map_err(|e| format!("vault: corrupt hybrid payload — PQC blob parse failed: {e}"))?;
+        if blob.version != 2 {
+            return Err(format!(
+                "vault: unsupported PQC blob version {} (only v2 authenticated AEAD is supported)",
+                blob.version
+            ));
+        }
+
+        // Recover the ephemeral decapsulation key: it is wrapped under
+        // Argon2id(password, BLAKE3(EK)) — the same derivation pqc.rs uses
+        // for the inner classical layer — so the file stays self-contained.
+        let dk_hex = super::pqc::pqc_unwrap_dk(password, &blob.pqc_encapsulation_key, &dk_nonce, wrapped_dk)
+            .map_err(|e| format!("vault: cannot unwrap PQC key: {e}"))?;
+
+        let plaintext = super::pqc::pqc_hybrid_decrypt(&blob, password, &dk_hex)
+            .map_err(|e| format!("vault: PQC decryption failed: {e}"))?;
+
+        let db: VaultDatabase = serde_json::from_slice(&plaintext)
+            .map_err(|e| format!("vault: corrupt payload — JSON parse failed: {e}"))?;
+
+        Ok(db)
+    }
+
     /// Encrypt the database and write it to disk as a `.twv` file.
     ///
-    /// A fresh random salt and nonce are generated on every save.
+    /// A fresh random salt and nonce are generated on every save. When
+    /// `settings.pqc_enabled` is true the file is written in the v2 hybrid
+    /// format: the JSON payload is first AES-256-GCM encrypted under the
+    /// Argon2id key, then wrapped in a second authenticated AEAD layer keyed
+    /// by an ML-KEM-768 shared secret (see `pqc.rs`).
     pub fn save(&self, path: &str, password: &str) -> Result<(), String> {
-        use rand::RngCore;
-
         if password.is_empty() {
             return Err("vault: password must not be empty".into());
         }
+
+        // Serialize payload to JSON.
+        let json = serde_json::to_vec(self)
+            .map_err(|e| format!("vault: serialization failed: {e}"))?;
+
+        if self.settings.pqc_enabled {
+            Self::save_hybrid(path, password, &json)
+        } else {
+            Self::save_classic(path, password, &json)
+        }
+    }
+
+    /// Legacy v1 writer: single AES-256-GCM layer under the Argon2id KEK.
+    fn save_classic(path: &str, password: &str, json: &[u8]) -> Result<(), String> {
+        use rand::RngCore;
 
         // Generate random salt and nonce.
         let mut salt = [0u8; 32];
@@ -310,24 +415,54 @@ impl VaultDatabase {
         rand::rng().fill_bytes(&mut salt);
         rand::rng().fill_bytes(&mut nonce);
 
-        // Serialize payload to JSON.
-        let json = serde_json::to_vec(self)
-            .map_err(|e| format!("vault: serialization failed: {e}"))?;
-
         // Derive key and encrypt.
         let key = derive_key(password, &salt, DEFAULT_M_COST, DEFAULT_T_COST, DEFAULT_P_COST)?;
-        let ciphertext = aes_encrypt(&key, &nonce, &json)?;
+        let ciphertext = aes_encrypt(&key, &nonce, json)?;
 
         // Build file: header + ciphertext.
         let mut out = Vec::with_capacity(TWV_HEADER_SIZE + ciphertext.len());
         out.extend_from_slice(TWV_MAGIC);
-        out.push(TWV_VERSION);
+        out.push(TWV_VERSION_CLASSIC);
         out.extend_from_slice(&salt);
         out.extend_from_slice(&nonce);
         out.extend_from_slice(&DEFAULT_M_COST.to_le_bytes());
         out.extend_from_slice(&DEFAULT_T_COST.to_le_bytes());
         out.extend_from_slice(&DEFAULT_P_COST.to_le_bytes());
         out.extend_from_slice(&ciphertext);
+
+        std::fs::write(path, &out)
+            .map_err(|e| format!("vault: cannot write '{}': {e}", path))?;
+
+        Ok(())
+    }
+
+    /// v2 hybrid writer: double-encrypts `json` via `pqc.rs` (inner classical
+    /// AES-256-GCM under the Argon2id KEK, outer authenticated AEAD keyed by
+    /// the ML-KEM-768 shared secret) and stores the ephemeral decapsulation
+    /// key in the header, AES-256-GCM wrapped under the Argon2id KEK, so the
+    /// file remains decryptable from the password alone.
+    fn save_hybrid(path: &str, password: &str, json: &[u8]) -> Result<(), String> {
+        // pqc.rs does the actual hybrid double-encryption (v2 blob format).
+        let (blob, dk_hex) = super::pqc::pqc_hybrid_encrypt(json, password)
+            .map_err(|e| format!("vault: PQC hybrid encryption failed: {e}"))?;
+        assert_eq!(blob.version, 2, "pqc.rs must produce v2 blobs");
+
+        // Wrap the ephemeral decapsulation key under the password-derived key.
+        let (dk_nonce, wrapped_dk) =
+            super::pqc::pqc_wrap_dk(password, &blob.pqc_encapsulation_key, &dk_hex)
+                .map_err(|e| format!("vault: cannot wrap PQC key: {e}"))?;
+        debug_assert_eq!(wrapped_dk.len(), MLKEM768_DK_LEN + GCM_TAG_LEN);
+
+        // Body: JSON-serialized v2 blob.
+        let body = serde_json::to_vec(&blob)
+            .map_err(|e| format!("vault: PQC blob serialization failed: {e}"))?;
+
+        let mut out = Vec::with_capacity(TWV_HYBRID_HEADER_SIZE + body.len());
+        out.extend_from_slice(TWV_MAGIC);
+        out.push(TWV_VERSION_HYBRID);
+        out.extend_from_slice(&dk_nonce);
+        out.extend_from_slice(&wrapped_dk);
+        out.extend_from_slice(&body);
 
         std::fs::write(path, &out)
             .map_err(|e| format!("vault: cannot write '{}': {e}", path))?;
@@ -734,6 +869,265 @@ mod tests {
 
         // Clean up.
         let _ = std::fs::remove_file(path);
+    }
+
+    // ── PQC hybrid at-rest (.twv v2) ─────────────────────────────────────
+
+    /// Unique temp file path per test so parallel vault tests don't collide.
+    fn tmp_path(name: &str) -> String {
+        std::env::temp_dir().join(name).to_str().unwrap().to_string()
+    }
+
+    /// Flip one hex digit of a named field in the JSON PQC blob body of a v2
+    /// hybrid vault, keeping the file structurally valid (JSON still parses).
+    /// `out_path` receives the tampered file; `path` is left untouched.
+    fn tamper_body_field(path: &str, field: &str, out_path: &str) {
+        let mut bytes = std::fs::read(path).expect("read hybrid vault");
+        let mut body: serde_json::Value =
+            serde_json::from_slice(&bytes[TWV_HYBRID_HEADER_SIZE..]).expect("parse PQC blob body");
+        let val = body[field].as_str().expect("field must be a hex string").to_string();
+        assert!(val.len() > 6, "field too short to tamper: {field}");
+        let mut chars: Vec<char> = val.chars().collect();
+        chars[5] = if chars[5] == '0' { '1' } else { '0' };
+        body[field] = serde_json::Value::String(chars.into_iter().collect());
+        let new_body = serde_json::to_vec(&body).expect("serialize tampered blob");
+        bytes.truncate(TWV_HYBRID_HEADER_SIZE);
+        bytes.extend_from_slice(&new_body);
+        std::fs::write(out_path, &bytes).expect("write tampered vault");
+    }
+
+    fn make_pqc_db(name: &str) -> VaultDatabase {
+        let mut db = VaultDatabase::new(name);
+        db.settings.pqc_enabled = true;
+        db.add_entry(VaultEntry::new_login(
+            "PQCSite",
+            "alice",
+            "s3cret!",
+            vec!["https://pqcsite.example".into()],
+        ));
+        db.add_entry(VaultEntry::new_note("PQC Note", "quantum-safe note body"));
+        db.add_folder("PQC-Folder");
+        db
+    }
+
+    #[test]
+    fn pqc_hybrid_roundtrip() {
+        let path = tmp_path("tallow_vault_pqc_roundtrip.twv");
+        let db = make_pqc_db("pqc-rt");
+        db.save(&path, "master-pw").expect("hybrid save failed");
+
+        // Header version marker: v2 hybrid format must be on disk.
+        let bytes = std::fs::read(&path).expect("read vault");
+        assert_eq!(&bytes[0..4], TWV_MAGIC);
+        assert_eq!(
+            bytes[4],
+            TWV_VERSION_HYBRID,
+            "pqc_enabled save must write the v2 hybrid header marker"
+        );
+        assert!(bytes.len() > TWV_HYBRID_HEADER_SIZE);
+
+        // No plaintext payload may appear anywhere in the file (both AEAD
+        // layers are live on the stored bytes).
+        for needle in [b"PQCSite".as_slice(), b"s3cret!".as_slice()] {
+            assert!(
+                !bytes.windows(needle.len()).any(|w| w == needle),
+                "plaintext leaked into the .twv file"
+            );
+        }
+
+        // Save-with-pqc -> load-with-pqc roundtrip.
+        let loaded = VaultDatabase::open(&path, "master-pw").expect("hybrid open failed");
+        assert!(loaded.settings.pqc_enabled);
+        assert_eq!(loaded.name, "pqc-rt");
+        assert_eq!(loaded.entry_count(), 2);
+        assert_eq!(loaded.entries[0].name, "PQCSite");
+        assert_eq!(loaded.folders, vec!["PQC-Folder"]);
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn pqc_hybrid_wrong_password_is_honest_error() {
+        let path = tmp_path("tallow_vault_pqc_wrongpw.twv");
+        let db = make_pqc_db("pqc-wpw");
+        db.save(&path, "master-pw").expect("hybrid save failed");
+
+        let err = VaultDatabase::open(&path, "wrong-password").expect_err("must fail");
+        assert!(
+            err.contains("wrong password") || err.contains("unwrap"),
+            "wrong-password error should be explicit, got: {err}"
+        );
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn classic_vault_still_roundtrips_when_pqc_disabled() {
+        // Pre-existing non-PQC vault: pqc_enabled=false writes v1 and v1 must
+        // open through the preserved legacy path (backward compatibility).
+        let path = tmp_path("tallow_vault_classic_bw.twv");
+        let mut db = VaultDatabase::new("classic-bw");
+        db.add_entry(VaultEntry::new_login(
+            "LegacySite",
+            "bob",
+            "old-pass",
+            vec![],
+        ));
+        db.save(&path, "legacy-pw").expect("classic save failed");
+
+        let bytes = std::fs::read(&path).expect("read vault");
+        assert_eq!(bytes[4], TWV_VERSION_CLASSIC, "disabled save must stay v1");
+
+        let loaded = VaultDatabase::open(&path, "legacy-pw").expect("classic open failed");
+        assert!(!loaded.settings.pqc_enabled);
+        assert_eq!(loaded.entry_count(), 1);
+        assert_eq!(loaded.entries[0].name, "LegacySite");
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn enabling_pqc_upgrades_vault_to_hybrid() {
+        // The exact flow of `vault pqc-enable`: open -> set flag -> save.
+        let path = tmp_path("tallow_vault_upgrade.twv");
+        let mut db = VaultDatabase::new("upgrade");
+        db.add_entry(VaultEntry::new_login("Site", "u", "p", vec![]));
+        db.save(&path, "pw").expect("v1 save");
+
+        let mut db = VaultDatabase::open(&path, "pw").expect("open v1");
+        db.settings.pqc_enabled = true;
+        db.save(&path, "pw").expect("v2 save");
+
+        let bytes = std::fs::read(&path).expect("read vault");
+        assert_eq!(bytes[4], TWV_VERSION_HYBRID, "pqc-enabled save must upgrade to v2");
+
+        let loaded = VaultDatabase::open(&path, "pw").expect("open v2");
+        assert!(loaded.settings.pqc_enabled);
+        assert_eq!(loaded.entry_count(), 1);
+        assert_eq!(loaded.entries[0].name, "Site");
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn disabling_pqc_downgrades_to_classic_and_still_reads() {
+        let path = tmp_path("tallow_vault_downgrade.twv");
+        let db = make_pqc_db("downgrade");
+        db.save(&path, "pw").expect("v2 save");
+
+        let mut db = VaultDatabase::open(&path, "pw").expect("open v2");
+        db.settings.pqc_enabled = false;
+        db.save(&path, "pw").expect("v1 save");
+
+        let bytes = std::fs::read(&path).expect("read vault");
+        assert_eq!(bytes[4], TWV_VERSION_CLASSIC, "disabled save must downgrade to v1");
+
+        let loaded = VaultDatabase::open(&path, "pw").expect("open v1");
+        assert!(!loaded.settings.pqc_enabled);
+        assert_eq!(loaded.entry_count(), 2);
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn hybrid_vault_outer_layer_tamper_rejected() {
+        let path = tmp_path("tallow_vault_pqc_outer.twv");
+        let out = tmp_path("tallow_vault_pqc_outer_tampered.twv");
+        let db = make_pqc_db("pqc-outer");
+        db.save(&path, "pw").expect("save");
+
+        // Flip one ciphertext bit of the *outer* (ML-KEM-keyed) AEAD layer.
+        tamper_body_field(&path, "encrypted_data", &out);
+        let err = VaultDatabase::open(&out, "pw").expect_err("tampered outer layer must fail");
+        assert!(
+            err.contains("decrypt") || err.contains("AEAD") || err.contains("PQC"),
+            "unexpected outer-layer error: {err}"
+        );
+
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&out);
+    }
+
+    #[test]
+    fn hybrid_vault_inner_layer_tamper_rejected() {
+        let path = tmp_path("tallow_vault_pqc_inner.twv");
+        let out = tmp_path("tallow_vault_pqc_inner_tampered.twv");
+        let db = make_pqc_db("pqc-inner");
+        db.save(&path, "pw").expect("save");
+
+        // Flip a bit of the *inner* classical nonce. The outer ML-KEM layer is
+        // untouched and still decrypts — only the inner Argon2id-keyed AEAD
+        // layer catches the tampering, proving it is a real, independent layer.
+        tamper_body_field(&path, "classical_nonce", &out);
+        let err = VaultDatabase::open(&out, "pw").expect_err("tampered inner layer must fail");
+        assert!(
+            err.contains("decrypt") || err.contains("password"),
+            "unexpected inner-layer error: {err}"
+        );
+
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&out);
+    }
+
+    #[test]
+    fn hybrid_vault_pqc_ciphertext_tamper_rejected() {
+        let path = tmp_path("tallow_vault_pqc_ct.twv");
+        let out = tmp_path("tallow_vault_pqc_ct_tampered.twv");
+        let db = make_pqc_db("pqc-ct");
+        db.save(&path, "pw").expect("save");
+
+        // Flip a bit of the ML-KEM-768 ciphertext: shared secret changes, the
+        // authenticated outer layer must reject the decrypted blob.
+        tamper_body_field(&path, "pqc_ciphertext", &out);
+        let err = VaultDatabase::open(&out, "pw").expect_err("tampered ML-KEM ct must fail");
+        assert!(
+            err.contains("decrypt") || err.contains("PQC"),
+            "unexpected ML-KEM tamper error: {err}"
+        );
+
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&out);
+    }
+
+    #[test]
+    fn hybrid_vault_header_tamper_rejected() {
+        let path = tmp_path("tallow_vault_pqc_hdr.twv");
+        let out = tmp_path("tallow_vault_pqc_hdr_tampered.twv");
+        let db = make_pqc_db("pqc-hdr");
+        db.save(&path, "pw").expect("save");
+
+        // Flip one byte inside the wrapped ML-KEM decapsulation key region of
+        // the fixed header.
+        let mut bytes = std::fs::read(&path).expect("read vault");
+        bytes[100] ^= 0x01;
+        std::fs::write(&out, &bytes).expect("write tampered vault");
+
+        let err = VaultDatabase::open(&out, "pw").expect_err("tampered header must fail");
+        assert!(
+            err.contains("unwrap") || err.contains("wrong password"),
+            "unexpected header-tamper error: {err}"
+        );
+
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&out);
+    }
+
+    #[test]
+    fn change_password_works_on_hybrid_vault() {
+        let path = tmp_path("tallow_vault_pqc_chpw.twv");
+        let db = make_pqc_db("pqc-chpw");
+        db.save(&path, "old-pw").expect("v2 save");
+
+        VaultDatabase::change_password(&path, "old-pw", "new-pw").expect("change password");
+
+        assert!(VaultDatabase::open(&path, "old-pw").is_err());
+        let loaded = VaultDatabase::open(&path, "new-pw").expect("open with new pw");
+        assert!(loaded.settings.pqc_enabled);
+        assert_eq!(loaded.entry_count(), 2);
+        let bytes = std::fs::read(&path).expect("read vault");
+        assert_eq!(bytes[4], TWV_VERSION_HYBRID, "hybrid vault must stay v2");
+
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

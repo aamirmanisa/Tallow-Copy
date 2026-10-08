@@ -194,6 +194,13 @@ fn emit_type_alias(out: &mut String, t: &TypeAlias) {
 
 fn format_type(ty: &TypeExpr) -> String {
     match &ty.kind {
+        TypeExprKind::AnonRecord(fields) => {
+            let parts: Vec<String> = fields
+                .iter()
+                .map(|(n, t)| format!("{n}: {}", format_type(t)))
+                .collect();
+            format!("{{{}}}", parts.join(", "))
+        }
         TypeExprKind::Named(name) => name.clone(),
         TypeExprKind::Generic { name, args } => {
             let args_str: Vec<_> = args.iter().map(|a| format_type(a)).collect();

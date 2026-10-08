@@ -535,8 +535,8 @@ pub fn list_installed() -> Result<Vec<InstalledVersion>, BrowserError> {
         };
         let name = entry.file_name().to_string_lossy().to_string();
 
-        // Match directories like "chrome-headless-shell-134.0.6998.35"
-        // or "chrome-134.0.6998.35"
+        // Match directories like "chrome-headless-shell-<version>"
+        // or "chrome-<version>" (version is the CfT release, e.g. 151.0.7922.173)
         let (variant, version) = if let Some(v) = name.strip_prefix("chrome-headless-shell-") {
             ("chrome-headless-shell".to_string(), v.to_string())
         } else if let Some(v) = name.strip_prefix("chrome-") {
@@ -639,6 +639,107 @@ pub fn find_installed_chrome() -> Option<PathBuf> {
 
     // Check system Chrome locations
     find_system_chrome()
+}
+
+/// Find the installed binary for a given browser backend.
+///
+/// Dispatches to engine-specific discovery so a non-Chromium backend never
+/// accidentally launches Chrome (which would fail to speak Juggler). Falls
+/// back to [`find_installed_chrome`] for the Chromium backend.
+pub fn find_browser_for_backend(
+    backend: &crate::browser::process::BrowserBackend,
+) -> Option<PathBuf> {
+    use crate::browser::process::BrowserBackend;
+    match backend {
+        BrowserBackend::Chromium => find_installed_chrome(),
+        BrowserBackend::Camoufox => find_camoufox(),
+        BrowserBackend::Firefox => find_firefox(),
+    }
+}
+
+/// Locate a Camoufox (Firefox-ESR stealth rebuild) binary.
+///
+/// Search order: `$CAMOUFOX_PATH`, managed install dir, then common system
+/// paths and `$PATH` lookups for the `camoufox` / `camoufox-esr` executables.
+pub fn find_camoufox() -> Option<PathBuf> {
+    if let Ok(p) = std::env::var("CAMOUFOX_PATH") {
+        let pb = PathBuf::from(p);
+        if pb.exists() {
+            return Some(pb);
+        }
+    }
+    // Managed install location
+    if let Some(dir) = managed_browser_dir() {
+        let candidates = [
+            dir.join("camoufox").join("camoufox"),
+            dir.join("camoufox").join("camoufox-esr"),
+            dir.join("camoufox"),
+        ];
+        if let Some(p) = candidates.into_iter().find(|p| p.exists()) {
+            return Some(p);
+        }
+    }
+    // Camoufox Python default install (~/.cache/camoufox/browsers/official/<ver>/camoufox).
+    // This is the Juggler-enabled Firefox the Camoufox pip package fetches; prefer
+    // it over stock firefox so Firefox-family backends actually speak Juggler.
+    if let Some(home) = std::env::var_os("HOME") {
+        let official = PathBuf::from(home).join(".cache/camoufox/browsers/official");
+        if let Ok(entries) = std::fs::read_dir(&official) {
+            for e in entries.flatten() {
+                let b = e.path().join("camoufox");
+                if b.is_file() {
+                    return Some(b);
+                }
+            }
+        }
+    }
+    // System / PATH lookup
+    let sys = ["/usr/local/bin/camoufox", "/usr/bin/camoufox", "/opt/camoufox/camoufox"];
+    sys.into_iter().map(PathBuf::from).find(|p| p.exists())
+        .or_else(|| find_on_path(&["camoufox", "camoufox-esr"]))
+}
+
+/// Locate a stock Firefox binary (Firefox-family backend).
+pub fn find_firefox() -> Option<PathBuf> {
+    let sys: Vec<PathBuf> = if cfg!(target_os = "windows") {
+        vec![PathBuf::from(
+            r"C:\Program Files\Mozilla Firefox\firefox.exe",
+        )]
+    } else if cfg!(target_os = "macos") {
+        vec![PathBuf::from(
+            "/Applications/Firefox.app/Contents/MacOS/firefox",
+        )]
+    } else {
+        vec![
+            PathBuf::from("/usr/bin/firefox"),
+            PathBuf::from("/usr/bin/firefox-esr"),
+            PathBuf::from("/snap/bin/firefox"),
+            PathBuf::from("/opt/firefox/firefox"),
+        ]
+    };
+    sys.into_iter().find(|p| p.exists()).or_else(|| find_on_path(&["firefox", "firefox-esr"]))
+}
+
+/// Look up an executable by name on `$PATH`.
+fn find_on_path(names: &[&str]) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path) {
+        for name in names {
+            let p = dir.join(name);
+            if p.exists() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+/// The managed (self-hosted) browser install directory, if configured.
+fn managed_browser_dir() -> Option<PathBuf> {
+    use std::path::Path;
+    let home = std::env::var_os("HOME")?;
+    let dir = Path::new(&home).join(".tallow").join("browsers");
+    dir.exists().then_some(dir)
 }
 
 /// Check standard system Chrome install locations.
@@ -843,22 +944,27 @@ mod tests {
 
     #[test]
     fn test_parse_cft_response_fixture() {
+        // Version-agnostic fixture: the version literal is only used to prove
+        // the parser round-trips whatever version the CfT API reports. The
+        // value mirrors the current stable channel (151.0.7922.173 at the
+        // time of writing) but the test does not depend on it — update the
+        // literal when the fixture is refreshed, nothing else changes.
         let fixture = r#"{
             "timestamp": "2026-03-01T00:00:00.000Z",
             "channels": {
                 "Stable": {
                     "channel": "Stable",
-                    "version": "134.0.6998.35",
+                    "version": "151.0.7922.173",
                     "revision": "1440019",
                     "downloads": {
                         "chrome": [
-                            { "platform": "linux64", "url": "https://storage.googleapis.com/chrome-for-testing-public/134.0.6998.35/linux64/chrome-linux64.zip" },
-                            { "platform": "win64", "url": "https://storage.googleapis.com/chrome-for-testing-public/134.0.6998.35/win64/chrome-win64.zip" }
+                            { "platform": "linux64", "url": "https://storage.googleapis.com/chrome-for-testing-public/151.0.7922.173/linux64/chrome-linux64.zip" },
+                            { "platform": "win64", "url": "https://storage.googleapis.com/chrome-for-testing-public/151.0.7922.173/win64/chrome-win64.zip" }
                         ],
                         "chrome-headless-shell": [
-                            { "platform": "linux64", "url": "https://storage.googleapis.com/chrome-for-testing-public/134.0.6998.35/linux64/chrome-headless-shell-linux64.zip" },
-                            { "platform": "win64", "url": "https://storage.googleapis.com/chrome-for-testing-public/134.0.6998.35/win64/chrome-headless-shell-win64.zip" },
-                            { "platform": "mac-arm64", "url": "https://storage.googleapis.com/chrome-for-testing-public/134.0.6998.35/mac-arm64/chrome-headless-shell-mac-arm64.zip" }
+                            { "platform": "linux64", "url": "https://storage.googleapis.com/chrome-for-testing-public/151.0.7922.173/linux64/chrome-headless-shell-linux64.zip" },
+                            { "platform": "win64", "url": "https://storage.googleapis.com/chrome-for-testing-public/151.0.7922.173/win64/chrome-headless-shell-win64.zip" },
+                            { "platform": "mac-arm64", "url": "https://storage.googleapis.com/chrome-for-testing-public/151.0.7922.173/mac-arm64/chrome-headless-shell-mac-arm64.zip" }
                         ]
                     }
                 }
@@ -866,7 +972,7 @@ mod tests {
         }"#;
 
         let info = parse_cft_response(fixture).unwrap();
-        assert_eq!(info.version, "134.0.6998.35");
+        assert_eq!(info.version, "151.0.7922.173");
         assert_eq!(info.downloads_headless.len(), 3);
         assert_eq!(info.downloads_chrome.len(), 2);
 
@@ -881,7 +987,7 @@ mod tests {
     #[test]
     fn test_find_download_url_missing_platform() {
         let info = CfTVersionInfo {
-            version: "134.0.0.0".to_string(),
+            version: "151.0.0.0".to_string(),
             downloads_headless: vec![CfTDownload {
                 platform: "linux64".to_string(),
                 url: "https://example.com/linux.zip".to_string(),
@@ -942,5 +1048,51 @@ mod tests {
         let hash = sha256_hex(data);
         let wrong = "0000000000000000000000000000000000000000000000000000000000000000";
         assert_ne!(hash, wrong, "SHA-256 should not match a bogus hash");
+    }
+
+    #[test]
+    fn test_find_browser_dispatches_by_backend() {
+        use crate::browser::process::BrowserBackend;
+        // Chromium dispatch must resolve (system Chrome or PATH chrome), never panic
+        let _ = find_browser_for_backend(&BrowserBackend::Chromium);
+        // Firefox-family dispatch must never fall through to a Chrome binary.
+        // find_camoufox() only returns a path under camoufox-specific names, so
+        // whatever it returns is legitimately a Camoufox (never Chrome).
+        if let Some(path) = find_browser_for_backend(&BrowserBackend::Camoufox) {
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            assert!(
+                name.contains("camoufox"),
+                "Camoufox backend must resolve to a camoufox binary, got {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_find_on_path_honors_path() {
+        // Build a temp dir, drop a fake executable in it, and confirm find_on_path
+        // locates it when that dir is prepended to PATH.
+        let tmp = std::env::temp_dir().join(format!("tallow-dl-test-{}", std::process::id()));
+        std::fs::create_dir_all(&tmp).ok();
+        let fake = tmp.join("fake-browser-xyz");
+        std::fs::write(&fake, b"#!/bin/sh\n").ok();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).ok();
+        }
+        let found = {
+            let old = std::env::var_os("PATH").unwrap_or_default();
+            let combined = format!("{}:{}", tmp.display(), old.to_string_lossy());
+            // SAFETY: single-threaded test; restoring PATH before returning.
+            unsafe { std::env::set_var("PATH", &combined) };
+            let r = find_on_path(&["fake-browser-xyz"]);
+            unsafe { std::env::set_var("PATH", &old) };
+            r
+        };
+        let _ = std::fs::remove_dir_all(&tmp);
+        assert_eq!(found, Some(fake));
     }
 }

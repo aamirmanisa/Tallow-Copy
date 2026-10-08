@@ -29,6 +29,7 @@ struct LegalInfo {
     consent_ref: Option<String>,
     robots_txt: Option<String>,
     rate_limit: Option<String>,
+    jurisdictions: Vec<String>,
     span: Span,
 }
 
@@ -44,6 +45,7 @@ impl LegalInfo {
             consent_ref: None,
             robots_txt: None,
             rate_limit: None,
+            jurisdictions: Vec::new(),
             span: ann.span,
         };
 
@@ -92,6 +94,19 @@ impl LegalInfo {
                     if let ExprKind::MethodCall { object, method, .. } = &arg.value.kind {
                         if let ExprKind::IntLit(n) = &object.kind {
                             info.rate_limit = Some(format!("{n}.{method}"));
+                        }
+                    }
+                }
+                "jurisdictions" => {
+                    // Accept `jurisdictions: [.eu, .us]` (DotIdent) or
+                    // `jurisdictions: ["eu", "us"]` (StringLit) list literals.
+                    if let ExprKind::Array(items) = &arg.value.kind {
+                        for item in items {
+                            match &item.kind {
+                                ExprKind::DotIdent(j) => info.jurisdictions.push(j.clone()),
+                                ExprKind::StringLit(j) => info.jurisdictions.push(j.clone()),
+                                _ => {}
+                            }
                         }
                     }
                 }
@@ -324,7 +339,12 @@ impl<'a> LegalPass<'a> {
         // ── Rule 9a: Composed legal validation (dependency propagation) ──
         if let Some(ref composed) = self.composed_legal {
             let consumer_personal_data = info.personal_data == Some(true);
-            let consumer_jurisdictions: std::collections::HashSet<String> = std::collections::HashSet::new();
+            // E0114 jurisdiction propagation: read the jurisdictions declared
+            // on the consumer's OWN @legal annotation (list of dot-idents or
+            // strings, e.g. `jurisdictions: [.eu, .us]`). Previously hardcoded
+            // empty, which made the superset check dead.
+            let consumer_jurisdictions: std::collections::HashSet<String> =
+                info.jurisdictions.iter().cloned().collect();
             let consumer_consent_ref = info.consent_ref.is_some();
 
             let violations = crate::pkg::legal_propagation::validate_consumer_legal(
@@ -516,6 +536,9 @@ impl<'a> LegalPass<'a> {
 
     fn type_expr_is_private(&self, ty: &TypeExpr) -> bool {
         match &ty.kind {
+            TypeExprKind::AnonRecord(fields) => {
+                fields.iter().any(|(_, t)| self.type_expr_is_private(t))
+            }
             TypeExprKind::Named(name) => {
                 // Check if this is a known private type
                 let private_types = [

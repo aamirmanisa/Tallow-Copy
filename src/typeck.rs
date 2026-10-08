@@ -260,6 +260,9 @@ pub struct TypeEnv {
 pub struct FnSignature {
     pub name: String,
     pub params: Vec<(String, Type)>,
+    /// How many of `params` have no default value. Callers must supply at least
+    /// this many arguments; the rest may fall back to their declared defaults.
+    pub required_params: usize,
     pub return_type: Type,
     pub span: Span,
 }
@@ -352,6 +355,11 @@ impl<'a> TypeChecker<'a> {
                         f.name.clone(),
                         FnSignature {
                             name: f.name.clone(),
+                            required_params: f
+                                .params
+                                .iter()
+                                .filter(|p| p.default.is_none())
+                                .count(),
                             params,
                             return_type,
                             span: f.span,
@@ -417,6 +425,11 @@ impl<'a> TypeChecker<'a> {
                         .unwrap_or(Type::Void);
                     sigs.push(FnSignature {
                         name: method.name.clone(),
+                        required_params: method
+                            .params
+                            .iter()
+                            .filter(|p| p.name != "self" && p.default.is_none())
+                            .count(),
                         params,
                         return_type,
                         span: method.span,
@@ -552,6 +565,9 @@ impl<'a> TypeChecker<'a> {
     fn type_references_name_unboxed(&self, ty: &TypeExpr, name: &str) -> bool {
         match &ty.kind {
             TypeExprKind::Named(n) => n == name,
+            TypeExprKind::AnonRecord(fields) => fields
+                .iter()
+                .any(|(_, t)| self.type_references_name_unboxed(t, name)),
             TypeExprKind::Generic { name: gname, args } => {
                 // Box<T> is fine — the whole point is indirection
                 if gname == "Box" {
@@ -695,6 +711,11 @@ impl<'a> TypeChecker<'a> {
             },
             TypeExprKind::ImplTrait(name) => Type::Named(name.clone()),
             TypeExprKind::DynTrait(name) => Type::Named(name.clone()),
+            // Anonymous records have no structural typing. The type checker
+            // treats one as an opaque named type keyed by its declaration
+            // spelling, so two identical spellings stay comparable; the spelling
+            // is also resolvable when a field type is itself an alias.
+            TypeExprKind::AnonRecord(_) => Type::Named(type_expr_spelling(ty)),
         }
     }
 
@@ -852,8 +873,11 @@ impl<'a> TypeChecker<'a> {
     /// Check that all code paths return a value when the function has a non-void return type.
     fn check_return_coverage(&mut self, f: &FnDecl, _declared_return: &Type) {
         if f.body.stmts.is_empty() {
+            // E2500 (not E0100): E0100 is reserved by legal_pass for the
+            // network-touching-fn-without-@legal error. This is a distinct
+            // type-level error, so it gets its own code.
             self.diags.error(
-                "E0100",
+                "E2500",
                 format!(
                     "function `{}` declares return type but body is empty",
                     f.name
@@ -1172,13 +1196,17 @@ impl<'a> TypeChecker<'a> {
                 if let ExprKind::Ident(name) = &callee.kind {
                     if let Some(sig) = self.env.functions.get(name) {
                         let expected = sig.params.len();
+                        let required = sig.required_params;
                         let got = args.len();
-                        if got != expected {
+                        if got > expected || got < required {
+                            let expectation = if required == expected {
+                                format!("{expected} argument(s)")
+                            } else {
+                                format!("between {required} and {expected} argument(s)")
+                            };
                             self.diags.error(
                                 "E0103",
-                                format!(
-                                    "function `{name}` expects {expected} argument(s), got {got}"
-                                ),
+                                format!("function `{name}` expects {expectation}, got {got}"),
                                 expr.span,
                             );
                         }
@@ -1223,12 +1251,18 @@ impl<'a> TypeChecker<'a> {
                     if let Some(methods) = self.env.methods.get(tname) {
                         if let Some(sig) = methods.iter().find(|s| s.name == *method) {
                             let expected = sig.params.len();
+                            let required = sig.required_params;
                             let got = args.len();
-                            if got != expected {
+                            if got > expected || got < required {
+                                let expectation = if required == expected {
+                                    format!("{expected} argument(s)")
+                                } else {
+                                    format!("between {required} and {expected} argument(s)")
+                                };
                                 self.diags.error(
                                     "E0104",
                                     format!(
-                                        "method `{method}` on `{tname}` expects {expected} argument(s), got {got}"
+                                        "method `{method}` on `{tname}` expects {expectation}, got {got}"
                                     ),
                                     expr.span,
                                 );
@@ -1674,6 +1708,7 @@ impl<'a> TypeChecker<'a> {
                 | "KeyPair"
                 | "SymKey"
                 | "Random"
+                | "Algos"
                 | "TLSConn"
                 | "IPPool"
                 | "Scanner"
@@ -1695,9 +1730,22 @@ impl<'a> TypeChecker<'a> {
                 | "azure_app_proxy"
                 | "azure_sql"
                 | "azure_phish"
+                | "deals"
+                | "edgar"
+                | "filings"
+                | "market"
+                // Research modules (2026-09-04): recordlink, sourcegrade, geocode
+                | "recordlink"
+                | "sourcegrade"
+                | "geocode"
+                // Modisoft modules (2026-09-05): public extraction + owner Insights connector
+                | "modisoft"
+                | "modisoft_insights"
+                // Modisoft recon module (2026-09-05): read-only estate deep-dive
+                | "modisoft_recon"
                 | "MAX"
                 | "VERSION"
-        )
+        ) || crate::stdlib::is_registered_module(&name.to_ascii_lowercase())
     }
 
     // ── Match Exhaustiveness Checking ───────────────────────────────────
@@ -3679,10 +3727,10 @@ mod tests {
     #[test]
     fn empty_body_with_return_type_errors() {
         let (_, diags) = check("fn get_value() -> i32 { }");
-        let has_e0100 = diags.items.iter().any(|e| e.code == "E0100");
+        let has_e2500 = diags.items.iter().any(|e| e.code == "E2500");
         assert!(
-            has_e0100,
-            "empty body with return type should emit E0100, got: {:?}",
+            has_e2500,
+            "empty body with return type should emit E2500, got: {:?}",
             diags.items
         );
     }
@@ -3712,9 +3760,9 @@ mod tests {
     #[test]
     fn void_function_with_empty_body_no_error() {
         let (_, diags) = check("fn do_nothing() { }");
-        let has_e0100 = diags.items.iter().any(|e| e.code == "E0100");
+        let has_e2500 = diags.items.iter().any(|e| e.code == "E2500");
         assert!(
-            !has_e0100,
+            !has_e2500,
             "void function with empty body should not error, got: {:?}",
             diags.items
         );
@@ -4377,5 +4425,54 @@ mod tests {
         let methods = env.methods.get("Counter").unwrap();
         let get_sig = methods.iter().find(|m| m.name == "get").unwrap();
         assert_eq!(get_sig.return_type, Type::Int(IntSize::I64));
+    }
+}
+
+
+/// Stable spelling of a type expression, used as the nominal key for anonymous
+/// record types (which have no structural typing).
+fn type_expr_spelling(ty: &TypeExpr) -> String {
+    match &ty.kind {
+        TypeExprKind::Named(n) => n.clone(),
+        TypeExprKind::Generic { name, args } => format!(
+            "{name}<{}>",
+            args.iter()
+                .map(type_expr_spelling)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        TypeExprKind::Slice(inner) => format!("[]{}", type_expr_spelling(inner)),
+        TypeExprKind::Optional(inner) => format!("{}?", type_expr_spelling(inner)),
+        TypeExprKind::Tuple(items) => format!(
+            "({})",
+            items
+                .iter()
+                .map(type_expr_spelling)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        TypeExprKind::Function {
+            params,
+            return_type,
+        } => format!(
+            "fn({}) -> {}",
+            params
+                .iter()
+                .map(type_expr_spelling)
+                .collect::<Vec<_>>()
+                .join(", "),
+            type_expr_spelling(return_type)
+        ),
+        TypeExprKind::Boxed(inner) => format!("Box<{}>", type_expr_spelling(inner)),
+        TypeExprKind::ImplTrait(n) => format!("impl {n}"),
+        TypeExprKind::DynTrait(n) => format!("dyn {n}"),
+        TypeExprKind::AnonRecord(fields) => format!(
+            "{{{}}}",
+            fields
+                .iter()
+                .map(|(n, t)| format!("{n}: {}", type_expr_spelling(t)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
     }
 }

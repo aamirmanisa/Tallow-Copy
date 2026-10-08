@@ -1,6 +1,7 @@
 //! Stealth and anti-detection configuration (stealth.toml).
 
 use serde::{Deserialize, Serialize};
+use std::sync::OnceLock;
 
 /// Stealth profile and evasion vector toggles.
 ///
@@ -10,6 +11,7 @@ use serde::{Deserialize, Serialize};
 ///                                # mobile_android | mobile_ios | tor | custom
 /// v1_enabled = true              # Classic stealth scripts
 /// v2_enabled = true              # Advanced V2 evasion vectors
+/// v3_enabled = true              # Advanced V3 anti-fingerprinting patches
 ///
 /// [evasions]
 /// webdriver = true               # Hide navigator.webdriver
@@ -32,6 +34,9 @@ use serde::{Deserialize, Serialize};
 /// iframe = true                  # Protect iframe contentWindow
 /// client_hints = true            # Generate Sec-CH-UA headers
 /// timezone = true                # Timezone consistency
+/// audio_context = true           # Spoof AudioContext fingerprint
+/// webgpu = true                  # Spoof WebGPU adapter strings
+/// fonts = true                   # Limit font enumeration
 ///
 /// [custom]
 /// user_agent = ""
@@ -59,6 +64,8 @@ pub struct StealthToml {
     pub v1_enabled: bool,
     /// Enable V2 stealth scripts (advanced evasions).
     pub v2_enabled: bool,
+    /// Enable V3 stealth scripts (anti-fingerprinting patches).
+    pub v3_enabled: bool,
     /// Individual evasion vector toggles.
     pub evasions: StealthEvasions,
     /// Custom profile fields (only used when profile = "custom").
@@ -71,6 +78,7 @@ impl Default for StealthToml {
             profile: "chrome_windows".into(),
             v1_enabled: true,
             v2_enabled: true,
+            v3_enabled: true,
             evasions: StealthEvasions::default(),
             custom: CustomStealthProfile::default(),
         }
@@ -102,6 +110,10 @@ pub struct StealthEvasions {
     pub iframe: bool,
     pub client_hints: bool,
     pub timezone: bool,
+    // V2 vectors without dedicated toml docs (still default-enabled)
+    pub audio_context: bool,
+    pub webgpu: bool,
+    pub fonts: bool,
 }
 
 impl Default for StealthEvasions {
@@ -127,6 +139,9 @@ impl Default for StealthEvasions {
             iframe: true,
             client_hints: true,
             timezone: true,
+            audio_context: true,
+            webgpu: true,
+            fonts: true,
         }
     }
 }
@@ -174,7 +189,41 @@ impl Default for CustomStealthProfile {
     }
 }
 
+/// Process-wide stealth configuration, registered once per process.
+///
+/// `inject_stealth_scripts` consults this when deciding which evasion vectors
+/// to inject, so a `stealth.toml` on disk is honored even by callers that do
+/// not explicitly pass a config (e.g. `page.apply_stealth` from `.tl`).
+static GLOBAL_STEALTH_CONFIG: OnceLock<StealthToml> = OnceLock::new();
+
 impl StealthToml {
+    /// The currently registered process-wide stealth config, if any.
+    pub fn global() -> Option<&'static StealthToml> {
+        GLOBAL_STEALTH_CONFIG.get()
+    }
+
+    /// Register the process-wide stealth config. The first call wins;
+    /// subsequent calls return `Err(previous)`.
+    ///
+    /// Typical usage after loading the on-disk config:
+    /// `StealthToml::set_global(crate::browser::config::BrowserFullConfig::load().stealth)`
+    /// or just `StealthToml::global_or_load()` (lazy, from disk).
+    pub fn set_global(config: StealthToml) -> Result<(), StealthToml> {
+        GLOBAL_STEALTH_CONFIG.set(config)
+    }
+
+    /// Return the process-wide stealth config, lazily loading it from the
+    /// standard config directory (`~/.tallow/browser/config/stealth.toml`)
+    /// on first use. A missing or unparseable file falls back to
+    /// `StealthToml::default()` (every vector enabled) — identical to the
+    /// historical behavior of injecting the full script set.
+    pub fn global_or_load() -> &'static StealthToml {
+        GLOBAL_STEALTH_CONFIG.get_or_init(|| {
+            let dir = super::loader::config_dir();
+            super::loader::load_toml(&dir.join("stealth.toml"))
+        })
+    }
+
     /// Convert to runtime `StealthProfile`.
     pub fn to_stealth_profile(&self) -> crate::browser::stealth::StealthProfile {
         match self.profile.as_str() {

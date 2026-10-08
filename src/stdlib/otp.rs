@@ -57,7 +57,7 @@ fn extract_otp_from_text(text: &str) -> Value {
     }
 }
 
-fn guerrilla_check(sid_token: &str, code_pattern: Option<&str>) -> StdlibResult {
+fn guerrilla_check(sid_token: &str, _code_pattern: Option<&str>) -> StdlibResult {
     let url = format!(
         "https://api.guerrillamail.com/ajax.php?f=get_email_list&offset=0&sid_token={}",
         sid_token
@@ -102,7 +102,7 @@ fn guerrilla_check(sid_token: &str, code_pattern: Option<&str>) -> StdlibResult 
                                     fields: vec![
                                         ("from".into(), Value::String(from.to_string())),
                                         ("subject".into(), Value::String(subject.to_string())),
-                                        ("mail_id".into(), Value::Int(mail_id)),
+                                        ("mail_id".into(), Value::Int(mail_id as i128)),
                                         ("otps".into(), otps),
                                     ],
                                 });
@@ -149,7 +149,7 @@ fn auto_submit(otp: &str, form_url: &str, field_name: &str) -> StdlibResult {
     Ok(Value::Struct {
         name: "OTPResult".into(),
         fields: vec![
-            ("status".into(), Value::Int(status as i128)),
+            ("status".into(), Value::Int(status.as_u16() as i128)),
             ("success".into(), Value::Bool(status == 200 || status == 302)),
             ("response".into(), Value::String(
                 if resp_body.len() > 500 { resp_body[..500].to_string() } else { resp_body }

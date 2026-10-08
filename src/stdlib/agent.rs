@@ -7,6 +7,17 @@
 //!   through a real [`AgentRuntime`] (budget checks, heartbeat, step counters),
 //!   so a playbook run is governed by the same runtime-safety machinery as any
 //!   other Tallow agent.
+//!
+//!   `Playbook.execute` genuinely dispatches every step. Because this module
+//!   has no interpreter or I/O access, the only actions it can honestly run
+//!   are the deterministic set [`SUPPORTED_ACTIONS`]: `noop` (intentionally do
+//!   nothing — rejects stray args), `record` (persist the step's `args`
+//!   verbatim as the step `output`), and `fail` (mark the step failed, with an
+//!   optional `String` reason from `args`). Any other action — including
+//!   plausible-sounding ones like `fetch` — returns an explicit
+//!   `not_implemented` `Err`; a step is never reported `succeeded` without
+//!   being run. Step `args` are carried through compile → execute and echoed
+//!   on both the executed step and the `StepResult`, never discarded.
 //! - `Alert`: a typed alert with severity, title, description, status, and an
 //!   optional escalation trail. Supports creation, triage, and escalation.
 //! - Orchestration dispatch: `spawn`/`spawn_agent`, `await_all`, `await_any`,
@@ -15,7 +26,7 @@
 //! All functions are deterministic given their inputs (no network I/O), so they
 //! are unit-testable and safe to call from the compiler's stdlib dispatch.
 
-use std::time::Duration;
+
 
 use super::StdlibResult;
 use crate::agent_runtime::{AgentRuntime, ResourceBudget, StepAction};
@@ -133,7 +144,10 @@ fn playbook_compile(args: Vec<Value>) -> StdlibResult {
 
     let mut compiled: Vec<Value> = Vec::with_capacity(steps.len());
     for s in &steps {
-        let (step_name, action) = match s {
+        // FIX12 (2026-08-27): match arms produce (playbook_name, step_name, action)
+        // S1-honesty (2026-09-05): args are carried through compile so execute()
+        // can honor them instead of discarding them.
+        let (_pb_name, step_name, action, step_args) = match s {
             Value::Struct { name, fields } => {
                 let sn = fields
                     .iter()
@@ -145,12 +159,18 @@ fn playbook_compile(args: Vec<Value>) -> StdlibResult {
                     .find(|(k, _)| k == "action")
                     .map(|(_, v)| v.as_string())
                     .unwrap_or_default();
-                (name.clone(), sn, action)
+                let step_args = fields
+                    .iter()
+                    .find(|(k, _)| k == "args")
+                    .map(|(_, v)| v.clone())
+                    .unwrap_or(Value::Array(Vec::new()));
+                (name.clone(), sn, action, step_args)
             }
             other => (
                 name.clone(),
                 other.as_string(),
                 "passthrough".to_string(),
+                Value::Nil,
             ),
         };
         let _ = &step_name;
@@ -159,7 +179,11 @@ fn playbook_compile(args: Vec<Value>) -> StdlibResult {
                 "Playbook.compile: step '{name}' has an empty action"
             ));
         }
-        compiled.push(step_value(&step_name, &action, Vec::new(), "pending"));
+        let step_args_vec = match &step_args {
+            Value::Array(items) => items.clone(),
+            _ => Vec::new(),
+        };
+        compiled.push(step_value(&step_name, &action, step_args_vec, "pending"));
     }
 
     let mut runtime = new_runtime(&name);
@@ -218,12 +242,69 @@ fn playbook_validate(args: Vec<Value>) -> StdlibResult {
     })
 }
 
+/// Actions the stdlib playbook runner can genuinely perform.
+///
+/// The module has no interpreter or I/O access, so any action outside this
+/// deterministic set is refused with an explicit `not_implemented` error —
+/// never a simulated success.
+const SUPPORTED_ACTIONS: &[&str] = &["noop", "record", "fail"];
+
+/// Run one step action.
+///
+/// Returns `(status, extra_fields)` where `extra_fields` are additional
+/// `(name, value)` pairs attached to the step's `StepResult`. An unsupported
+/// action returns an honest `not_implemented` `Err`.
+fn run_action(
+    step_name: &str,
+    action: &str,
+    args: &[Value],
+) -> Result<(&'static str, Vec<(String, Value)>), String> {
+    match action {
+        // Intentionally does nothing; claiming success is only honest if the
+        // step carries no args that would then have been silently ignored.
+        "noop" => {
+            if !args.is_empty() {
+                return Err(format!(
+                    "Playbook.execute: action 'noop' takes no args, but step '{step_name}' \
+                     passed {}; refusing rather than silently discarding them",
+                    args.len()
+                ));
+            }
+            Ok(("succeeded", Vec::new()))
+        }
+        // Real effect: persist the step's args verbatim as the step output.
+        "record" => Ok((
+            "succeeded",
+            vec![("output".to_string(), Value::Array(args.to_vec()))],
+        )),
+        // Reserved failure marker; the optional first arg is the reason.
+        "fail" => {
+            let reason = match args.first() {
+                Some(Value::String(s)) => s.clone(),
+                _ => "step marked failed by caller".to_string(),
+            };
+            Ok((
+                "failed",
+                vec![("reason".to_string(), Value::String(reason))],
+            ))
+        }
+        other => Err(format!(
+            "Playbook.execute: step '{step_name}' uses action '{other}', which the stdlib \
+             playbook runner does not implement (supported actions: {}). No simulated success.",
+            SUPPORTED_ACTIONS.join(", ")
+        )),
+    }
+}
+
 /// `Playbook.execute(playbook)` → run steps through an AgentRuntime.
 ///
 /// Each step advances the runtime step counter and heartbeat; the playbook's
-/// per-step status transitions `pending -> running -> succeeded`. A step whose
-/// action is `"fail"` marks that step failed but continues the remaining steps.
-/// The resulting playbook carries a `results` array mirroring step status.
+/// per-step status transitions `pending -> running -> succeeded | failed`.
+/// Every step is genuinely dispatched through [`run_action`]: supported
+/// actions (`noop`, `record`, `fail`) are executed with their `args` honored,
+/// and any unsupported action aborts the run with an explicit
+/// `not_implemented` error. The resulting playbook carries a `results` array
+/// mirroring step status, outputs and failure reasons.
 fn playbook_execute(args: Vec<Value>) -> StdlibResult {
     let object = args
         .first()
@@ -257,31 +338,53 @@ fn playbook_execute(args: Vec<Value>) -> StdlibResult {
             }
             other => (other.as_string(), "passthrough".to_string(), Value::Nil),
         };
+        // Flatten the step's args into a Vec so they are honored (recorded on
+        // the executed step and consumed by the action) rather than discarded.
+        let step_args_vec = match &step_args {
+            Value::Array(items) => items.clone(),
+            _ => Vec::new(),
+        };
 
         runtime.heartbeat();
         match runtime.pre_step() {
             Ok(StepAction::Continue) => {
-                // Run the step: all actions succeed except the reserved "fail"
-                // marker, which lets tests exercise the failure path deterministically.
-                let status = if action == "fail" { "failed" } else { "succeeded" };
-                let _ = step_args;
-                executed.push(step_value(&step_name, &action, Vec::new(), status));
+                // Genuinely dispatch the action. Unsupported actions abort the
+                // run with an honest not_implemented error — a step is never
+                // reported succeeded without being run.
+                let (status, extra_fields) =
+                    match run_action(&step_name, &action, &step_args_vec) {
+                        Ok(outcome) => outcome,
+                        Err(msg) => return Err(msg),
+                    };
+                executed.push(step_value(
+                    &step_name,
+                    &action,
+                    step_args_vec,
+                    status,
+                ));
+                let mut fields = vec![
+                    ("name".to_string(), Value::String(step_name.clone())),
+                    ("status".to_string(), Value::String(status.to_string())),
+                    (
+                        "steps_executed".to_string(),
+                        Value::Int(runtime.steps_executed as i128),
+                    ),
+                ];
+                fields.extend(extra_fields);
                 results.push(Value::Struct {
                     name: "StepResult".to_string(),
-                    fields: vec![
-                        ("name".to_string(), Value::String(step_name.clone())),
-                        ("status".to_string(), Value::String(status.to_string())),
-                        (
-                            "steps_executed".to_string(),
-                            Value::Int(runtime.steps_executed as i128),
-                        ),
-                    ],
+                    fields,
                 });
             }
             Ok(StepAction::PauseForHumanCheckpoint) => {
                 // A checkpoint is due; pause bookkeeping but continue — the
                 // interpreter treats checkpoints as advisory pausing points.
-                executed.push(step_value(&step_name, &action, Vec::new(), "paused"));
+                executed.push(step_value(
+                    &step_name,
+                    &action,
+                    step_args_vec,
+                    "paused",
+                ));
                 results.push(Value::Struct {
                     name: "StepResult".to_string(),
                     fields: vec![
@@ -291,7 +394,12 @@ fn playbook_execute(args: Vec<Value>) -> StdlibResult {
                 });
             }
             Err(kill) => {
-                executed.push(step_value(&step_name, &action, Vec::new(), "killed"));
+                executed.push(step_value(
+                    &step_name,
+                    &action,
+                    step_args_vec,
+                    "killed",
+                ));
                 results.push(Value::Struct {
                     name: "StepResult".to_string(),
                     fields: vec![
@@ -590,18 +698,33 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
     match name.as_str() {
         "Playbook" => match method {
             "compile" => Some(playbook_compile(args)),
-            "execute" => Some(playbook_execute(args)),
-            "validate" => Some(playbook_validate(args)),
+            "execute" => Some(playbook_execute(prepend_object(object, args))),
+            "validate" => Some(playbook_validate(prepend_object(object, args))),
             _ => None,
         },
         "Alert" => match method {
             "create" => Some(alert_create(args)),
-            "triage" => Some(alert_triage(args)),
-            "escalate" => Some(alert_escalate(args)),
+            "triage" => Some(alert_triage(prepend_object(object, args))),
+            "escalate" => Some(alert_escalate(prepend_object(object, args))),
             _ => None,
         },
         _ => None,
     }
+}
+
+/// FIX16: `execute`/`validate`/`triage`/`escalate` take the target struct as
+/// their first argument, but the interpreter's `dispatch_method` contract
+/// passes only the method-call arguments (the object arrives separately).
+/// Previously the arms forwarded `args` unchanged, so every `pb.execute()`,
+/// `pb.validate()`, `alert.triage()`, `alert.escalate()` call failed with
+/// "missing playbook"/"missing alert" — both in tests and at runtime through
+/// interp.rs's stdlib dispatch hook. Prepend the receiver so the documented
+/// signatures (`Playbook.execute(playbook)`, `Alert.triage(alert)`, ...) hold.
+fn prepend_object(object: &Value, args: Vec<Value>) -> Vec<Value> {
+    let mut full = Vec::with_capacity(args.len() + 1);
+    full.push(object.clone());
+    full.extend(args);
+    full
 }
 
 // ── Tests ────────────────────────────────────────────────────────────────
@@ -611,12 +734,16 @@ mod tests {
     use super::*;
 
     fn step(name: &str, action: &str) -> Value {
+        step_with_args(name, action, vec![])
+    }
+
+    fn step_with_args(name: &str, action: &str, args: Vec<Value>) -> Value {
         Value::Struct {
             name: "PlaybookStep".to_string(),
             fields: vec![
                 ("name".to_string(), Value::String(name.to_string())),
                 ("action".to_string(), Value::String(action.to_string())),
-                ("args".to_string(), Value::Array(Vec::new())),
+                ("args".to_string(), Value::Array(args)),
             ],
         }
     }
@@ -636,8 +763,8 @@ mod tests {
             panic!("expected Playbook");
         };
         assert_eq!(name, "Playbook");
-        assert!(matches!(get(fields, "state"), Some(Value::String(s)) if s == "compiled"));
-        if let Some(Value::Array(steps)) = get(fields, "steps") {
+        assert!(matches!(get(&fields, "state"), Some(Value::String(s)) if s == "compiled"));
+        if let Some(Value::Array(steps)) = get(&fields, "steps") {
             assert_eq!(steps.len(), 2);
             let Value::Struct { fields: f, .. } = &steps[0] else { panic!() };
             assert!(matches!(get(f, "status"), Some(Value::String(s)) if s == "pending"));
@@ -673,8 +800,8 @@ mod tests {
         .unwrap();
         let v = dispatch_method(&pb, "validate", vec![]).unwrap().unwrap();
         let Value::Struct { fields, .. } = v else { panic!() };
-        assert!(matches!(get(fields, "valid"), Some(Value::Bool(true))));
-        assert!(matches!(get(fields, "step_count"), Some(Value::Int(2))));
+        assert!(matches!(get(&fields, "valid"), Some(Value::Bool(true))));
+        assert!(matches!(get(&fields, "step_count"), Some(Value::Int(2))));
     }
 
     #[test]
@@ -683,7 +810,11 @@ mod tests {
             "spawn",
             vec![
                 Value::String("p".into()),
-                Value::Array(vec![step("a", "fetch"), step("b", "parse"), step("c", "fail")]),
+                Value::Array(vec![
+                    step("a", "noop"),
+                    step("b", "record"),
+                    step("c", "fail"),
+                ]),
             ],
         )
         .unwrap()
@@ -692,8 +823,8 @@ mod tests {
         let Value::Struct { name, fields } = ex else { panic!() };
         assert_eq!(name, "Playbook");
         // runtime step counter should reflect executed steps
-        assert!(matches!(get(fields, "steps_executed"), Some(Value::Int(n)) if *n >= 2));
-        if let Some(Value::Array(results)) = get(fields, "results") {
+        assert!(matches!(get(&fields, "steps_executed"), Some(Value::Int(n)) if *n >= 2));
+        if let Some(Value::Array(results)) = get(&fields, "results") {
             let statuses: Vec<String> = results
                 .iter()
                 .filter_map(|r| {
@@ -713,33 +844,148 @@ mod tests {
     }
 
     #[test]
-    fn test_alert_create_triage_escalate() {
-        let alert = dispatch(
-            "Alert.create",
+    fn test_playbook_execute_unsupported_action_errors() {
+        // A realistic-but-unimplementable action (fetch) must produce an honest
+        // not_implemented error — never a simulated success.
+        let pb = dispatch(
+            "spawn",
             vec![
-                Value::String("high".into()),
-                Value::String("suspicious login".into()),
-                Value::String("new IP".into()),
+                Value::String("p".into()),
+                Value::Array(vec![step("a", "fetch")]),
             ],
         )
         .unwrap()
         .unwrap();
-        let Value::Struct { name, fields } = alert else { panic!() };
+        let ex = dispatch_method(&pb, "execute", vec![]).unwrap();
+        let msg = match ex {
+            Err(m) => m,
+            Ok(v) => panic!("execute must not simulate success for 'fetch'; got Ok({v:?})"),
+        };
+        assert!(msg.contains("does not implement"), "unexpected: {msg}");
+        assert!(msg.contains("fetch"), "error should name the action: {msg}");
+        assert!(msg.contains("noop"), "error should list supported actions: {msg}");
+    }
+
+    #[test]
+    fn test_playbook_execute_record_honors_args() {
+        // `record` must persist its args verbatim as step output — args are
+        // honored end-to-end (compile keeps them, execute records them).
+        let pb = dispatch(
+            "spawn",
+            vec![
+                Value::String("p".into()),
+                Value::Array(vec![step_with_args(
+                    "capture",
+                    "record",
+                    vec![Value::String("note".into()), Value::Int(42)],
+                )]),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+        let ex = dispatch_method(&pb, "execute", vec![]).unwrap().unwrap();
+        let Value::Struct { fields, .. } = ex else { panic!() };
+
+        // Executed steps carry the args through (not discarded).
+        if let Some(Value::Array(steps)) = get(&fields, "steps") {
+            let Value::Struct { fields: f, .. } = &steps[0] else { panic!() };
+            assert!(matches!(get(f, "args"), Some(Value::Array(a)) if a.len() == 2));
+        }
+
+        // The StepResult has an `output` field holding the recorded args.
+        if let Some(Value::Array(results)) = get(&fields, "results") {
+            let Value::Struct { fields: r, .. } = &results[0] else { panic!() };
+            let output = get(r, "output").expect("record step must have an output");
+            let Value::Array(items) = output else { panic!("output should be an array") };
+            assert_eq!(items.len(), 2);
+            assert_eq!(items[0].as_string(), "note");
+            assert!(matches!(items[1], Value::Int(42)));
+        }
+    }
+
+    #[test]
+    fn test_playbook_execute_fail_records_reason() {
+        let pb = dispatch(
+            "spawn",
+            vec![
+                Value::String("p".into()),
+                Value::Array(vec![step_with_args(
+                    "x",
+                    "fail",
+                    vec![Value::String("denied by policy".into())],
+                )]),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+        let ex = dispatch_method(&pb, "execute", vec![]).unwrap().unwrap();
+        let Value::Struct { fields, .. } = ex else { panic!() };
+        if let Some(Value::Array(results)) = get(&fields, "results") {
+            let Value::Struct { fields: r, .. } = &results[0] else { panic!() };
+            assert!(matches!(get(r, "status"), Some(Value::String(s)) if s == "failed"));
+            assert!(
+                matches!(get(r, "reason"), Some(Value::String(s)) if s == "denied by policy")
+            );
+        }
+    }
+
+    #[test]
+    fn test_playbook_execute_noop_rejects_args() {
+        let pb = dispatch(
+            "spawn",
+            vec![
+                Value::String("p".into()),
+                Value::Array(vec![step_with_args(
+                    "x",
+                    "noop",
+                    vec![Value::String("payload".into())],
+                )]),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+        let ex = dispatch_method(&pb, "execute", vec![]).unwrap();
+        let msg = match ex {
+            Err(m) => m,
+            Ok(v) => panic!("noop with args must not silently discard them; got Ok({v:?})"),
+        };
+        assert!(msg.contains("noop"), "unexpected: {msg}");
+    }
+
+    #[test]
+    fn test_alert_create_triage_escalate() {
+        // FIX16: `Alert.create` was previously routed via `dispatch("Alert.create", ...)`
+        // which returns None — that arm described removed fake behavior. Static
+        // `Alert.create(source, severity, description)` is served by the interpreter's
+        // inline handler (interp.rs), so the stdlib unit under test is `alert_create`
+        // itself (severity, title, description). Triage/escalate are method calls on
+        // an Alert struct and go through dispatch_method, which now prepends the
+        // receiver (FIX16 impl fix).
+        let alert = alert_create(vec![
+            Value::String("high".into()),
+            Value::String("suspicious login".into()),
+            Value::String("new IP".into()),
+        ])
+        .unwrap();
+        let Value::Struct { name, fields } = &alert else { panic!() };
         assert_eq!(name, "Alert");
-        assert!(matches!(get(fields, "severity"), Some(Value::String(s)) if s == "high"));
+        assert!(matches!(get(&fields, "severity"), Some(Value::String(s)) if s == "high"));
 
         let triaged = dispatch_method(&alert, "triage", vec![]).unwrap().unwrap();
-        let Value::Struct { fields, .. } = triaged else { panic!() };
-        assert!(matches!(get(fields, "priority"), Some(Value::Int(3))));
+        let Value::Struct { fields, .. } = &triaged else { panic!() };
+        assert!(matches!(get(&fields, "priority"), Some(Value::Int(3))));
 
-        let escalated =
-            dispatch_method(&triaged, "escalate", vec![Value::String("more evidence".into())])
-                .unwrap()
-                .unwrap();
+        let escalated = dispatch_method(
+            &triaged,
+            "escalate",
+            vec![Value::String("more evidence".into())],
+        )
+        .unwrap()
+        .unwrap();
         let Value::Struct { fields, .. } = escalated else { panic!() };
-        assert!(matches!(get(fields, "escalated"), Some(Value::Bool(true))));
-        assert!(matches!(get(fields, "status"), Some(Value::String(s)) if s == "escalated"));
-        if let Some(Value::Array(trail)) = get(fields, "escalation_trail") {
+        assert!(matches!(get(&fields, "escalated"), Some(Value::Bool(true))));
+        assert!(matches!(get(&fields, "status"), Some(Value::String(s)) if s == "escalated"));
+        if let Some(Value::Array(trail)) = get(&fields, "escalation_trail") {
             assert_eq!(trail.len(), 1);
         }
     }
@@ -750,7 +996,7 @@ mod tests {
             "spawn",
             vec![
                 Value::String("a".into()),
-                Value::Array(vec![step("s", "fetch")]),
+                Value::Array(vec![step("s", "noop")]),
             ],
         )
         .unwrap()
@@ -760,7 +1006,7 @@ mod tests {
             "spawn",
             vec![
                 Value::String("b".into()),
-                Value::Array(vec![step("s2", "fetch")]),
+                Value::Array(vec![step("s2", "record")]),
             ],
         )
         .unwrap()
@@ -771,8 +1017,8 @@ mod tests {
             .unwrap()
             .unwrap();
         let Value::Struct { fields, .. } = merged else { panic!() };
-        assert!(matches!(get(fields, "playbook_count"), Some(Value::Int(2))));
-        if let Some(Value::Array(results)) = get(fields, "results") {
+        assert!(matches!(get(&fields, "playbook_count"), Some(Value::Int(2))));
+        if let Some(Value::Array(results)) = get(&fields, "results") {
             assert_eq!(results.len(), 2);
         }
     }
@@ -791,8 +1037,8 @@ mod tests {
         let stats = dispatch("current_stats", vec![pb]).unwrap().unwrap();
         let Value::Struct { name, fields } = stats else { panic!() };
         assert_eq!(name, "AgentStats");
-        assert!(matches!(get(fields, "steps_executed"), Some(Value::Int(n)) if *n >= 0));
-        assert!(matches!(get(fields, "agent_id"), Some(Value::String(s)) if s == "p"));
+        assert!(matches!(get(&fields, "steps_executed"), Some(Value::Int(n)) if *n >= 0));
+        assert!(matches!(get(&fields, "agent_id"), Some(Value::String(s)) if s == "p"));
     }
 
     #[test]

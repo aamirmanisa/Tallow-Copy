@@ -493,6 +493,7 @@ mod tests {
         Param {
             name: name.to_string(),
             ty: TypeExpr::new(TypeExprKind::Named(ty.to_string()), dummy_span()),
+            default: None,
             span: dummy_span(),
         }
     }
@@ -701,6 +702,7 @@ mod tests {
             span: dummy_span(),
         };
         let param = Param {
+            default: None,
             name: "m".to_string(),
             ty: TypeExpr::new(
                 TypeExprKind::Generic {

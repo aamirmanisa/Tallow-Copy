@@ -3,7 +3,7 @@
 # with archive fallbacks. Dark-theme single-page UI.
 #
 # Run: .venv-reader/bin/uvicorn reader_service:app --host 127.0.0.1 --port 8787
-import ipaddress, json, logging, os, re, socket, sqlite3, subprocess, time, urllib.parse
+import ipaddress, json, logging, os, re, socket, sqlite3, threading, time, urllib.parse
 import hmac, hashlib, secrets
 from pathlib import Path
 from typing import Optional
@@ -36,13 +36,30 @@ SESSION_TTL = int(os.environ.get("NIXREADER_SESSION_TTL", str(24 * 3600)))
 _SESSION_SECRET = os.environ.get("NIXREADER_SECRET", "").strip()
 
 def _session_signer_key() -> bytes:
-    """Deterministic HMAC key for session tokens. Prefers NIXREADER_SECRET,
-    else derives from READER_TOKEN (so a token reset also invalidates sessions)."""
+    """HMAC key for session tokens. Prefers NIXREADER_SECRET, else derives from
+    READER_TOKEN, else generates a random per-install secret persisted next to
+    the keyfile (never a hardcoded constant — that would be forgeable)."""
     if _SESSION_SECRET:
         return _SESSION_SECRET.encode()
-    # derive a stable 32-byte key from READER_TOKEN or a per-install fallback
-    seed = (READER_TOKEN or "nixreader-local").encode()
-    return hashlib.sha256(b"nixreader-session-v1" + seed).digest()
+    if READER_TOKEN:
+        return hashlib.sha256(b"nixreader-session-v1" + READER_TOKEN.encode()).digest()
+    # no token, no env secret: generate + persist a random secret (0600)
+    try:
+        _KEYFILE_DIR.mkdir(parents=True, exist_ok=True)
+        sec_file = _KEYFILE_DIR / "session.secret"
+        if sec_file.exists():
+            data = sec_file.read_bytes().strip()
+            if len(data) >= 32:
+                return data
+        data = secrets.token_bytes(32)
+        tmp = sec_file.with_suffix(".tmp")
+        tmp.write_bytes(data)
+        try: os.chmod(tmp, 0o600); os.replace(tmp, sec_file); os.chmod(sec_file, 0o600)
+        except Exception: os.replace(tmp, sec_file)
+        return data
+    except Exception as e:
+        log.warning("session secret persistence failed: %s", e)
+        return secrets.token_bytes(32)  # ephemeral fallback; sessions die on restart
 
 def _issue_session(now: int = None) -> str:
     """HMAC-signed session token: payload = <expiry>:<nonce>. Server-only secret."""
@@ -114,7 +131,8 @@ def _encrypt_secret(plain: str) -> str:
         return ""
     key = _load_or_create_key()
     if not key:
-        return "plain:" + plain  # degraded fallback if no crypto
+        # refuse to persist the user's API key in cleartext — fail loudly instead
+        raise RuntimeError("no nixreader.key available; refusing to store secret unencrypted")
     return "enc:" + Fernet(key).encrypt(plain.encode()).decode()
 
 def _decrypt_secret(stored: str) -> str:
@@ -138,8 +156,6 @@ def _decrypt_secret(stored: str) -> str:
 # --- Anonymous mode (Tor) ---
 TOR_SOCKS = "socks5h://127.0.0.1:9050"
 TOR_HTTP_BRIDGE = "http://127.0.0.1:8118"
-CAMOUFOX_PY = "/home/aamir/.hermes/hermes-agent/venv/bin/python"
-CAMOUFOX_HELPER = Path(__file__).parent / "camoufox_reader.py"
 SEARXNG_URL = "http://127.0.0.1:8080/search"
 
 def _tor_socks_isolated(stream_id):
@@ -409,6 +425,10 @@ def _substack_cookie():
 
 app = FastAPI(title="Universal Reader", docs_url=None, redoc_url=None)
 
+# Compress JSON/HTML responses (~70-80% payload cut on article bodies).
+from fastapi.middleware.gzip import GZipMiddleware
+app.add_middleware(GZipMiddleware, minimum_size=1024)
+
 # Serve self-hosted fonts (and any other static assets) from ./static/
 from fastapi.staticfiles import StaticFiles
 _static_dir = Path(__file__).parent / "static"
@@ -416,7 +436,14 @@ if _static_dir.exists():
     app.mount("/static", StaticFiles(directory=str(_static_dir)), name="static")
 
 def _db():
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=10)  # busy_timeout 10s (concurrent writers)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    return conn
+
+def _db_init():
+    """One-time schema setup at import/startup — not on every DB touch."""
+    conn = _db()
     conn.execute("""CREATE TABLE IF NOT EXISTS cache (
         url TEXT PRIMARY KEY, title TEXT, content TEXT, source TEXT,
         html TEXT, ts INTEGER)""")
@@ -439,7 +466,80 @@ def _db():
     # TTS audio cache: url → mp3 bytes (avoid re-synthesizing the same article).
     conn.execute("""CREATE TABLE IF NOT EXISTS tts_cache (
         url TEXT PRIMARY KEY, audio BLOB, voice TEXT, ts INTEGER)""")
-    return conn
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_history_ts ON history(ts DESC)")
+    # Full-text search over saved articles (BM25 ≈ TF-IDF quality, sub-linear).
+    # External-content table: text lives in `articles`, FTS holds the index.
+    conn.execute("""CREATE VIRTUAL TABLE IF NOT EXISTS articles_fts USING fts5(
+        title, content, content='articles', content_rowid='rowid')""")
+    # triggers keep the index in sync on any articles write
+    conn.execute("""CREATE TRIGGER IF NOT EXISTS articles_fts_ins AFTER INSERT ON articles BEGIN
+        INSERT INTO articles_fts(rowid, title, content) VALUES (new.rowid, new.title, new.content);
+        END""")
+    conn.execute("""CREATE TRIGGER IF NOT EXISTS articles_fts_del AFTER DELETE ON articles BEGIN
+        INSERT INTO articles_fts(articles_fts, rowid, title, content)
+        VALUES ('delete', old.rowid, old.title, old.content);
+        END""")
+    conn.execute("""CREATE TRIGGER IF NOT EXISTS articles_fts_upd AFTER UPDATE ON articles BEGIN
+        INSERT INTO articles_fts(articles_fts, rowid, title, content)
+        VALUES ('delete', old.rowid, old.title, old.content);
+        INSERT INTO articles_fts(rowid, title, content) VALUES (new.rowid, new.title, new.content);
+        END""")
+    # backfill if the index is behind (e.g. pre-FTS saves); idempotent rebuild
+    n_idx = conn.execute("SELECT count(*) FROM articles_fts").fetchone()[0]
+    n_art = conn.execute("SELECT count(*) FROM articles").fetchone()[0]
+    _needs_rebuild = n_idx != n_art
+    if not _needs_rebuild:
+        try:
+            conn.execute("INSERT INTO articles_fts(articles_fts) VALUES('integrity-check')")
+        except Exception:
+            log.warning("articles_fts index inconsistent — rebuilding")
+            _needs_rebuild = True
+    if _needs_rebuild:
+        log.info("FTS backfill: %d indexed vs %d articles — rebuilding", n_idx, n_art)
+        conn.execute("INSERT INTO articles_fts(articles_fts) VALUES('rebuild')")
+    conn.commit()
+    conn.close()
+
+_db_init()
+
+_CACHE_MAX_ROWS = int(os.environ.get("NIXREADER_CACHE_MAX_ROWS", "500"))
+_TTS_TTL = 30 * 24 * 3600          # audio cache entries expire after 30 days
+_TTS_BUDGET_BYTES = 512 * 1024 * 1024  # 512 MB total budget for cached audio
+
+def _db_evict():
+    """Best-effort periodic eviction: expired cache rows, LRU cap, tts TTL+budget."""
+    now = int(time.time())
+    try:
+        conn = _db()
+        conn.execute("DELETE FROM cache WHERE ts < ?", (now - CACHE_TTL,))
+        conn.execute("""DELETE FROM cache WHERE url NOT IN
+                        (SELECT url FROM cache ORDER BY ts DESC LIMIT ?)""",
+                     (_CACHE_MAX_ROWS,))
+        conn.execute("DELETE FROM tts_cache WHERE ts < ?", (now - _TTS_TTL,))
+        total = conn.execute(
+            "SELECT COALESCE(SUM(LENGTH(audio)),0) FROM tts_cache").fetchone()[0] or 0
+        if total > _TTS_BUDGET_BYTES:
+            # evict oldest until under budget
+            for (url,) in conn.execute(
+                    "SELECT url FROM tts_cache ORDER BY ts ASC"):
+                conn.execute("DELETE FROM tts_cache WHERE url=?", (url,))
+                total -= 1
+                if total <= _TTS_BUDGET_BYTES:
+                    break
+            conn.execute("VACUUM")
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        log.warning("cache eviction failed: %s", e)
+
+_last_evict = [0.0]
+
+def _evict_maybe():
+    """Run eviction at most once an hour."""
+    now = time.time()
+    if now - _last_evict[0] > 3600:
+        _last_evict[0] = now
+        threading.Thread(target=_db_evict, daemon=True).start()
 
 _DEFAULT_SETTINGS = {
     "llm": {"api_key": "", "base_url": "", "model": "", "temperature": 0.2},
@@ -522,10 +622,15 @@ def _cache_get(url):
     return None
 
 def _cache_put(url, title, content, source, html=""):
+    # never cache bot-challenge interstitials as article content
+    if content and _is_bot_challenge_text(content):
+        log.info("skip caching bot-challenge text for %s", url)
+        return
     conn = _db()
     conn.execute("INSERT OR REPLACE INTO cache VALUES (?,?,?,?,?,?)",
                  (url, title, content, source, html, int(time.time())))
     conn.commit(); conn.close()
+    _evict_maybe()
 
 def _history_log(url, title, source):
     """Append a read to the history (upsert; latest read wins)."""
@@ -584,9 +689,9 @@ def _validate_public_url(url):
     destinations. Resolves the hostname first (DNS rebinding safe-ish) and checks
     every resolved IP against the private ranges. Returns None on ok, else an
     error string."""
+    if url.startswith("file:") or not url.lower().startswith(("http://", "https://")):
+        return "unsupported scheme"
     parsed = urllib.parse.urlparse(url)
-    if parsed.scheme not in ("http", "https"):
-        return f"unsupported scheme: {parsed.scheme or '(none)'}"
     host = parsed.hostname
     if not host:
         return "missing hostname"
@@ -602,33 +707,69 @@ def _validate_public_url(url):
             return f"blocked destination IP: {ip}"
     return None
 
+# Max redirect hops we re-validate manually before giving up.
+_MAX_REDIRECTS = 5
+
 def _get(url, ua=GOOGLEBOT_UA, referer=None, headers=None, anon=False, timeout=None, stream_id=None):
+    """Fetch with SSRF-safe redirect handling: every hop is re-validated before
+    following, so a public URL can't 302 us into loopback/private space.
+    One client/session is reused across all hops of a call (keep-alive + a
+    single Tor circuit per anon call instead of one per hop)."""
     t = timeout or TIMEOUT
     h = {"User-Agent": ua, "Accept": "text/html,application/xhtml+xml,*/*;q=0.8",
          "Accept-Language": "en-US,en;q=0.9"}
     if referer: h["Referer"] = referer
     if headers: h.update(headers)
+
+    def _check(u):
+        err = _validate_public_url(u)
+        if err:
+            raise ValueError(f"SSRF blocked redirect: {err} ({u})")
+
+    import uuid
+    sid = stream_id or _CURRENT_STREAM.get() or ("req-" + uuid.uuid4().hex[:12])
     if anon:
         # browser-grade TLS (JA3) over Tor via curl_cffi.
         # stream_id isolates the circuit (unique SOCKS creds → IsolateSOCKSAuth).
-        import uuid
-        sid = stream_id or _CURRENT_STREAM.get() or ("req-" + uuid.uuid4().hex[:12])
         socks = _tor_socks_isolated(sid)
         from curl_cffi import requests as cffi
-        with cffi.Session(impersonate="chrome136") as s:
-            r = s.get(url, headers=h, proxies={"http": TOR_HTTP_BRIDGE,
-                                                "https": socks},
-                      timeout=t, allow_redirects=True)
+        _anon_s = cffi.Session(impersonate="chrome136")
+    else:
+        socks = None
+        _anon_s = None
+        # Non-anon: trust_env=False so this direct fetch is NOT hijacked by any
+        # session proxy env vars (e.g. the Tor drop-in setting HTTPS_PROXY), which
+        # would otherwise route it through SOCKS and fail with 'socksio not installed'.
+        # verify=True (default) — no TLS bypass.
+    _direct_c = httpx.Client(follow_redirects=False, timeout=t, headers=h,
+                             trust_env=False) if not anon else None
+    try:
+        current = url
+        for hop in range(_MAX_REDIRECTS + 1):
+            _check(current)
+            if anon:
+                r = _anon_s.get(current, headers=h,
+                                proxies={"http": TOR_HTTP_BRIDGE, "https": socks},
+                                timeout=t, allow_redirects=False)
+            else:
+                r = _direct_c.get(current)
+            if r.status_code in (301, 302, 303, 307, 308) and hop < _MAX_REDIRECTS:
+                loc = r.headers.get("location")
+                if loc:
+                    current = urllib.parse.urljoin(current, loc)
+                    continue
+            if not anon:
+                r.raise_for_status()
             return _Resp(r.status_code, r.text, dict(r.headers))
-    # Non-anon: trust_env=False so this direct fetch is NOT hijacked by any
-    # session proxy env vars (e.g. the Tor drop-in setting HTTPS_PROXY), which
-    # would otherwise route it through SOCKS and fail with 'socksio not installed'.
-    # verify=True (default) — no TLS bypass.
-    with httpx.Client(follow_redirects=True, timeout=t, headers=h,
-                      trust_env=False) as c:
-        r = c.get(url)
-        r.raise_for_status()
-        return _Resp(r.status_code, r.text, dict(r.headers))
+    finally:
+        if _anon_s is not None:
+            try:
+                _anon_s.close()
+            except Exception:
+                pass
+        if _direct_c is not None:
+            _direct_c.close()
+    raise ValueError(f"too many redirects fetching {url}")
 
 class _Resp:
     __slots__ = ("status_code", "text", "headers")
@@ -847,34 +988,54 @@ def _extract_html(html_src):
 
 # ---------------- Platform extractors ----------------
 
+# Per-host platform verdict cache (24h TTL) so the expensive sniff fetch for
+# unknown domains happens once per host, not once per request.
+_platform_cache = {}  # host -> (platform, ts)
+_PLATFORM_CACHE_TTL = 24 * 3600
+
 def _platform(url):
+    """Classify a URL's platform. Well-known netlocs short-circuit without
+    network I/O. Ambiguous (custom-domain) hosts get ONE probing fetch whose
+    body is cached with the verdict for 24h and — when the verdict is
+    'generic' — returned to the caller so extract_generic can reuse it
+    instead of fetching the page a second time.
+    Returns (platform, probe_html_or_None)."""
     host = urllib.parse.urlparse(url).netloc.lower()
     p = host.replace("www.", "")
     if "substack.com" in p or host.endswith(".substack.com"):
-        return "substack"
+        return "substack", None
     if "medium.com" in p or p.endswith(".medium.com"):
-        return "medium"
+        return "medium", None
     if "beehiiv.com" in p or host.endswith(".beehiiv.com"):
-        return "beehiiv"
+        return "beehiiv", None
     if "wordpress.com" in p:
-        return "wordpress"
-    # Custom-domain detection: probe the page HTML for platform signatures.
-    # First hit wins. Only do this for ambiguous (non-well-known) domains.
+        return "wordpress", None
+    now = time.time()
+    cached = _platform_cache.get(host)
+    if cached and now - cached[1] < _PLATFORM_CACHE_TTL:
+        return cached[0], None
     try:
         r = _get(url, ua=BROWSER_UA)
         h = (r.text or "")[:200000]
         low = h.lower()
         if "beehiiv" in low or "_nuxt" in low:
-            return "beehiiv"
+            plat = "beehiiv"
         # Ghost: meta generator OR /rss/ returns <generator>Ghost
-        if 'name="generator" content="ghost' in low or "ghost" in low and "/ghost/api/" in h:
-            return "ghost"
+        elif 'name="generator" content="ghost' in low or "ghost" in low and "/ghost/api/" in h:
+            plat = "ghost"
         # WordPress: meta generator OR wp-content/wp-includes
-        if 'name="generator" content="wordpress' in low or "wp-content/" in h or "wp-includes/" in h:
-            return "wordpress"
+        elif 'name="generator" content="wordpress' in low or "wp-content/" in h or "wp-includes/" in h:
+            plat = "wordpress"
+        else:
+            plat = "generic"
+        _platform_cache[host] = (plat, now)
+        # Only reuse the probe body for plain generic pages; platform pages
+        # have their own (cheaper/fresher) extractors, and huge bodies are not
+        # worth keeping around twice.
+        probe = (r.text if plat == "generic" and r.text and len(r.text) <= 1_000_000 else None)
+        return plat, probe
     except Exception:
-        pass
-    return "generic"
+        return "generic", None
 
 def extract_substack(url, anon=False):
     """Substack: /api/v1/posts/{slug}. Sends a paid-subscriber cookie when
@@ -911,6 +1072,33 @@ READER_DATA_DIR = Path(os.environ.get("XDG_DATA_HOME",
                                       Path.home() / ".local" / "share")) / "tallow" / "reader"
 READER_TIMEOUT = 150  # matches daemon extraction budget; a warm pool is ~8-10s
 
+_daemon_health = {"ok": None, "ts": 0.0}
+_DAEMON_HEALTH_TTL = 5.0
+
+def _tallow_reader_healthy() -> bool:
+    """Quick cached health probe of the tallow-reader daemon (GET /health,
+    unauthenticated per the daemon contract). Cached 5s so the hot path pays
+    ~1ms localhost probe at most once per few attempts; a down daemon is
+    detected fast instead of hanging on the full extraction timeout."""
+    now = time.time()
+    if now - _daemon_health["ts"] < _DAEMON_HEALTH_TTL:
+        return _daemon_health["ok"] is True
+    port_f = READER_DATA_DIR / "port"
+    tok_f = READER_DATA_DIR / "token"
+    ok = False
+    if port_f.exists() and tok_f.exists():
+        port = port_f.read_text().strip()
+        if port:
+            try:
+                r = httpx.get(f"http://127.0.0.1:{port}/health",
+                              timeout=2, trust_env=False)
+                ok = r.status_code == 200
+            except Exception:
+                ok = False
+    _daemon_health["ok"] = ok
+    _daemon_health["ts"] = now
+    return ok
+
 def _tallow_reader(url, anon=False, budget=None):
     """POST /extract to the protected tallow-reader daemon (bearer token).
 
@@ -924,11 +1112,17 @@ def _tallow_reader(url, anon=False, budget=None):
     if not port_f.exists() or not tok_f.exists():
         log.warning("tallow-reader daemon not configured (missing port/token at %s)",
                     READER_DATA_DIR)
-        return None
+        return {"error": "stealth backend unavailable (tallow-reader not configured)",
+                "error_kind": "daemon_down"}
+    if not _tallow_reader_healthy():
+        log.warning("tallow-reader daemon health check failed — treating as down")
+        return {"error": "stealth backend unavailable (tallow-reader daemon down)",
+                "error_kind": "daemon_down"}
     port = port_f.read_text().strip()
     token = tok_f.read_text().strip()
     if not port or not token:
-        return None
+        return {"error": "stealth backend unavailable (empty port/token)",
+                "error_kind": "daemon_down"}
     try:
         # trust_env=False: the daemon is on loopback and must be reached
         # directly, never routed through the session's Tor/proxy env vars.
@@ -941,7 +1135,8 @@ def _tallow_reader(url, anon=False, budget=None):
         )
         if r.status_code == 401:
             log.warning("tallow-reader rejected token (401) — re-run daemon to rotate")
-            return None
+            return {"error": "stealth backend auth rejected (token rotated?)",
+                    "error_kind": "daemon_auth"}
         # The daemon returns 422 whenever extraction errored (e.g. DataDome
         # unsolved), but the body STILL carries the harvested `cookies` dict —
         # don't raise and discard them. Parse the body regardless of status.
@@ -949,7 +1144,8 @@ def _tallow_reader(url, anon=False, budget=None):
             d = r.json()
         except Exception as e:
             log.warning("tallow-reader non-JSON response (%s): %s", r.status_code, e)
-            return None
+            return {"error": "stealth backend returned non-JSON response",
+                    "error_kind": "daemon_error"}
         # Harvest cookies the browser obtained (e.g. DataDome `ct`) even if the
         # page didn't yield readable content — the caller may replay them.
         cookies = d.get("cookies") or {}
@@ -987,9 +1183,16 @@ def _tallow_reader(url, anon=False, budget=None):
         if dd_cookie:
             out["_datadome_cookie"] = dd_cookie
         return out
+    except httpx.TimeoutException as e:
+        log.warning("tallow-reader call timed out: %s", e)
+        return {"error": "stealth backend timed out", "error_kind": "daemon_timeout"}
+    except httpx.ConnectError as e:
+        log.warning("tallow-reader daemon unreachable: %s", e)
+        return {"error": "stealth backend unreachable (tallow-reader daemon down)",
+                "error_kind": "daemon_down"}
     except Exception as e:
         log.warning("tallow-reader call failed: %s", e)
-        return None
+        return {"error": "stealth backend error", "error_kind": "daemon_error"}
 
 def extract_via_stealth(url, anon=False, budget=None):
     """Browser extraction via the Tallow reader daemon (warm BrowserPool).
@@ -1466,8 +1669,13 @@ def _extract_from_archive(url, anon=False, already_tried=(), deadline=None):
                         "html": sanitize_html(content_html, base_url=url, anon=anon)}
     return None
 
-def extract_generic(url, anon=False):
-    """Generic news/site: trafilatura readability over direct fetch + archive fallback."""
+def extract_generic(url, anon=False, prefetched=None):
+    """Generic news/site: trafilatura readability over direct fetch + archive fallback.
+    `prefetched` (optional) is the HTML body already fetched by the platform
+    probe; it is tried as the first direct-fetch candidate so unknown domains
+    are not fetched twice. Only used when the domain has no paywall recipe
+    (the probe uses a plain desktop UA/referer that could miss recipe-specific
+    full-body serving) and never in anon mode."""
     import time as _t
     # Bot-wall domains (DataDome/PX) need the browser to resolve the JS challenge,
     # which takes ~40s — give them a longer budget. Everything else stays fast.
@@ -1498,10 +1706,18 @@ def extract_generic(url, anon=False):
         cxense_refs = refs
     # direct
     direct_hits = [referer] if referer else (cxense_refs if cxense else [None])
+    if prefetched and not rule and not anon:
+        # the platform probe already fetched this page with the same UA —
+        # reuse its body as the first candidate (None marker = prefetched).
+        direct_hits = [None] + direct_hits
     for cand_ref in direct_hits:
         try:
-            r = _get(url, ua=ua, referer=cand_ref, anon=anon)
-            html = r.text
+            if cand_ref is None and prefetched and not rule and not anon:
+                html = prefetched
+                prefetched = None  # any further direct pass does a real fetch
+            else:
+                r = _get(url, ua=ua, referer=cand_ref, anon=anon)
+                html = r.text
             # JSON-LD is the strongest vector for Cxense sites: full body leaks in
             # NewsArticle.articleBody even when the DOM is gated/blurred. Try it
             # BEFORE readability on the raw (un-stripped) HTML.
@@ -1556,6 +1772,15 @@ def extract_generic(url, anon=False):
             # report it so the caller knows a solver key is the unlock.
             return {"error": sb.get("error") or "DataDome challenge unsolved",
                     "datadome_cookie": sb["_datadome_cookie"], "datadome_blocked": True}
+        if sb and sb.get("error_kind", "").startswith("daemon"):
+            # Backend unavailable/auth — report honestly as infra failure.
+            # A TIMEOUT on a bot-wall domain means the browser WORKED but could
+            # not solve the challenge within budget → the unlock hint applies.
+            if sb.get("error_kind") == "daemon_timeout":
+                return {"error": "DataDome challenge unsolved — needs TALLOW_2CAPTCHA_API_KEY or residential proxy",
+                        "datadome_blocked": True,
+                        "hint": "browser attempts exceeded budget"}
+            return sb
         return {"error": "DataDome challenge unsolved — needs TALLOW_2CAPTCHA_API_KEY or residential proxy",
                 "datadome_blocked": True}
     # Reader-proxy ladder (smry.ai technique): jina → wayback /web/2/ → archive.is.
@@ -1589,6 +1814,10 @@ def extract_generic(url, anon=False):
             replay = _extract_with_cookies(url, sb["_cookies"], rule)
             if replay:
                 return replay
+        if sb and sb.get("error_kind", "").startswith("daemon"):
+            # Backend unavailable/auth/timeout — surface it honestly instead of
+            # "generic extraction failed".
+            return sb
     return {"error": "generic extraction failed"}
 
 def _strip_paywall(html, rule=None):
@@ -1608,12 +1837,19 @@ def _strip_paywall(html, rule=None):
         elif sc.string and any(f in sc.string.lower() for f in ("paywall", "meter", "snippet-promotion", "zephr")):
             sc.decompose()
     # 2) remove overlay/gate nodes by class/id fragment
+    # Token-boundary match: a fragment must start at the string start or after
+    # a '-'/'_' separator, so 'gate' can never hit 'aggregate'/'navigate' and
+    # 'meter' can never hit 'parameter'/'kilometer' (previously a plain
+    # substring test deleted legitimate content nodes).
+    _frag_re = re.compile("|".join(
+        "(?:^|[-_])" + re.escape(f)
+        for f in sorted(PAYWALL_NODE_FRAGMENTS, key=len, reverse=True)))
     for el in soup.find_all(True):
         if not getattr(el, "attrs", None):
             continue  # skip NavigableString/text nodes (no attrs)
         cls = " ".join(el.get("class") or []).lower()
         eid = (el.get("id") or "").lower()
-        if any(f in cls or f in eid for f in PAYWALL_NODE_FRAGMENTS):
+        if _frag_re.search(cls) or _frag_re.search(eid):
             # never remove the actual article <main>/<article>/<body>
             if el.name not in ("main", "article", "body", "html"):
                 el.decompose()
@@ -1634,10 +1870,29 @@ def _strip_paywall(html, rule=None):
 def _reader_proxies(url, anon=False, deadline=None):
     """smry.ai-style mirror ladder: jina reader → wayback /web/2/ → archive.is.
     Each fetches the target URL via a non-paywalled mirror; returns the first
-    that yields readable content. A generator so callers can break early."""
-    yield _extract_via_jina(url, anon=anon)
-    yield _extract_via_wayback2(url, anon=anon)
-    yield _extract_via_archive_is(url, anon=anon)
+    that yields readable content.
+
+    The three mirrors are raced CONCURRENTLY (ThreadPoolExecutor): worst case
+    drops from ~35s serial to the slowest single mirror (~15s). Preference order
+    is preserved when several succeed (jina > wayback > archive.is)."""
+    from concurrent.futures import ThreadPoolExecutor
+    jobs = [
+        ("jina", _extract_via_jina, (url,), {"anon": anon}),
+        ("wayback2", _extract_via_wayback2, (url,), {"anon": anon}),
+        ("archive_is", _extract_via_archive_is, (url,), {"anon": anon}),
+    ]
+    results = {}
+    with ThreadPoolExecutor(max_workers=3) as ex:
+        futs = {ex.submit(fn, *args, **kw): name for name, fn, args, kw in jobs}
+        for fut in list(futs):
+            try:
+                results[futs[fut]] = fut.result(timeout=30)
+            except Exception as e:
+                log.warning("mirror %s raised: %s", futs[fut], e)
+                results[futs[fut]] = None
+    # return in preference order; caller consumes via generator protocol
+    for name in ("jina", "wayback2", "archive_is"):
+        yield results.get(name)
 
 def _extract_via_jina(url, anon=False):
     """Free reader proxy r.jina.ai — returns the article as clean markdown/text,
@@ -1817,13 +2072,19 @@ def index():
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "ts": int(time.time())}
+    try:
+        daemon_up = _tallow_reader_healthy()
+    except Exception:
+        daemon_up = False
+    return {"status": "ok", "ts": int(time.time()),
+            "tallow_reader": bool(daemon_up)}
 
 # --- Library + history ---
 @app.get("/library")
-def library(authorization: Optional[str] = Header(None)):
+def library(authorization: str = Header(None)):
     _require_auth(authorization)
-    return JSONResponse({"articles": _article_list(), "count": len(_article_list())})
+    articles = _article_list()
+    return JSONResponse({"articles": articles, "count": len(articles)})
 
 @app.get("/history")
 def history(authorization: Optional[str] = Header(None)):
@@ -1897,6 +2158,44 @@ def _tokenize(text: str) -> Counter:
     )
 
 def _related_articles(url: str, k: int = 6, min_score: float = 0.02):
+    """Top-K saved articles most similar to `url`. Primary path: FTS5 — take the
+    target article's own salient terms and BM25-rank the rest of the library.
+    Falls back to TF-IDF cosine when FTS yields nothing."""
+    conn = _db()
+    try:
+        row = conn.execute(
+            "SELECT title, content FROM articles WHERE url=?", (url,)).fetchone()
+        if not row:
+            return []
+        title, content = row[0] or "", row[1] or ""
+        # salient terms of the target: frequent non-stopword tokens incl. title terms
+        toks = _tokenize(title + " " + content)
+        terms = [w for w, _ in toks.most_common(12)]
+        if not terms:
+            return []
+        def _fts_query(joiner):
+            return (" %s " % joiner).join('"%s"' % t.replace('"', '""') for t in terms)
+        rows = []
+        for q in (_fts_query("AND"), _fts_query("OR")):
+            try:
+                rows = conn.execute("""
+                    SELECT a.url, a.title, a.source, bm25(articles_fts) AS score
+                    FROM articles_fts f JOIN articles a ON a.rowid = f.rowid
+                    WHERE articles_fts MATCH ? AND a.url != ?
+                    ORDER BY score LIMIT ?""", (q, url, k)).fetchall()
+            except Exception:
+                rows = []
+            if rows:
+                break
+    finally:
+        conn.close()
+    if rows:
+        return [{"url": u, "title": t or "Untitled", "source": s or "",
+                 "score": round(min(1.0, max(0.0, -sc / 10.0)), 4)}
+                for u, t, s, sc in rows]
+    return _related_articles_tfidf(url, k=k, min_score=min_score)
+
+def _related_articles_tfidf(url: str, k: int = 6, min_score: float = 0.02):
     """Top-K saved articles most similar to `url` by TF-IDF cosine similarity."""
     conn = _db()
     rows = conn.execute(
@@ -1992,6 +2291,46 @@ def _chunk_text(text: str, words: int = _ASK_CHUNK_WORDS):
     return [c for c in chunks if len(c.split()) >= 3]
 
 def _ask_retrieve(question: str, k: int = _ASK_TOP_K):
+    """Retrieve the top-k passages for a question. Uses SQLite FTS5 (BM25) over
+    saved articles — sub-linear, no per-request re-tokenization of the corpus.
+    Falls back to TF-IDF chunk scoring if FTS returns nothing (e.g. very short
+    queries with no term hits)."""
+    conn = _db()
+    try:
+        # FTS query: AND the question's terms; fall back to OR for recall
+        terms = [w for w in re.findall(r"[a-zA-Z][a-zA-Z']{2,}", question or "")
+                 if w.lower() not in _STOP]
+        if not terms:
+            return []
+        def _fts_query(joiner):
+            return " ".join('"%s"' % t.replace('"', '""') for t in terms[:12]
+                            ).replace('" "', '"%s"' % joiner)
+        rows = []
+        for q in (_fts_query(" "), _fts_query(" OR ")):
+            try:
+                rows = conn.execute("""
+                    SELECT a.url, a.title, a.source,
+                           snippet(articles_fts, 1, '', '', '…', 24) AS snip,
+                           bm25(articles_fts) AS score
+                    FROM articles_fts f JOIN articles a ON a.rowid = f.rowid
+                    WHERE articles_fts MATCH ?
+                    ORDER BY score LIMIT ?""", (q, k)).fetchall()
+                # note: external-content join — MATCH on the fts table itself
+            except Exception:
+                rows = []
+            if rows:
+                break
+    finally:
+        conn.close()
+    if not rows:
+        return _ask_retrieve_tfidf(question, k=k)  # fallback path
+    out = []
+    for u, title, source, snip, score in rows:
+        out.append({"score": round(min(1.0, max(0.0, -score / 10.0)), 4),
+                    "chunk": snip, "url": u, "title": title, "source": source})
+    return out
+
+def _ask_retrieve_tfidf(question: str, k: int = _ASK_TOP_K):
     """Chunk the whole library, score each chunk by TF-IDF cosine vs the
     question, return the top-k (chunk, article, score)."""
     conn = _db()
@@ -2144,28 +2483,64 @@ def ask(q: str, k: int = 5, authorization: Optional[str] = Header(None)):
                                      for c in hits]})
 
 @app.get("/img")
-def img_proxy(url: str, anon: bool = False):
+def img_proxy(url: str, anon: bool = False, authorization: str = Header(None)):
     """Proxy an article image. In anon mode, fetch via Tor so the reader's real
     IP never touches the publisher CDN. Re-serves the bytes with a safe
-    content-type (image/* only) and aggressive cache headers."""
-    err = _validate_public_url(url)
-    if err:
-        return JSONResponse({"error": err}, status_code=400)
+    content-type (image/* only) and aggressive cache headers.
+    SSRF-safe: EVERY redirect hop is re-validated (a public URL can't 302 us
+    into loopback/private space), and both paths stream with a byte cap (no
+    unbounded buffering)."""
+    _require_auth(authorization)
+    _MAX_IMG_BYTES = 25 * 1024 * 1024  # 25 MB cap — no unbounded memory buffering
     try:
-        if anon:
-            from curl_cffi import requests as cffi
-            with cffi.Session(impersonate="chrome136") as s:
-                r = s.get(url, headers={"User-Agent": BROWSER_UA},
-                          proxies={"http": TOR_HTTP_BRIDGE, "https": TOR_SOCKS},
-                          timeout=TIMEOUT, allow_redirects=True)
-            content_type = r.headers.get("content-type", "")
-            body = r.content
-        else:
-            with httpx.Client(follow_redirects=True, timeout=TIMEOUT, trust_env=False) as c:
-                r = c.get(url, headers={"User-Agent": BROWSER_UA})
-                r.raise_for_status()
-                content_type = r.headers.get("content-type", "")
-                body = r.content
+        current = url
+        content_type, body = "", b""
+        for hop in range(_MAX_REDIRECTS + 1):
+            err = _validate_public_url(current)
+            if err:
+                return JSONResponse(
+                    {"error": f"SSRF blocked redirect: {err} ({current})"},
+                    status_code=400)
+            if anon:
+                from curl_cffi import requests as cffi
+                with cffi.Session(impersonate="chrome136") as s:
+                    r = s.get(current, headers={"User-Agent": BROWSER_UA},
+                              proxies={"http": TOR_HTTP_BRIDGE, "https": TOR_SOCKS},
+                              timeout=TIMEOUT, allow_redirects=False, stream=True)
+                    if r.status_code in (301, 302, 303, 307, 308) and hop < _MAX_REDIRECTS:
+                        loc = r.headers.get("location")
+                        if loc:
+                            current = urllib.parse.urljoin(current, loc)
+                            r.close()
+                            continue
+                    r.raise_for_status()
+                    chunks, got = [], 0
+                    for chunk in r.iter_content(chunk_size=65536):
+                        got += len(chunk)
+                        if got > _MAX_IMG_BYTES:
+                            return JSONResponse({"error": "image too large"}, status_code=413)
+                        chunks.append(chunk)
+                    content_type = r.headers.get("content-type", "")
+                    body = b"".join(chunks)
+            else:
+                with httpx.Client(follow_redirects=False, timeout=TIMEOUT,
+                                  trust_env=False) as c:
+                    with c.stream("GET", current, headers={"User-Agent": BROWSER_UA}) as r:
+                        if r.status_code in (301, 302, 303, 307, 308) and hop < _MAX_REDIRECTS:
+                            loc = r.headers.get("location")
+                            if loc:
+                                current = urllib.parse.urljoin(current, loc)
+                                continue
+                        r.raise_for_status()
+                        chunks, got = [], 0
+                        for chunk in r.iter_bytes():
+                            got += len(chunk)
+                            if got > _MAX_IMG_BYTES:
+                                return JSONResponse({"error": "image too large"}, status_code=413)
+                            chunks.append(chunk)
+                        content_type = r.headers.get("content-type", "")
+                        body = b"".join(chunks)
+            break
         if not content_type.startswith("image/"):
             return JSONResponse({"error": "not an image"}, status_code=400)
         return Response(
@@ -2221,7 +2596,7 @@ def _fetch_article(url: str, anon: bool = False):
     cache = None if anon else _cache_get(url)
     if cache:
         return cache
-    plat = _platform(url)
+    plat, probe_html = _platform(url)
     log.info("platform=%s anon=%s url=%s", plat, anon, url)
     if plat == "substack":
         res = extract_substack(url, anon=anon)
@@ -2234,7 +2609,7 @@ def _fetch_article(url: str, anon: bool = False):
     elif plat == "ghost":
         res = extract_ghost(url, anon=anon)
     else:
-        res = extract_generic(url, anon=anon)
+        res = extract_generic(url, anon=anon, prefetched=probe_html)
     # extract_generic already runs the full fallback ladder internally (direct →
     # mirror proxies → archive chain → stealth browser) AND its own paywall
     # handling, so we must NOT run the archive chain a second time here for the
@@ -2297,7 +2672,18 @@ def search(q: str, anon: bool = True, authorization: Optional[str] = Header(None
 
 # --- Phase 1/2 enhancements: LLM summary, auto-tagging, TTS narration ---
 
-_SUMMARY_CACHE = {}
+_MEM_CACHE_MAX = 512  # LRU cap for in-memory per-URL caches (memory-exhaustion guard)
+
+class _LruDict(dict):
+    """Tiny dict with FIFO eviction cap — enough for per-URL memo caches."""
+    def __init__(self, cap):
+        super().__init__(); self._cap = cap
+    def __setitem__(self, k, v):
+        if len(self) >= self._cap and k not in self:
+            self.pop(next(iter(self)))
+        super().__setitem__(k, v)
+
+_SUMMARY_CACHE = _LruDict(_MEM_CACHE_MAX)
 
 @app.get("/summary")
 def summary(url: str, anon: bool = False, authorization: Optional[str] = Header(None)):
@@ -2363,7 +2749,7 @@ def _extractive_summary(content: str, title: str, n: int = 5):
     top = sorted(scored[:n], key=lambda x: x[1])  # keep reading order
     return " ".join(s for _, _, s in top).strip(), "extractive"
 
-_TAGS_CACHE = {}
+_TAGS_CACHE = _LruDict(_MEM_CACHE_MAX)
 
 @app.get("/tags")
 def tags(url: str, anon: bool = False, authorization: Optional[str] = Header(None)):

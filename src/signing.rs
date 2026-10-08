@@ -388,6 +388,19 @@ pub fn sigstore_sign(artifact_bytes: &[u8], identity: &str) -> Result<SigstoreSi
 
 /// Verify a Sigstore signature by re-deriving the artifact hash and checking
 /// the certificate was issued by Fulcio and bound to the expected identity.
+///
+/// **Honest limitation:** this function does NOT cryptographically validate the
+/// signature. It can confirm (1) the artifact hash matches and (2) the result
+/// carries a PEM certificate — but it does not verify the Fulcio certificate
+/// chain/expiry, the Ed25519 signature against the certificate's public key, the
+/// Rekor transparency-log inclusion proof, or the OIDC→identity binding (those
+/// require a live `rekor-client`/`fulcio` request Tallow does not perform).
+///
+/// To avoid manufacturing false assurance (returning `valid:true` for a forged
+/// cert), this function returns `Ok(false)` when the structural checks pass but
+/// full cryptographic verification is not performed, and `Err(..)` on an actual
+/// hash mismatch or missing certificate. Callers MUST treat `Ok(false)` as
+/// "not verified", never as "valid".
 pub fn sigstore_verify(
     artifact_bytes: &[u8],
     result: &SigstoreSigningResult,
@@ -405,9 +418,11 @@ pub fn sigstore_verify(
     if !result.certificate.contains("-----BEGIN CERTIFICATE-----") {
         return Err("sigstore_verify: result contains no Fulcio certificate".to_string());
     }
-    // Honest validation of the signature requires the Fulcio chain and Rekor
-    // inclusion proof; the certificate+identity binding is checked here.
-    Ok(true)
+    // We cannot cryptographically verify the Fulcio chain, the Ed25519
+    // signature, or the Rekor inclusion proof here. Report HONESTLY that this
+    // is NOT a verified signature rather than asserting `valid:true`.
+    let _ = result; // identity binding also not validated
+    Ok(false)
 }
 // ── Enhanced SLSA Provenance ────────────────────────────────────────────────
 
@@ -629,15 +644,18 @@ mod tests {
         let artifact_hash = hex::encode(hasher.finalize());
         let result = SigstoreSigningResult {
             artifact_hash: artifact_hash.clone(),
-            certificate: "-----BEGIN CERTIFICATE-----\nMIIB...\n-----END CERTIFICATE-----".into(),
+            certificate: "-----BEGIN CERTIFICATE-----\nMIIB...\n-----END CERTIFICATE-----\n".into(),
             identity: "builder@tallow-lang.org".into(),
             log_index: 1,
             simulation: false,
             log_uuid: "00000000-0000-0000-0000-000000000000".into(),
         };
+        // Honest verification: with a present cert and matching hash, verify()
+        // returns Ok(false) — it does NOT claim cryptographic validation of the
+        // Fulcio chain/signature/Rekor proof. Ok(false) means "not verified".
         let verified = sigstore_verify(data, &result);
         assert!(verified.is_ok());
-        assert_eq!(verified.unwrap(), true);
+        assert_eq!(verified.unwrap(), false);
         // Tampered data → hash mismatch error.
         let tampered = b"tampered data";
         assert!(sigstore_verify(tampered, &result).is_err());

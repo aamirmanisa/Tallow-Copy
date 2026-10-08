@@ -359,3 +359,133 @@ fn typeck_net_connect_requires_legal_annotation() {
         diags.items
     );
 }
+
+// ── FIX12 namespace + contract-parity regression (2026-08-27) ────────────────
+//
+// The FIX12 triage registered 56 orphaned stdlib modules in the dispatch
+// router, but the interp's hardcoded lowercase-namespace list was not
+// extended, so bare `csv.read()` / `decimal.decimal_add()` / etc. failed
+// with "undefined variable". is_registered_module() now backs the interp
+// fallback, and the flat functions declared in stdlib/*.tl dispatch for real.
+
+#[test]
+fn fix12_bare_csv_namespace_resolves() {
+    // Previously: runtime error "undefined variable: csv".
+    let result = run_interp(
+        r#"
+        fn main() {
+            let rows = csv.parse_string("a,b\n1,2\n3,4", true)
+            print(rows)
+        }"#,
+    );
+    assert!(result.is_ok(), "csv.parse_string should dispatch: {result:?}");
+}
+
+#[test]
+fn fix12_bare_decimal_namespace_resolves() {
+    let result = run_interp(
+        r#"
+        fn main() {
+            let s = decimal.decimal_add("1.50", "2.25", 4)
+            print(s)
+        }"#,
+    );
+    assert!(result.is_ok(), "decimal.decimal_add should dispatch: {result:?}");
+}
+
+#[test]
+fn fix12_bare_finance_namespace_resolves() {
+    let result = run_interp(
+        r#"
+        fn main() {
+            let cr = finance.current_ratio(120.0, 60.0)
+            print(cr)
+        }"#,
+    );
+    assert!(result.is_ok(), "finance.current_ratio should dispatch: {result:?}");
+}
+
+#[test]
+fn fix12_bare_heston_namespace_resolves() {
+    let result = run_interp(
+        r#"
+        fn main() {
+            let p = heston.price("call", 100.0, 0.05, 1.0, 0.04, 0.04, 0.02, 1.0, 0.0, 0.5)
+            print(p)
+        }"#,
+    );
+    assert!(result.is_ok(), "heston.price should dispatch: {result:?}");
+}
+
+#[test]
+fn fix12_decimal_flat_api_values() {
+    let (value, output) = run_interp_output(
+        r#"
+        fn main() {
+            let s = decimal.decimal_add("1.50", "2.25", 4)
+            print(s)
+            let c = decimal.decimal_cmp("1.50", "1.50", 4)
+            print(c)
+            let r = decimal.decimal_round("3.14159", 5, 2)
+            print(r)
+        }"#,
+    );
+    assert!(
+        output.iter().any(|l| l.contains("3.7500")),
+        "decimal_add should produce 3.7500, got: {output:?}"
+    );
+    assert!(
+        output.iter().any(|l| l.trim() == "0"),
+        "decimal_cmp(equal) should produce 0, got: {output:?}"
+    );
+    assert!(
+        output.iter().any(|l| l.contains("3.14")),
+        "decimal_round(3.14159,5,2) should produce 3.14, got: {output:?}"
+    );
+}
+
+#[test]
+fn fix12_finance_flat_api_values() {
+    let (value, output) = run_interp_output(
+        r#"
+        fn main() {
+            let cr = finance.current_ratio(120.0, 60.0)
+            print(cr)
+            let gm = finance.gross_margin(1000.0, 600.0)
+            print(gm)
+            let eps = finance.eps(500.0, 100)
+            print(eps)
+        }"#,
+    );
+    assert!(
+        output.iter().any(|l| l.trim() == "2"),
+        "current_ratio(120,60) should be 2, got: {output:?}"
+    );
+    assert!(
+        output.iter().any(|l| l.trim() == "0.4"),
+        "gross_margin(1000,600) should be 0.4, got: {output:?}"
+    );
+    assert!(
+        output.iter().any(|l| l.trim() == "5"),
+        "eps(500,100) should be 5, got: {output:?}"
+    );
+}
+
+#[test]
+fn fix12_unknown_module_still_undefined_var() {
+    // Non-registered names must keep failing as undefined variables
+    // (not accidentally resolved as module namespaces).
+    let result = run_interp(
+        r#"
+        fn main() {
+            let x = not_a_module.foo()
+        }"#,
+    );
+    assert!(result.is_err(), "unknown module should stay an error");
+    let err = format!("{:?}", result.err().unwrap());
+    assert!(
+        err.to_lowercase().contains("undefinedvar"),
+        "expected undefined variable, got: {err}"
+    );
+}
+

@@ -45,6 +45,10 @@ pub async fn apply_plugins(
     if plugins.social_block {
         blocked_urls.extend(SOCIAL_PATTERNS.iter().map(|p| p.to_string()));
     }
+    // Analytics / session-replay kill layer — always applied. Stops MS Clarity,
+    // Sentry, GTM/GA4, and reCAPTCHA from reaching their servers, so the site
+    // operator gets no behavioral telemetry from the session.
+    blocked_urls.extend(ANALYTICS_URLS.iter().map(|p| p.to_string()));
 
     // ── 2. Enable Network domain (required for setBlockedURLs) ──────────
     cdp.send_command_with_session("Network.enable", None, session_id)
@@ -294,6 +298,10 @@ impl BrowserPlugins {
             script.push_str(&self.network_block_js());
             script.push('\n');
         }
+
+        // Analytics / session-replay kill (Clarity, Sentry, GTM/GA4, reCAPTCHA)
+        script.push_str(&analytics_kill_js());
+        script.push('\n');
 
         script.push_str("})();\n");
         script
@@ -554,6 +562,111 @@ static AD_DOMAINS: &[&str] = &[
 // ─────────────────────────────────────────────────────────────────────────────
 // Tracker patterns (Privacy Badger equivalent)
 // ─────────────────────────────────────────────────────────────────────────────
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Analytics / session-replay kill layer
+// ─────────────────────────────────────────────────────────────────────────────
+/// URL patterns for client-side analytics that leak the session's on-site
+/// behavior (search terms, mouse/scroll, page views) to the site operator.
+/// Blocking these at the network layer stops MS Clarity session-replay, Sentry
+/// breadcrumbs, GTM/GA4 pageview beacons, and reCAPTCHA fingerprint challenges
+/// from ever reaching their servers — so the operator gets no telemetry about
+/// what the (anonymous, Tor-routed) session did on their site.
+pub const ANALYTICS_URLS: &[&str] = &[
+    "*clarity.ms*",
+    "*ingest.sentry.io*",
+    "*sentry.io/api*",
+    "*googletagmanager.com*",
+    "*www.googletagmanager.com*",
+    "*google-analytics.com*",
+    "*www.google-analytics.com*",
+    "*connect.facebook.net*",
+    "*facebook.com/tr*",
+    "*snap.licdn.com*",
+    "*analytics.twitter.com*",
+    "*cdn.amplitude.com*",
+    "*static.hotjar.com*",
+    "*in.hotjar.com*",
+    "*cdn.mxpnl.com*",
+    "*www.google.com/recaptcha*",
+    "*recaptcha/api*",
+    "*gstatic.com/recaptcha*",
+    "*google.com/recaptcha/*",
+];
+
+/// Clean hostnames of the dedicated analytics/session-replay providers, used by
+/// the proxy-layer PAC block (`analytics_blocking_pac`). These are the domains
+/// a site operator uses to capture the session's on-site behavior (MS Clarity
+/// session-replay, Sentry, GTM/GA4 beacons, ad pixels). Google's reCAPTCHA is
+/// intentionally excluded here (blocking `www.google.com` wholesale would break
+/// too much); the JS kill handles its script tags instead.
+pub const ANALYTICS_DOMAINS: &[&str] = &[
+    "clarity.ms",
+    "sentry.io",
+    "googletagmanager.com",
+    "google-analytics.com",
+    "connect.facebook.net",
+    "snap.licdn.com",
+    "analytics.twitter.com",
+    "cdn.amplitude.com",
+    "static.hotjar.com",
+    "in.hotjar.com",
+    "hotjar.com",
+    "cdn.mxpnl.com",
+];
+
+/// Generate a PAC (proxy auto-config) script that blocks the analytics domains
+/// at the proxy layer — **before any page content or frame-1 beacon loads** —
+/// by returning a dead proxy for them, and routes everything else through
+/// `egress` (e.g. `"SOCKS5 127.0.0.1:9050"` for Tor). This is the network-level
+/// equivalent of `analytics_kill_js()`, but it stops the very first analytics
+/// request from ever being transmitted (the JS kill runs after load).
+pub fn analytics_blocking_pac(egress: &str) -> String {
+    let conds: Vec<String> = ANALYTICS_DOMAINS
+        .iter()
+        .map(|d| format!("dnsDomainIs(host, \"{d}\")"))
+        .collect();
+    format!(
+        "function FindProxyForURL(url, host) {{\n\
+         \x20   // Tallow: block analytics/session-replay at the proxy layer.\n\
+         \x20   if ({}) {{\n\
+         \x20       return \"PROXY 127.0.0.1:9\"; // dead port -> refused -> blocked\n\
+         \x20   }}\n\
+         \x20   return \"{}\";\n\
+         }}",
+        conds.join(" || "),
+        egress
+    )
+}
+
+/// JS that stubs the most common client-side analytics/session-replay APIs so
+/// that even if a script loads (or the network block misses a domain) it cannot
+/// collect or exfiltrate session behavior. Neutralizes `window.clarity`
+/// (MS Clarity), `window.Sentry`, GTM/GA4 (`dataLayer`/`gtag`/`ga`), and
+/// `sendBeacon`, and removes analytics script tags.
+pub fn analytics_kill_js() -> String {
+    r#"
+// Tallow: client-side analytics / session-replay kill
+(function() {
+    'use strict';
+    window.__tallow_analytics_killed = true;
+    var URLS=["clarity.ms","sentry.io","googletagmanager.com","google-analytics.com","connect.facebook.net","facebook.com/tr","snap.licdn.com","analytics.twitter.com","cdn.amplitude.com","static.hotjar.com","in.hotjar.com","cdn.mxpnl.com","google.com/recaptcha","gstatic.com/recaptcha","recaptcha"];
+    function isAnalytics(u){ if(!u) return false; try{ var h=new URL(u,location.href).hostname; for(var i=0;i<URLS.length;i++){ if(h===URLS[i]||h.endsWith('.'+URLS[i])) return true; } }catch(e){} return false; }
+    try{ window.clarity=function(){}; delete window.clarity; Object.defineProperty(window,'clarity',{value:function(){},writable:true}); }catch(e){}
+    try{
+        var noop={captureException:function(){},captureMessage:function(){},captureBreadcrumb:function(){},init:function(){},withScope:function(){return this;},setUser:function(){},configureScope:function(){},addBreadcrumb:function(){},setContext:function(){}};
+        window.Sentry=noop; if(window.__SENTRY__&&window.__SENTRY__.hub){ window.__SENTRY__.hub.getClient=function(){return null;}; }
+    }catch(e){}
+    try{ window.dataLayer=window.dataLayer||[]; window.dataLayer.push=function(){return 0;}; window.gtag=function(){}; window.ga=function(){}; }catch(e){}
+    try{ var sb=navigator.sendBeacon.bind(navigator); navigator.sendBeacon=function(url,data){ if(isAnalytics(url)) return false; return sb(url,data); }; }catch(e){}
+    var tags=document.querySelectorAll('script[src],iframe[src],img[src],link[href]');
+    for(var i=0;i<tags.length;i++){ if(isAnalytics(tags[i].src||tags[i].href)){ try{ tags[i].remove(); }catch(e){} } }
+    var mo=new MutationObserver(function(muts){ muts.forEach(function(m){ for(var j=0;j<m.addedNodes.length;j++){ var n=m.addedNodes[j]; if(n.src&&isAnalytics(n.src)){ try{ n.remove(); }catch(e){} } } }); });
+    try{ mo.observe(document,{subtree:true,childList:true}); }catch(e){}
+})();
+"#
+    .to_string()
+}
 
 static TRACKER_PATTERNS: &[&str] = &[
     "*google-analytics.com*",
@@ -1027,13 +1140,34 @@ mod tests {
     }
 
     #[test]
+    fn analytics_pac_blocks_analytics_routes_egress() {
+        let pac = analytics_blocking_pac("SOCKS5 127.0.0.1:9050");
+        // PAC entry point + dead-proxy block for the analytics domains.
+        assert!(pac.contains("FindProxyForURL"));
+        assert!(pac.contains("dnsDomainIs(host, \"clarity.ms\")"));
+        assert!(pac.contains("dnsDomainIs(host, \"sentry.io\")"));
+        assert!(pac.contains("dnsDomainIs(host, \"googletagmanager.com\")"));
+        assert!(pac.contains("PROXY 127.0.0.1:9"));
+        // Everything else routes through the given egress (Tor SOCKS5).
+        assert!(pac.contains("SOCKS5 127.0.0.1:9050"));
+        // Google reCAPTCHA host is intentionally NOT PAC-blocked (would break too much).
+        assert!(!pac.contains("dnsDomainIs(host, \"google.com\")"));
+    }
+
+    #[test]
     fn injection_script_none_has_no_blocking() {
         let p = BrowserPlugins::none();
         let js = p.injection_script();
-        // No plugins active — no blocking scripts
-        assert!(!js.contains("MutationObserver"));
+        // No plugin blocking layers active — but the analytics/session-replay
+        // kill layer (MS Clarity/Sentry/GTM stubs + its MutationObserver) is
+        // always applied as a baseline privacy layer, so a MutationObserver IS
+        // present. What must NOT be present is the plugin-level ad/tracker
+        // network blocking (fetch/XHR overrides) and element removal.
+        assert!(js.contains("MutationObserver"));
+        assert!(js.contains("window.clarity"));
         assert!(!js.contains("window.fetch"));
         assert!(!js.contains("XMLHttpRequest.prototype.open"));
+        assert!(!js.contains("BLOCKED_DOMAINS"));
     }
 
     #[test]

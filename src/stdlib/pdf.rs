@@ -30,7 +30,7 @@ pub fn dispatch_method(object: &Value, method: &str, _args: Vec<Value>) -> Optio
 }
 
 /// Extract text from all pages of a PDF document.
-fn pdf_extract_text(mut args: Vec<Value>) -> StdlibResult {
+fn pdf_extract_text(args: Vec<Value>) -> StdlibResult {
     let pdf_data = match args.first() {
         Some(Value::Bytes(data)) => data.clone(),
         Some(other) => {
@@ -111,7 +111,7 @@ fn pdf_extract_text(mut args: Vec<Value>) -> StdlibResult {
 }
 
 /// Count pages in a PDF document.
-fn pdf_count_pages(mut args: Vec<Value>) -> StdlibResult {
+fn pdf_count_pages(args: Vec<Value>) -> StdlibResult {
     let pdf_data = match args.first() {
         Some(Value::Bytes(data)) => data.clone(),
         Some(other) => {

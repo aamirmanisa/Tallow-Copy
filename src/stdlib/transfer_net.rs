@@ -222,34 +222,104 @@ fn code_to_port(args: &[Value]) -> StdlibResult {
 // Phase 60: Relay Server — TCP pipe matched by code phrase
 // ══════════════════════════════════════════════════════════════════
 
-/// Start a relay server on the given port (validates bind).
+/// Start a relay server on the given port (real TCP server in a background thread).
+///
+/// The listener is kept alive by a dedicated accept-loop thread that speaks the
+/// TALLOW relay protocol used by `relay_send`/`relay_receive`:
+///   - "TALLOW-SEND\n" <code> "\n" <payload>  → payload is buffered under <code>
+///   - "TALLOW-RECV\n" <code> "\n"            → buffered payload is written back
+/// Payloads expire after RELAY_TTL seconds.
 fn relay_start(args: &[Value]) -> StdlibResult {
     let port = match args.first() {
         Some(Value::Int(n)) => *n as u16,
         _ => 6880,
     };
 
-    let rt = tokio::runtime::Runtime::new().map_err(|e| format!("runtime: {e}"))?;
+    let listener = std::net::TcpListener::bind(format!("0.0.0.0:{}", port))
+        .map_err(|e| format!("bind relay port {}: {}", port, e))?;
+    let addr = listener
+        .local_addr()
+        .map_err(|e| format!("relay addr: {e}"))?;
 
-    let result = rt.block_on(async {
-        let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{}", port)).await
-            .map_err(|e| format!("bind relay port {}: {}", port, e))?;
-        let addr = listener.local_addr().map_err(|e| format!("addr: {e}"))?;
-        // Drop listener -- actual relay would be spawned as a long-running task
-        Ok::<_, String>(addr)
-    });
+    // Keep the listener alive: run the accept loop on a dedicated thread.
+    std::thread::Builder::new()
+        .name("tallow-relay".to_string())
+        .spawn(move || relay_accept_loop(listener))
+        .map_err(|e| format!("spawn relay thread: {e}"))?;
 
-    match result {
-        Ok(addr) => Ok(Value::Struct {
-            name: "RelayServer".to_string(),
-            fields: vec![
-                ("address".to_string(), Value::String(addr.to_string())),
-                ("port".to_string(), Value::Int(addr.port() as i128)),
-                ("running".to_string(), Value::Bool(true)),
-                ("protocol".to_string(), Value::String("TCP relay".to_string())),
-            ],
-        }),
-        Err(e) => Err(format!("relay start failed: {e}")),
+    Ok(Value::Struct {
+        name: "RelayServer".to_string(),
+        fields: vec![
+            ("address".to_string(), Value::String(addr.to_string())),
+            ("port".to_string(), Value::Int(addr.port() as i128)),
+            ("running".to_string(), Value::Bool(true)),
+            ("protocol".to_string(), Value::String("TCP relay".to_string())),
+        ],
+    })
+}
+
+/// Buffered relay payloads keyed by code phrase (only used by the relay thread).
+const RELAY_TTL: std::time::Duration = std::time::Duration::from_secs(600);
+
+fn relay_accept_loop(listener: std::net::TcpListener) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::collections::HashMap;
+    use std::sync::{LazyLock, Mutex};
+
+    static RELAY_PAYLOADS: LazyLock<Mutex<HashMap<String, (std::time::Instant, Vec<u8>)>>> =
+        LazyLock::new(|| Mutex::new(HashMap::new()));
+
+    for stream in listener.incoming() {
+        let mut stream = match stream {
+            Ok(s) => s,
+            Err(_) => continue,
+        };
+        // Read the first two lines: verb + code phrase
+        let reader_stream = match stream.try_clone() {
+            Ok(s) => s,
+            Err(_) => continue,
+        };
+        let mut reader = BufReader::new(reader_stream);
+        let mut verb = String::new();
+        let mut code = String::new();
+        if reader.read_line(&mut verb).is_err() || reader.read_line(&mut code).is_err() {
+            continue;
+        }
+        let verb = verb.trim();
+        let code = code.trim().to_string();
+
+        match verb {
+            "TALLOW-SEND" => {
+                // Buffer the remaining bytes (header + payload) under the code.
+                let mut payload = Vec::new();
+                if reader.read_to_end(&mut payload).is_err() {
+                    continue;
+                }
+                // Prune expired entries first.
+                let now = std::time::Instant::now();
+                {
+                    let mut map = RELAY_PAYLOADS.lock().unwrap();
+                    map.retain(|_, (ts, _)| now.duration_since(*ts) < RELAY_TTL);
+                    map.insert(code, (now, payload));
+                }
+            }
+            "TALLOW-RECV" => {
+                let payload = {
+                    let mut map = RELAY_PAYLOADS.lock().unwrap();
+                    map.remove(&code)
+                };
+                if let Some((_, data)) = payload {
+                    if let Err(e) = stream.write_all(&data).and_then(|_| stream.flush()) {
+                        eprintln!("tallow relay: write to receiver: {e}");
+                    }
+                } else {
+                    eprintln!("tallow relay: no payload for code '{code}'");
+                }
+            }
+            _ => {
+                eprintln!("tallow relay: unknown verb '{verb}'");
+            }
+        }
     }
 }
 
@@ -569,39 +639,81 @@ fn quic_listen(args: &[Value]) -> StdlibResult {
         .parse()
         .map_err(|e| format!("invalid address '{}': {}", addr_str, e))?;
 
+    let server_config = create_server_config()?;
+
+    // FIX16: quinn's `Endpoint::server` binds via a tokio UdpSocket, which
+    // requires a runtime context. Previously the endpoint was created with no
+    // runtime in scope, so every call failed with "no async runtime found" —
+    // quic_listen could never actually start a listener through the stdlib
+    // dispatch path. Create the runtime first, build the endpoint inside
+    // `block_on`, then move both into the accept-loop thread so the endpoint
+    // stays alive (listening: true is truthful).
     let rt = tokio::runtime::Runtime::new().map_err(|e| format!("runtime: {e}"))?;
+    let endpoint = rt
+        .block_on(async {
+            quinn::Endpoint::server(server_config, addr)
+                .map_err(|e| format!("bind failed on {}: {}", addr, e))
+        })?;
+    let local_addr = endpoint
+        .local_addr()
+        .map_err(|e| format!("local_addr: {e}"))?;
 
-    let result = rt.block_on(async {
-        let server_config = create_server_config()?;
-        let endpoint = quinn::Endpoint::server(server_config, addr)
-            .map_err(|e| format!("bind failed on {}: {}", addr, e))?;
-        let local_addr = endpoint
-            .local_addr()
-            .map_err(|e| format!("local_addr: {e}"))?;
-        // Close the endpoint since we just validated it works
-        endpoint.close(0u32.into(), b"probe");
-        Ok::<_, String>(local_addr)
-    });
+    // Keep the endpoint alive: drive the accept loop on a dedicated thread
+    // with its own tokio runtime. The endpoint stays bound until the
+    // process exits, so `listening: true` below is truthful.
+    std::thread::Builder::new()
+        .name("tallow-quic-listener".to_string())
+        .spawn(move || {
+            rt.block_on(async move {
+                while let Some(incoming) = endpoint.accept().await {
+                    tokio::spawn(async move {
+                        if let Ok(conn) = incoming.await {
+                            let _ = handle_quic_connection(conn).await;
+                        }
+                    });
+                }
+            });
+        })
+        .map_err(|e| format!("spawn quic listener thread: {e}"))?;
 
-    match result {
-        Ok(local_addr) => Ok(Value::Struct {
-            name: "QuicServer".to_string(),
-            fields: vec![
-                (
-                    "address".to_string(),
-                    Value::String(local_addr.to_string()),
-                ),
-                ("port".to_string(), Value::Int(local_addr.port() as i128)),
-                ("listening".to_string(), Value::Bool(true)),
-                ("protocol".to_string(), Value::String("QUIC".to_string())),
-                (
-                    "tls".to_string(),
-                    Value::String("TLS 1.3 (self-signed)".to_string()),
-                ),
-            ],
-        }),
-        Err(e) => Err(format!("QUIC server failed: {e}")),
-    }
+    Ok(Value::Struct {
+        name: "QuicServer".to_string(),
+        fields: vec![
+            (
+                "address".to_string(),
+                Value::String(local_addr.to_string()),
+            ),
+            ("port".to_string(), Value::Int(local_addr.port() as i128)),
+            ("listening".to_string(), Value::Bool(true)),
+            ("protocol".to_string(), Value::String("QUIC".to_string())),
+            (
+                "tls".to_string(),
+                Value::String("TLS 1.3 (self-signed)".to_string()),
+            ),
+        ],
+    })
+}
+
+/// Serve one accepted QUIC connection: read a payload on a bidirectional
+/// stream and reply with an acknowledgement so senders can verify delivery.
+async fn handle_quic_connection(conn: quinn::Connection) -> Result<(), String> {
+    let (mut send, mut recv) = conn
+        .accept_bi()
+        .await
+        .map_err(|e| format!("accept_bi: {e}"))?;
+    let mut buf = vec![0u8; 1 << 20];
+    let n = recv
+        .read(&mut buf)
+        .await
+        .map_err(|e| format!("read: {e}"))?
+        .unwrap_or(0);
+    let reply = format!("TALLOW-ACK {n}\n");
+    send.write_all(reply.as_bytes())
+        .await
+        .map_err(|e| format!("write ack: {e}"))?;
+    // `finish` is synchronous in quinn 0.11.
+    send.finish().map_err(|e| format!("finish: {e}"))?;
+    Ok(())
 }
 
 // ── QuicTransfer.connect(addr, server_name?) ──
@@ -1913,17 +2025,92 @@ fn chat_history(args: &[Value]) -> StdlibResult {
 
 // ── Send Text (no file, just text payload) ──
 
+/// Transmit a text payload over TCP.
+///
+/// Args: `send_text(text, target?)`.
+/// - With a target (`host:port`), the text is really transmitted: the peer
+///   receives `TALLOW-TEXT\n` + size(8) + blake3 hash(32) + payload, and the
+///   caller waits for a `TALLOW-ACK <hash>` line to confirm delivery.
+/// - Without a target, this returns a manifest with `transmitted: false` and a
+///   clear reason — it never fabricates a sent result.
 fn send_text(args: &[Value]) -> StdlibResult {
     let text = get_str(args, 0).ok_or("send_text: text required")?;
+    let target = get_str(args, 1);
     let hash = blake3::hash(text.as_bytes()).to_hex().to_string();
+    let size = text.len();
+
+    let Some(target) = target else {
+        // Honest no-op: nothing was transmitted, and we say so explicitly.
+        return Ok(Value::Struct {
+            name: "TextTransfer".to_string(),
+            fields: vec![
+                ("text".to_string(), Value::String(text)),
+                ("size".to_string(), Value::Int(size as i128)),
+                ("hash".to_string(), Value::String(hash)),
+                ("type".to_string(), Value::String("text".to_string())),
+                ("transmitted".to_string(), Value::Bool(false)),
+                (
+                    "reason".to_string(),
+                    Value::String(
+                        "no recipient address provided — pass <text> <host:port> \
+                         (or use quic_send_bytes for QUIC delivery)"
+                            .to_string(),
+                    ),
+                ),
+            ],
+        })
+    };
+
+    // Real transmission: connect and push the payload.
+    use std::io::{Read, Write};
+    let addr: SocketAddr = target
+        .parse()
+        .map_err(|e| format!("send_text: invalid target '{target}': {e}"))?;
+
+    let mut stream = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(5))
+        .map_err(|e| format!("send_text: cannot reach '{target}': {e}"))?;
+    stream
+        .set_write_timeout(Some(Duration::from_secs(10)))
+        .ok();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .ok();
+
+    // Protocol: "TALLOW-TEXT\n" + size(8) + hash(32) + payload
+    stream
+        .write_all(b"TALLOW-TEXT\n")
+        .map_err(|e| format!("send_text: write header: {e}"))?;
+    stream
+        .write_all(&(size as u64).to_le_bytes())
+        .map_err(|e| format!("send_text: write size: {e}"))?;
+    stream
+        .write_all(blake3::hash(text.as_bytes()).as_bytes())
+        .map_err(|e| format!("send_text: write hash: {e}"))?;
+    stream
+        .write_all(text.as_bytes())
+        .map_err(|e| format!("send_text: write payload: {e}"))?;
+    stream
+        .flush()
+        .map_err(|e| format!("send_text: flush: {e}"))?;
+
+    // Wait for the peer's ACK (best-effort; the bytes are already on the wire).
+    let mut ack = [0u8; 128];
+    let acked = match stream.read(&mut ack) {
+        Ok(n) => String::from_utf8_lossy(&ack[..n]).contains(&hash),
+        Err(_) => false,
+    };
 
     Ok(Value::Struct {
         name: "TextTransfer".to_string(),
         fields: vec![
-            ("text".to_string(), Value::String(text.clone())),
-            ("size".to_string(), Value::Int(text.len() as i128)),
+            ("text".to_string(), Value::String(text)),
+            ("size".to_string(), Value::Int(size as i128)),
             ("hash".to_string(), Value::String(hash)),
             ("type".to_string(), Value::String("text".to_string())),
+            ("transmitted".to_string(), Value::Bool(true)),
+            ("acked".to_string(), Value::Bool(acked)),
+            ("to".to_string(), Value::String(target)),
+            ("protocol".to_string(), Value::String("TCP text".to_string())),
         ],
     })
 }
@@ -2244,11 +2431,93 @@ fn broadcast_send(args: &[Value]) -> StdlibResult {
     })
 }
 
-/// Run a speed test: measure disk I/O, BLAKE3 hashing, AES-256-GCM encryption, zstd compression.
+/// Run a speed test: local disk/hash/encrypt/compress measurements, plus a real
+/// network throughput test against `target` (`host:port`) when one is provided.
 fn speed_test(args: &[Value]) -> StdlibResult {
-    let _target = get_str(args, 0).unwrap_or_else(|| "self".to_string());
+    let target = get_str(args, 0).unwrap_or_else(|| "self".to_string());
 
-    // Test local I/O speed
+    // ── Network throughput test (only when a target is given) ──────────────
+    let mut net_target = String::new();
+    let mut net_send_mbps = 0.0f64;
+    let mut net_recv_mbps = 0.0f64;
+    let mut net_round_trip_ms = 0.0f64;
+    let mut net_status = "skipped (no target provided — local-only results)".to_string();
+
+    if target != "self" && !target.is_empty() {
+        net_target = target.clone();
+        let addr: SocketAddr = match target.parse() {
+            Ok(a) => a,
+            Err(e) => {
+                return Err(format!(
+                    "speed_test: invalid target '{target}': {e} (expected host:port)"
+                ))
+            }
+        };
+        use std::io::{Read, Write};
+        let mut stream = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(5))
+            .map_err(|e| format!("speed_test: cannot reach target '{target}': {e}"))?;
+        stream
+            .set_write_timeout(Some(Duration::from_secs(10)))
+            .ok();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .ok();
+
+        // Upload: write "TALLOW-SPEED\n" + size(8) + 10MB of data, measure MB/s.
+        let test_size = 10 * 1024 * 1024;
+        let payload: Vec<u8> = (0..test_size).map(|i| (i % 256) as u8).collect();
+        stream
+            .write_all(b"TALLOW-SPEED\n")
+            .map_err(|e| format!("speed_test: write header: {e}"))?;
+        stream
+            .write_all(&(test_size as u64).to_le_bytes())
+            .map_err(|e| format!("speed_test: write size: {e}"))?;
+        let start = std::time::Instant::now();
+        for chunk in payload.chunks(256 * 1024) {
+            stream
+                .write_all(chunk)
+                .map_err(|e| format!("speed_test: write payload: {e}"))?;
+        }
+        stream.flush().map_err(|e| format!("speed_test: flush: {e}"))?;
+        let send_ms = start.elapsed().as_millis() as f64;
+        net_send_mbps = (test_size as f64 / 1_000_000.0) / (send_ms.max(0.1) / 1000.0);
+
+        // Round-trip / download: try to read the peer's echo of the size.
+        let read_start = std::time::Instant::now();
+        let mut buf = [0u8; 64];
+        match stream.read(&mut buf) {
+            Ok(n) => {
+                let line = String::from_utf8_lossy(&buf[..n]).trim().to_string();
+                net_round_trip_ms = read_start.elapsed().as_millis() as f64;
+                net_recv_mbps = if line.starts_with("TALLOW-ACK") {
+                    // Peer echoed; measure receive throughput using the same payload size.
+                    let recv_start = std::time::Instant::now();
+                    let mut sink = vec![0u8; 256 * 1024];
+                    let mut got: u64 = 0;
+                    loop {
+                        match stream.read(&mut sink) {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => got += n as u64,
+                        }
+                        if got >= test_size as u64 {
+                            break;
+                        }
+                    }
+                    let recv_ms = recv_start.elapsed().as_millis() as f64;
+                    (got as f64 / 1_000_000.0) / (recv_ms.max(0.1) / 1000.0)
+                } else {
+                    0.0
+                };
+                net_status = "ok".to_string();
+            }
+            Err(_) => {
+                // No echo within the read timeout — send direction still measured.
+                net_status = "sent, no echo from peer (read timed out)".to_string();
+            }
+        }
+    }
+
+    // ── Local measurements (always run) ─────────────────────────────────────
     let test_size = 10 * 1024 * 1024; // 10MB
     let data: Vec<u8> = (0..test_size).map(|i| (i % 256) as u8).collect();
 
@@ -2299,6 +2568,14 @@ fn speed_test(args: &[Value]) -> StdlibResult {
             ("blake3_hash_mbps".to_string(), Value::Float(hash_mbps)),
             ("aes256_gcm_mbps".to_string(), Value::Float(enc_mbps)),
             ("zstd_compress_mbps".to_string(), Value::Float(comp_mbps)),
+            ("network_target".to_string(), Value::String(net_target)),
+            ("network_send_mbps".to_string(), Value::Float(net_send_mbps)),
+            ("network_recv_mbps".to_string(), Value::Float(net_recv_mbps)),
+            (
+                "network_round_trip_ms".to_string(),
+                Value::Float(net_round_trip_ms),
+            ),
+            ("network_status".to_string(), Value::String(net_status)),
         ],
     })
 }
@@ -4803,8 +5080,12 @@ mod tests {
         assert!(result.is_ok(), "speed_test failed: {:?}", result);
         if let Ok(Value::Struct { name, fields }) = &result {
             assert_eq!(name, "SpeedTestResult");
-            // All speeds should be positive
+            // Local measurements must be positive; network fields may be 0
+            // when no target is given (they are reported, not fabricated).
             for (k, v) in fields {
+                if k.starts_with("network_") {
+                    continue;
+                }
                 match v {
                     Value::Float(f) => {
                         assert!(*f > 0.0, "speed {} should be > 0, got {}", k, f);
@@ -4815,6 +5096,15 @@ mod tests {
                     _ => {}
                 }
             }
+            let status = fields
+                .iter()
+                .find(|(k, _)| k == "network_status")
+                .map(|(_, v)| v.as_string())
+                .unwrap_or_default();
+            assert!(
+                status.contains("skipped"),
+                "without a target the network status should say skipped, got: {status}"
+            );
         } else {
             panic!("expected SpeedTestResult struct");
         }

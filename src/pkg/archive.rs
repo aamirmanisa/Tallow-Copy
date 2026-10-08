@@ -49,7 +49,7 @@ pub fn create_archive(project_dir: &Path, output_path: &Path) -> Result<ArchiveM
     // Add all .tl files from src/
     let src_dir = project_dir.join("src");
     if src_dir.exists() && src_dir.is_dir() {
-        add_nx_files_recursive(&mut tar_builder, &src_dir, Path::new("src"))?;
+        add_tl_files_recursive(&mut tar_builder, &src_dir, Path::new("src"))?;
     }
 
     let tar_bytes = tar_builder.into_inner()
@@ -79,7 +79,7 @@ pub fn create_archive(project_dir: &Path, output_path: &Path) -> Result<ArchiveM
 }
 
 /// Recursively add .tl files from a directory to the tar archive.
-fn add_nx_files_recursive(
+fn add_tl_files_recursive(
     builder: &mut tar::Builder<Vec<u8>>,
     dir: &Path,
     prefix: &Path,
@@ -90,8 +90,8 @@ fn add_nx_files_recursive(
         let relative = prefix.join(entry.file_name());
 
         if path.is_dir() {
-            add_nx_files_recursive(builder, &path, &relative)?;
-        } else if path.extension().is_some_and(|ext| ext == "nx") {
+            add_tl_files_recursive(builder, &path, &relative)?;
+        } else if path.extension().is_some_and(|ext| ext == "tl") {
             let content = fs::read(&path)?;
             let mut header = tar::Header::new_gnu();
             header.set_size(content.len() as u64);

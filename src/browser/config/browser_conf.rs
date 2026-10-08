@@ -24,6 +24,8 @@ use std::time::Duration;
 pub struct BrowserToml {
     /// Path to Chrome/Chromium. "auto" = detect system install.
     pub chrome_path: String,
+    /// Browser engine: "chromium" (default), "camoufox", or "firefox".
+    pub engine: String,
     /// Run headless (no visible window).
     pub headless: bool,
     /// Debug port. 0 = auto-find available port.
@@ -48,6 +50,7 @@ impl Default for BrowserToml {
     fn default() -> Self {
         Self {
             chrome_path: "auto".into(),
+            engine: "chromium".into(),
             headless: true,
             port: 0,
             timeout_secs: 30,
@@ -64,8 +67,12 @@ impl Default for BrowserToml {
 impl BrowserToml {
     /// Convert to runtime `BrowserConfig`.
     pub fn to_browser_config(&self) -> crate::browser::process::BrowserConfig {
+        let backend = crate::browser::process::BrowserBackend::from_name(&self.engine)
+            .unwrap_or(crate::browser::process::BrowserBackend::Chromium);
+        // Discover the engine's own binary so a Camoufox/Firefox backend never
+        // accidentally launches Chrome.
         let chrome_path = if self.chrome_path == "auto" {
-            crate::browser::download::find_installed_chrome()
+            crate::browser::download::find_browser_for_backend(&backend)
                 .unwrap_or_else(|| PathBuf::from("chrome"))
         } else {
             PathBuf::from(&self.chrome_path)
@@ -88,7 +95,9 @@ impl BrowserToml {
             } else {
                 Some(self.proxy.clone())
             },
+            proxy_pac: None,
             use_pipe: self.use_pipe,
+            backend,
         }
     }
 }

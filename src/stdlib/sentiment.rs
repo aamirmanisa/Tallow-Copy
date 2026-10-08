@@ -12,8 +12,8 @@
 //! - `Sentiment.word_counts(text)` — per-category word counts
 
 use super::StdlibResult;
-use crate::interp::{type_name, Value};
-use regex::Regex;
+use crate::interp::Value;
+
 
 use std::collections::{HashMap, HashSet};
 

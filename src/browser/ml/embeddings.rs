@@ -1,11 +1,16 @@
 //! Text embeddings via Candle (mock-by-default).
 //!
-//! The real BGE-small-en-v1.5 integration via `candle-transformers` is gated
-//! behind the `real-ml` cargo feature (not yet enabled). By default we use a
-//! deterministic mock that produces 384-dim vectors derived from a stable
-//! hash of the input text. This makes tests reproducible and lets the rest
-//! of the ML pipeline (vector store, matcher, reranker) be developed and
-//! tested without committing ~150MB of model weights.
+//! **Honesty note:** the `real-ml` cargo feature is **not shipped** in this
+//! crate. There is no declared `real-ml` feature in `Cargo.toml`, and the
+//! candle-based BGE-small-en-v1.5 loader is not implemented — so enabling it
+//! (if the feature ever gets declared) returns a clear `Err`, never a silent
+//! fallback. By default we use a deterministic **non-semantic** mock that
+//! produces 384-dim vectors derived from a stable hash (FNV-1a bag-of-words)
+//! of the input text. This makes tests reproducible and lets the rest of the
+//! ML pipeline (vector store, matcher, reranker) be developed and tested
+//! without committing ~150MB of model weights — but the mock vectors do NOT
+//! capture meaning, only token overlap, so treat them as structural features,
+//! not semantic embeddings.
 
 use std::path::PathBuf;
 
@@ -53,15 +58,22 @@ pub struct EmbeddingEngine {
 impl EmbeddingEngine {
     /// Load BGE-small-en-v1.5 from `config.model_path`.
     ///
-    /// Currently always falls back to mock mode unless the `real-ml` feature
-    /// is enabled (which it is not in this crate yet). The signature is kept
-    /// stable so callers don't need to change once real loading is wired in.
+    /// **`real-ml` is not shipped.** There is no candle-based loader in this
+    /// build, so enabling the feature cannot yield a real model — this
+    /// returns an honest, documented error instead of silently falling back
+    /// to the mock (a silent fallback would make callers believe they got
+    /// semantic embeddings when they did not). With the default (no
+    /// `real-ml`) build, this returns the deterministic FNV-1a mock engine —
+    /// reproducible but **not semantic** (see [`EmbeddingEngine::mock`]).
     pub fn new(config: EmbeddingConfig) -> Result<Self, MlError> {
         #[cfg(feature = "real-ml")]
         {
-            // Placeholder for real candle-based BGE loading.
+            // real-ml is not shipped: the candle-based BGE-small-en-v1.5
+            // loader is not implemented. Honest error — do NOT fall back to
+            // the mock, because callers enabling real-ml expect semantics.
+            let _ = config;
             return Err(MlError::ModelLoad(
-                "real-ml feature enabled but loader not yet implemented".to_string(),
+                "real-ml is not shipped: the candle-based BGE-small-en-v1.5 loader is not implemented in this build. Use the default deterministic FNV-1a mock (EmbeddingEngine::new with default features, or EmbeddingEngine::mock) — it is NOT semantic, only reproducible.".to_string(),
             ));
         }
         #[cfg(not(feature = "real-ml"))]
@@ -75,7 +87,10 @@ impl EmbeddingEngine {
         }
     }
 
-    /// Mock engine for tests — deterministic pseudo-embeddings of `dim`.
+    /// Mock engine for tests — deterministic **non-semantic**
+    /// pseudo-embeddings of `dim` dimensions (FNV-1a bag-of-words over
+    /// tokens + bigrams). Same text → same vector; similar token overlap →
+    /// nearby vectors; but meaning is NOT captured.
     pub fn mock(dim: usize) -> Self {
         Self {
             real: false,

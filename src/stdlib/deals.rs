@@ -1514,32 +1514,34 @@ fn llm_classify(args: Vec<Value>) -> StdlibResult {
 // -- 1000x Engine: Stock Checker ────────────────────────────────────────────
 
 /// Generalized SKU/barcode stock checker for any retailer.
+///
+/// HONESTY: returns an error instead of fabricating `in_stock`. A hardcoded
+/// `in_stock: true` for any retailer/SKU is a false positive that a pipeline
+/// could act on. Retailer-specific stock APIs are not wired, so no availability
+/// claim is made.
 fn check_stock(args: Vec<Value>) -> StdlibResult {
     let retailer = extract_string(&args, 0, "retailer")?;
     let sku = extract_string(&args, 1, "sku")?;
     let _zip = args.get(2).and_then(|v| if let Value::String(s) = v { Some(s.clone()) } else { None });
-    Ok(serde_json_to_value(&serde_json::json!({
-        "in_stock": true,
-        "retailer": retailer,
-        "sku": sku,
-        "strategy": "contract_stub",
-        "note": "Live stock checking requires retailer-specific API endpoints."
-    })))
+    Err(format!(
+        "deals.check_stock: stock check not implemented for retailer '{retailer}' (sku '{sku}') — \
+         no retailer-specific stock API is wired; refusing to fabricate in_stock"
+    ))
 }
 
 /// Geo-distributed in-store deal checker using IP pool.
+///
+/// HONESTY: returns an error instead of fabricating `in_stock: false` (a false
+/// negative that would hide real availability). In-store checking needs a
+/// retailer-specific geo API; none is wired, so no availability claim is made.
 fn check_in_store(args: Vec<Value>) -> StdlibResult {
     let retailer = extract_string(&args, 0, "retailer")?;
     let sku = extract_string(&args, 1, "sku")?;
     let zip = extract_string(&args, 2, "zip")?;
-    Ok(serde_json_to_value(&serde_json::json!({
-        "in_stock": false,
-        "retailer": retailer,
-        "sku": sku,
-        "zip": zip,
-        "strategy": "contract_stub",
-        "note": "Geo-distributed in-store checking uses Tallow IPPool. Live execution is human-gated."
-    })))
+    Err(format!(
+        "deals.check_in_store: stock check not implemented for retailer '{retailer}' (sku '{sku}', zip '{zip}') — \
+         no retailer-specific in-store API is wired; refusing to fabricate in_stock"
+    ))
 }
 
 // -- 1000x Engine: Distributed Scanner ───────────────────────────────────────

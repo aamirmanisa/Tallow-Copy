@@ -1,0 +1,48 @@
+name: NixReader Lighthouse CI — Performance & Quality Gate
+
+on:
+  pull_request:
+    branches: [main, master]
+    paths:
+      - 'nixreader/**'
+  push:
+    branches: [main, master]
+    paths:
+      - 'nixreader/**'
+
+jobs:
+  lighthouse:
+    name: Lighthouse budget gate (nixreader)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: nixreader
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: nixreader/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build static site
+        run: npm run build
+
+      # The extraction backend (FastAPI :8787) is only needed for /extract,
+      # /search, /img, /library. The LHCI budget audits the static shell,
+      # which serves from the preview server alone — start a stub 8787 so
+      # the island's idle fetches don't 502 in the headless run.
+      - name: Start backend stub
+        run: |
+          (python3 -m http.server 8787 --bind 127.0.0.1 >/dev/null 2>&1 &) || true
+          sleep 1
+
+      - name: Run Lighthouse CI (collect + assert)
+        run: npx lhci autorun
+
+      # Make this a required status check in branch-protection so a
+      # performance/quality regression blocks the merge.

@@ -62,6 +62,9 @@ pub struct AgentKey {
 pub struct SSHAgent {
     pub keys: Vec<AgentKey>,
     pub locked: bool,
+    /// Fingerprints whose `require_confirmation` keys have been explicitly
+    /// approved for this agent session (see `approve_key`).
+    pub approved_fingerprints: Vec<String>,
 }
 
 // ── SSHAgent Implementation ─────────────────────────────────────────────────
@@ -72,6 +75,7 @@ impl SSHAgent {
         Self {
             keys: Vec::new(),
             locked: false,
+            approved_fingerprints: Vec::new(),
         }
     }
 
@@ -129,8 +133,54 @@ impl SSHAgent {
         self.locked = false;
     }
 
+    /// Mark a `require_confirmation` key as approved for this agent session.
+    /// Without this, `sign_data` refuses to sign with confirmation-required keys.
+    pub fn approve_key(&mut self, fingerprint: &str) {
+        if !self.approved_fingerprints.iter().any(|f| f == fingerprint) {
+            self.approved_fingerprints.push(fingerprint.to_string());
+        }
+    }
+
+    /// Revoke a previously approved key (next `sign_data` requires re-approval).
+    pub fn revoke_approval(&mut self, fingerprint: &str) {
+        self.approved_fingerprints.retain(|f| f != fingerprint);
+    }
+
+    /// Enable or disable per-sign confirmation for a loaded key.
+    pub fn set_confirmation(&mut self, fingerprint: &str, require: bool) -> Result<(), String> {
+        let key = self
+            .keys
+            .iter_mut()
+            .find(|k| k.fingerprint == fingerprint)
+            .ok_or_else(|| format!("no key with fingerprint {fingerprint}"))?;
+        key.require_confirmation = require;
+        if !require {
+            self.revoke_approval(fingerprint);
+        }
+        Ok(())
+    }
+
+    /// Set (or clear, with `None`) the signing lifetime for a loaded key.
+    pub fn set_lifetime(&mut self, fingerprint: &str, lifetime_seconds: Option<u32>) -> Result<(), String> {
+        let key = self
+            .keys
+            .iter_mut()
+            .find(|k| k.fingerprint == fingerprint)
+            .ok_or_else(|| format!("no key with fingerprint {fingerprint}"))?;
+        key.lifetime_seconds = lifetime_seconds;
+        key.loaded_at = chrono::Utc::now().to_rfc3339(); // lifetime counts from now
+        Ok(())
+    }
+
     /// Sign data with a loaded key identified by fingerprint.
     /// Returns the raw signature bytes.
+    ///
+    /// ENFORCEMENT (previously stored-but-ignored):
+    ///   * If the key has `require_confirmation` set, signing is refused
+    ///     unless the key was explicitly approved via `approve_key` in this
+    ///     agent session.
+    ///   * If the key has a `lifetime_seconds`, signing is refused once the
+    ///     lifetime has elapsed since `loaded_at`.
     pub fn sign_data(&self, fingerprint: &str, data: &[u8]) -> Result<Vec<u8>, String> {
         if self.locked {
             return Err("agent is locked".into());
@@ -138,6 +188,26 @@ impl SSHAgent {
         let key = self
             .find_key(fingerprint)
             .ok_or_else(|| format!("no key with fingerprint {fingerprint}"))?;
+
+        // Enforce require_confirmation: no signing without explicit approval.
+        if key.require_confirmation && !self.approved_fingerprints.iter().any(|f| f == fingerprint) {
+            return Err(format!(
+                "key {fingerprint} requires confirmation — call approve_key() before signing"
+            ));
+        }
+
+        // Enforce lifetime: refuse to sign with an expired key.
+        if let Some(lifetime) = key.lifetime_seconds {
+            if let Ok(loaded) = chrono::DateTime::parse_from_rfc3339(&key.loaded_at) {
+                let expiry = loaded + chrono::Duration::seconds(lifetime as i64);
+                if chrono::Utc::now() > expiry {
+                    return Err(format!(
+                        "key {fingerprint} has expired (lifetime {lifetime}s elapsed since {} — revoke and re-add the key to reset)",
+                        key.loaded_at
+                    ));
+                }
+            }
+        }
 
         match key.key_type.as_str() {
             "ssh-ed25519" | "ed25519" => {
@@ -404,5 +474,79 @@ mod tests {
             parts[1],
         );
         assert!(decoded.is_ok());
+    }
+
+    /// require_confirmation keys refuse to sign until explicitly approved.
+    #[test]
+    fn test_confirmation_required_enforced() {
+        let kd = generate_ed25519_keypair().unwrap();
+        let entry = VaultEntry::new_ssh_key(
+            "confirm-test",
+            &kd.private_key,
+            &kd.public_key,
+            &kd.fingerprint,
+            &kd.key_type,
+        );
+        let mut agent = SSHAgent::load_from_vault(&[entry]);
+        agent.set_confirmation(&kd.fingerprint, true).unwrap();
+
+        // Without approval -> refusal (previously this signed silently)
+        let err = agent.sign_data(&kd.fingerprint, b"data").unwrap_err();
+        assert!(
+            err.contains("confirmation"),
+            "error should mention confirmation: {err}"
+        );
+
+        // After approval -> signing works
+        agent.approve_key(&kd.fingerprint);
+        assert!(agent.sign_data(&kd.fingerprint, b"data").is_ok());
+
+        // Revoking approval blocks again
+        agent.revoke_approval(&kd.fingerprint);
+        let err = agent.sign_data(&kd.fingerprint, b"data").unwrap_err();
+        assert!(err.contains("confirmation"));
+    }
+
+    /// lifetime_seconds keys refuse to sign after the lifetime elapses.
+    #[test]
+    fn test_lifetime_expiry_enforced() {
+        let kd = generate_ed25519_keypair().unwrap();
+        let entry = VaultEntry::new_ssh_key(
+            "lifetime-test",
+            &kd.private_key,
+            &kd.public_key,
+            &kd.fingerprint,
+            &kd.key_type,
+        );
+        let mut agent = SSHAgent::load_from_vault(&[entry]);
+        agent.set_lifetime(&kd.fingerprint, Some(3600)).unwrap();
+
+        // Fresh key signs fine
+        assert!(agent.sign_data(&kd.fingerprint, b"data").is_ok());
+
+        // Backdate loaded_at to force expiry -> signing must refuse
+        let key = agent
+            .keys
+            .iter_mut()
+            .find(|k| k.fingerprint == kd.fingerprint)
+            .unwrap();
+        key.loaded_at = "2020-01-01T00:00:00Z".to_string();
+        let err = agent.sign_data(&kd.fingerprint, b"data").unwrap_err();
+        assert!(err.contains("expired"), "error should mention expired: {err}");
+    }
+
+    /// Keys without confirmation or lifetime keep signing (unchanged behavior).
+    #[test]
+    fn test_no_confirmation_no_lifetime_still_signs() {
+        let kd = generate_ed25519_keypair().unwrap();
+        let entry = VaultEntry::new_ssh_key(
+            "plain-test",
+            &kd.private_key,
+            &kd.public_key,
+            &kd.fingerprint,
+            &kd.key_type,
+        );
+        let agent = SSHAgent::load_from_vault(&[entry]);
+        assert!(agent.sign_data(&kd.fingerprint, b"data").is_ok());
     }
 }

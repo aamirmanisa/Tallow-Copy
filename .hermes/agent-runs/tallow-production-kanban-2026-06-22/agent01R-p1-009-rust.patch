@@ -1,0 +1,485 @@
+--- a/src/request_plan.rs
++++ b/src/request_plan.rs
+@@ -10,7 +10,7 @@
+ use std::sync::LazyLock;
+ use std::time::{Duration, Instant};
+ 
+-use serde_json::{Value, json};
++use serde_json::{json, Value};
+ use sha2::{Digest, Sha256};
+ use url::Url;
+ 
+@@ -27,6 +27,7 @@
+ pub const SUPPORTED_METHODS: &[&str] = &["GET", "POST"];
+ pub const NATIVE_LIVE_SUPPORTED_METHODS: &[&str] = &["GET"];
+ pub const RETRYABLE_ERROR_KINDS: &[&str] = &["http_5xx", "rate_limited", "timeout", "transport"];
++pub const LOCAL_VAULT_PROVIDER_IDS: &[&str] = &["local", "fake"];
+ 
+ #[derive(Clone, Copy, Debug)]
+ pub struct ExecutionOptions {
+@@ -326,6 +327,7 @@
+     status: &str,
+     executed_url: Value,
+     blocked_reasons: Vec<Value>,
++    vault_reference: Value,
+ ) -> Value {
+     let target_id = request
+         .get("target_id")
+@@ -352,6 +354,8 @@
+         "content_type": Value::Null,
+         "is_graphql": !graphql.is_null(),
+         "graphql": graphql,
++        "auth_ref_present": !vault_reference.is_null(),
++        "vault_reference": vault_reference,
+         "error_kind": if blocked_reasons.is_empty() { "none" } else { "validation" },
+         "error_message": if blocked_reasons.is_empty() {
+             Value::Null
+@@ -385,7 +389,12 @@
+         .unwrap_or_default()
+ }
+ 
+-fn live_request_row(request: &Value, index: usize, outcome: HttpExecutionOutcome) -> Value {
++fn live_request_row(
++    request: &Value,
++    index: usize,
++    outcome: HttpExecutionOutcome,
++    vault_reference: Value,
++) -> Value {
+     let target_id = request
+         .get("target_id")
+         .and_then(Value::as_str)
+@@ -416,6 +425,8 @@
+         "content_type": header_value(&outcome.headers, "content-type"),
+         "is_graphql": !graphql.is_null(),
+         "graphql": graphql,
++        "auth_ref_present": !vault_reference.is_null(),
++        "vault_reference": vault_reference,
+         "error_kind": outcome.error_kind,
+         "error_message": outcome.error_message,
+         "retryable": outcome.retryable,
+@@ -805,6 +816,155 @@
+         || lowered.contains("secret://")
+ }
+ 
++fn vault_provider_id(auth_ref: &str) -> (String, String) {
++    let trimmed = auth_ref.trim();
++    if let Some((scheme, rest)) = trimmed.split_once("://") {
++        let scheme = scheme.to_ascii_lowercase();
++        if scheme == "vault" {
++            let provider = rest
++                .split(['/', '?', '#'])
++                .next()
++                .filter(|value| !value.is_empty())
++                .unwrap_or("unknown")
++                .to_ascii_lowercase();
++            return (scheme, provider);
++        }
++        return (scheme.clone(), scheme);
++    }
++    if let Some((scheme, _rest)) = trimmed.split_once(':') {
++        let valid_scheme = !scheme.is_empty()
++            && scheme
++                .chars()
++                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '-' | '.'));
++        if valid_scheme {
++            let scheme = scheme.to_ascii_lowercase();
++            if scheme == "vault" {
++                return (scheme, "unknown".to_string());
++            }
++            return (scheme.clone(), scheme);
++        }
++    }
++    ("inline".to_string(), "inline".to_string())
++}
++
++fn classify_vault_reference(
++    auth_ref: Option<&Value>,
++    reasons: &mut Vec<Value>,
++    index: usize,
++    target_id: &str,
++) -> Option<Value> {
++    let auth_ref = auth_ref?;
++    let Some(raw_auth_ref) = auth_ref.as_str().filter(|value| !value.trim().is_empty()) else {
++        reasons.push(unsupported_reason(
++            index,
++            target_id,
++            "auth_ref",
++            Value::String("<redacted>".to_string()),
++            "auth_ref must be a non-empty vault/local/fake reference, not inline secret material",
++            "inline_auth_ref",
++        ));
++        let hash_input = serde_json::to_string(auth_ref).unwrap_or_default();
++        return Some(json!({
++            "index": index,
++            "target_id": target_id,
++            "scheme": "inline",
++            "provider_id": "inline",
++            "reference_hash": sha256_hex(hash_input.as_bytes()),
++            "status": "inline_auth_ref_rejected",
++            "resolution_status": "inline_auth_ref_rejected",
++            "secret_material_resolved": false,
++            "secret_material_serialized": false,
++            "auth_ref_serialized": false,
++            "real_vault_contacted": false,
++        }));
++    };
++
++    let (scheme, provider_id) = vault_provider_id(raw_auth_ref);
++    let status = if LOCAL_VAULT_PROVIDER_IDS.contains(&provider_id.as_str())
++        && matches!(scheme.as_str(), "vault" | "local" | "fake")
++    {
++        "accepted_local_reference"
++    } else if scheme == "inline" {
++        reasons.push(unsupported_reason(
++            index,
++            target_id,
++            "auth_ref",
++            Value::String("<redacted>".to_string()),
++            "auth_ref must be a vault/local/fake reference, not inline secret material",
++            "inline_auth_ref",
++        ));
++        "inline_auth_ref_rejected"
++    } else {
++        reasons.push(unsupported_reason(
++            index,
++            target_id,
++            "auth_ref",
++            Value::String("<redacted>".to_string()),
++            "real or unsupported vault providers are fail-closed in the native runner; configure an approved provider before live credential resolution",
++            "unsupported_vault_provider",
++        ));
++        "unsupported_provider_fail_closed"
++    };
++
++    Some(json!({
++        "index": index,
++        "target_id": target_id,
++        "scheme": scheme,
++        "provider_id": provider_id,
++        "reference_hash": sha256_hex(raw_auth_ref.as_bytes()),
++        "status": status,
++        "resolution_status": status,
++        "secret_material_resolved": false,
++        "secret_material_serialized": false,
++        "auth_ref_serialized": false,
++        "real_vault_contacted": false,
++    }))
++}
++
++fn classify_vault_references(requests: &[Value]) -> (Vec<Value>, Vec<Value>) {
++    let mut references = Vec::new();
++    let mut reasons = Vec::new();
++    for (index, request) in requests.iter().enumerate() {
++        let target_id = request
++            .get("target_id")
++            .and_then(Value::as_str)
++            .unwrap_or("<unknown>");
++        if let Some(reference) =
++            classify_vault_reference(request.get("auth_ref"), &mut reasons, index, target_id)
++        {
++            references.push(reference);
++        }
++    }
++    (references, reasons)
++}
++
++fn vault_reference_for_index(vault_references: &[Value], index: usize) -> Value {
++    vault_references
++        .iter()
++        .find(|reference| reason_index(reference) == Some(index))
++        .cloned()
++        .unwrap_or(Value::Null)
++}
++
++fn vault_resolution_report(vault_references: &[Value], generated_at: &str) -> Value {
++    json!({
++        "schema_version": "tallow.vault_resolution_report.v1",
++        "generated_at_utc": generated_at,
++        "resolver": "fake_local_reference_only",
++        "references_total": vault_references.len(),
++        "references": vault_references,
++        "no_secret_material_resolved": true,
++        "secret_material_serialized": false,
++        "auth_ref_serialized": false,
++        "real_vault_contacted": false,
++        "non_claims": {
++            "no_real_vault_configuration": true,
++            "no_real_secret_material": true,
++            "no_live_secret_resolution": true,
++        },
++    })
++}
++
+ fn native_live_method_reasons(requests: &[Value]) -> Vec<Value> {
+     let mut reasons = Vec::new();
+     for (index, request) in requests.iter().enumerate() {
+@@ -989,16 +1149,6 @@
+             .get("target_id")
+             .and_then(Value::as_str)
+             .unwrap_or("<unknown>");
+-        if request.get("auth_ref").is_some() {
+-            reasons.push(unsupported_reason(
+-                index,
+-                target_id,
+-                "auth_ref",
+-                Value::String("<redacted>".to_string()),
+-                "live execution refuses unresolved auth_ref until a vault gate passes",
+-                "live_unresolved_auth_ref",
+-            ));
+-        }
+         if let Some(headers) = request.get("headers").and_then(Value::as_object) {
+             for (key, value) in headers {
+                 if value.as_str().is_some_and(value_looks_unresolved_secret) {
+@@ -1620,6 +1770,8 @@
+     let raw = std::fs::read_to_string(plan_path)?;
+     let plan: Value = serde_json::from_str(&raw)?;
+     let (requests, mut reasons) = validate_request_plan_shape(&plan);
++    let (vault_references, vault_reasons) = classify_vault_references(&requests);
++    reasons.extend(vault_reasons);
+     reasons.extend(supported_method_reasons(&requests));
+     reasons.extend(browser_fallback_reasons(&requests));
+     if matches!(network_scope, "live-preflight" | "live") {
+@@ -1671,7 +1823,14 @@
+             .iter()
+             .enumerate()
+             .zip(outcomes.iter())
+-            .map(|((index, request), outcome)| live_request_row(request, index, outcome.clone()))
++            .map(|((index, request), outcome)| {
++                live_request_row(
++                    request,
++                    index,
++                    outcome.clone(),
++                    vault_reference_for_index(&vault_references, index),
++                )
++            })
+             .collect();
+         write_native_live_artifacts(
+             output_dir,
+@@ -1715,6 +1874,7 @@
+                 "total": requests.len(),
+             },
+             "unsupported_reasons": [],
++            "vault_resolution": vault_resolution_report(&vault_references, &generated_at),
+             "non_claims": non_claims(network_scope, approve_live),
+             "requests": rows,
+         });
+@@ -1760,6 +1920,7 @@
+             status,
+             executed_url,
+             row_reasons,
++            vault_reference_for_index(&vault_references, index),
+         ));
+     }
+ 
+@@ -1792,6 +1953,7 @@
+             "total": requests.len(),
+         },
+         "unsupported_reasons": reasons,
++        "vault_resolution": vault_resolution_report(&vault_references, &generated_at),
+         "non_claims": non_claims(network_scope, approve_live),
+         "requests": rows,
+     });
+--- a/tests/request_plan_cli.rs
++++ b/tests/request_plan_cli.rs
+@@ -1,4 +1,4 @@
+-use serde_json::{Value, json};
++use serde_json::{json, Value};
+ use sha2::{Digest, Sha256};
+ use std::io::{self, Read, Write};
+ use std::net::TcpListener;
+@@ -46,6 +46,12 @@
+     plan
+ }
+ 
++fn minimal_plan_with_auth_ref(url: String, auth_ref: &str) -> Value {
++    let mut plan = minimal_plan(url);
++    plan["requests"][0]["auth_ref"] = Value::String(auth_ref.to_string());
++    plan
++}
++
+ fn minimal_plan_with_browser_fallback(url: String, mode: &str) -> Value {
+     let mut plan = minimal_plan(url);
+     plan["requests"][0]["browser_fallback"] = json!({
+@@ -564,6 +570,182 @@
+         Err(err) => panic!("unexpected listener error: {err}"),
+     }
+ }
++
++#[test]
++fn run_plan_live_preflight_accepts_fake_local_auth_ref_as_redacted_metadata() {
++    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback listener");
++    listener
++        .set_nonblocking(true)
++        .expect("set listener nonblocking");
++    let url = format!(
++        "http://127.0.0.1:{}/status",
++        listener.local_addr().unwrap().port()
++    );
++    let raw_auth_ref = "vault://local/p1-009-demo-reference";
++    let temp = tempfile::tempdir().expect("tempdir");
++    let plan_path = temp
++        .path()
++        .join("live-preflight-local-vault.request-plan.v1.json");
++    let manifest_path = temp.path().join("source.target-manifest.v2.json");
++    let output_dir = temp.path().join("run-artifacts");
++    std::fs::write(
++        &manifest_path,
++        serde_json::to_string_pretty(&policy_manifest(&url, vec![])).unwrap(),
++    )
++    .expect("write source manifest");
++    let plan = attach_source_manifest(
++        minimal_plan_with_auth_ref(url, raw_auth_ref),
++        &manifest_path,
++    );
++    std::fs::write(&plan_path, serde_json::to_string_pretty(&plan).unwrap()).expect("write plan");
++
++    let output = Command::new(env!("CARGO_BIN_EXE_tallow"))
++        .args([
++            "run-plan",
++            "--plan",
++            plan_path.to_str().unwrap(),
++            "--output-dir",
++            output_dir.to_str().unwrap(),
++            "--network-scope",
++            "live-preflight",
++        ])
++        .output()
++        .expect("run tallow run-plan");
++
++    assert!(
++        output.status.success(),
++        "status={:?}\nstdout={}\nstderr={}",
++        output.status.code(),
++        String::from_utf8_lossy(&output.stdout),
++        String::from_utf8_lossy(&output.stderr)
++    );
++    let report_text = String::from_utf8_lossy(&output.stdout);
++    assert!(
++        !report_text.contains(raw_auth_ref),
++        "raw auth_ref must not be serialized"
++    );
++    let report: Value = serde_json::from_slice(&output.stdout).expect("stdout is JSON report");
++    assert_eq!(report["passed"], true);
++    assert_eq!(report["summary"]["executed"], 0);
++    assert_eq!(report["vault_resolution"]["references_total"], 1);
++    assert_eq!(
++        report["vault_resolution"]["secret_material_serialized"],
++        false
++    );
++    assert_eq!(report["vault_resolution"]["auth_ref_serialized"], false);
++    assert_eq!(report["vault_resolution"]["real_vault_contacted"], false);
++    let reference = &report["vault_resolution"]["references"][0];
++    assert_eq!(reference["provider_id"], "local");
++    assert_eq!(reference["resolution_status"], "accepted_local_reference");
++    assert_eq!(
++        reference["reference_hash"],
++        sha256_hex(raw_auth_ref.as_bytes())
++    );
++    assert_eq!(reference["secret_material_serialized"], false);
++    assert_eq!(reference["auth_ref_serialized"], false);
++    assert_eq!(reference["real_vault_contacted"], false);
++    assert_eq!(report["requests"][0]["auth_ref_present"], true);
++    assert_eq!(
++        report["requests"][0]["vault_reference"]["reference_hash"],
++        sha256_hex(raw_auth_ref.as_bytes())
++    );
++    match listener.accept() {
++        Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
++        Ok((_, addr)) => {
++            panic!("live-preflight local auth_ref unexpectedly opened connection from {addr}")
++        }
++        Err(err) => panic!("unexpected listener error: {err}"),
++    }
++}
++
++#[test]
++fn run_plan_live_approved_blocks_real_vault_auth_ref_before_network_without_raw_ref() {
++    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback listener");
++    listener
++        .set_nonblocking(true)
++        .expect("set listener nonblocking");
++    let url = format!(
++        "http://127.0.0.1:{}/status",
++        listener.local_addr().unwrap().port()
++    );
++    let raw_auth_ref = "vault://aws-sm/prod/p1-009-canary-reference";
++    let temp = tempfile::tempdir().expect("tempdir");
++    let plan_path = temp.path().join("live-real-vault.request-plan.v1.json");
++    let manifest_path = temp.path().join("source.target-manifest.v2.json");
++    let output_dir = temp.path().join("run-artifacts");
++    std::fs::write(
++        &manifest_path,
++        serde_json::to_string_pretty(&policy_manifest(&url, vec![])).unwrap(),
++    )
++    .expect("write source manifest");
++    let plan = attach_source_manifest(
++        minimal_plan_with_auth_ref(url, raw_auth_ref),
++        &manifest_path,
++    );
++    std::fs::write(&plan_path, serde_json::to_string_pretty(&plan).unwrap()).expect("write plan");
++
++    let output = Command::new(env!("CARGO_BIN_EXE_tallow"))
++        .args([
++            "run-plan",
++            "--plan",
++            plan_path.to_str().unwrap(),
++            "--output-dir",
++            output_dir.to_str().unwrap(),
++            "--network-scope",
++            "live",
++            "--approve-live",
++        ])
++        .output()
++        .expect("run tallow run-plan");
++
++    assert_eq!(
++        output.status.code(),
++        Some(2),
++        "stdout={}\nstderr={}",
++        String::from_utf8_lossy(&output.stdout),
++        String::from_utf8_lossy(&output.stderr)
++    );
++    let report_text = String::from_utf8_lossy(&output.stdout);
++    assert!(
++        !report_text.contains(raw_auth_ref),
++        "raw auth_ref must not be serialized"
++    );
++    let report: Value = serde_json::from_slice(&output.stdout).expect("stdout is JSON report");
++    assert_eq!(report["passed"], false);
++    assert_eq!(report["summary"]["executed"], 0);
++    assert_eq!(report["requests"][0]["status"], "blocked");
++    let reason_codes: Vec<&str> = report["requests"][0]["blocked_reasons"]
++        .as_array()
++        .expect("blocked reasons")
++        .iter()
++        .filter_map(|reason| reason["code"].as_str())
++        .collect();
++    assert!(reason_codes.contains(&"unsupported_vault_provider"));
++    assert_eq!(
++        report["vault_resolution"]["secret_material_serialized"],
++        false
++    );
++    assert_eq!(report["vault_resolution"]["auth_ref_serialized"], false);
++    assert_eq!(report["vault_resolution"]["real_vault_contacted"], false);
++    let reference = &report["vault_resolution"]["references"][0];
++    assert_eq!(reference["provider_id"], "aws-sm");
++    assert_eq!(
++        reference["resolution_status"],
++        "unsupported_provider_fail_closed"
++    );
++    assert_eq!(
++        reference["reference_hash"],
++        sha256_hex(raw_auth_ref.as_bytes())
++    );
++    assert_eq!(reference["secret_material_serialized"], false);
++    assert_eq!(reference["auth_ref_serialized"], false);
++    assert_eq!(reference["real_vault_contacted"], false);
++    match listener.accept() {
++        Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
++        Ok((_, addr)) => panic!("real vault auth_ref unexpectedly opened connection from {addr}"),
++        Err(err) => panic!("unexpected listener error: {err}"),
++    }
++}
+ 
+ #[test]
+ fn run_plan_live_preflight_blocks_reasoned_browser_fallback_without_network() {

@@ -53,16 +53,29 @@ pub fn classify_error_kind(http_status: Option<u16>, transport_error: bool, body
 }
 
 pub fn execute_get(url: &str, options: ExecutionOptions) -> HttpExecutionOutcome {
+    let start = std::time::Instant::now();
     match ureq::get(url).call()
     {
         Ok(resp) => {
             let status = Some(resp.status().as_u16());
+            // Capture response headers BEFORE consuming the body.
+            let headers: Vec<(String, String)> = resp
+                .headers()
+                .iter()
+                .map(|(name, value)| {
+                    (
+                        name.as_str().to_string(),
+                        value.to_str().unwrap_or("").to_string(),
+                    )
+                })
+                .collect();
+            let elapsed_ms = start.elapsed().as_millis() as u64;
             let body = match resp.into_body().read_to_vec() {
                 Ok(b) if b.len() <= options.max_response_bytes => b,
                 Ok(_) => {
                     return HttpExecutionOutcome {
                         http_status: status, body: vec![], url: url.to_string(),
-                        headers: vec![], duration_ms: 0, truncated: true,
+                        headers, duration_ms: elapsed_ms, truncated: true,
                         error_kind: "body_too_large".into(), error_message: "Response exceeds max size".into(),
                         retryable: false, success: false,
                     };
@@ -70,7 +83,7 @@ pub fn execute_get(url: &str, options: ExecutionOptions) -> HttpExecutionOutcome
                 Err(e) => {
                     return HttpExecutionOutcome {
                         http_status: status, body: vec![], url: url.to_string(),
-                        headers: vec![], duration_ms: 0, truncated: false,
+                        headers, duration_ms: elapsed_ms, truncated: false,
                         error_kind: classify_error_kind(status, false, false),
                         error_message: format!("{e}"), retryable: true, success: false,
                     };
@@ -80,7 +93,7 @@ pub fn execute_get(url: &str, options: ExecutionOptions) -> HttpExecutionOutcome
             let retryable = error_kind == "rate_limited" || error_kind == "http_5xx";
             HttpExecutionOutcome {
                 http_status: status, body, url: url.to_string(),
-                headers: vec![], duration_ms: 0, truncated: false,
+                headers, duration_ms: elapsed_ms, truncated: false,
                 error_kind, error_message: String::new(),
                 retryable,
                 success: matches!(status, Some(s) if (s as u32) < 400),
@@ -88,7 +101,7 @@ pub fn execute_get(url: &str, options: ExecutionOptions) -> HttpExecutionOutcome
         }
         Err(e) => HttpExecutionOutcome {
             http_status: None, body: vec![], url: url.to_string(),
-            headers: vec![], duration_ms: 0, truncated: false,
+            headers: vec![], duration_ms: start.elapsed().as_millis() as u64, truncated: false,
             error_kind: classify_error_kind(None, true, false),
             error_message: format!("{e}"), retryable: true, success: false,
         },

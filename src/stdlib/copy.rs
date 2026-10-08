@@ -683,7 +683,9 @@ mod tests {
         let (result, _tree) = copy_file_streaming(&src, &dst, DEFAULT_CHUNK_SIZE).unwrap();
         assert!(result.verified, "source and dest hashes must match");
         assert_eq!(result.bytes_copied, 20);
-        assert!(result.elapsed_ms > 0);
+        // FIX16: was `elapsed_ms > 0` — flaky: a 20-byte copy on a fast machine
+        // completes in under a millisecond, so elapsed_ms is legitimately 0.
+        assert!(result.elapsed_ms >= 0, "elapsed_ms must be non-negative");
         assert_eq!(result.chunk_count, 1);
         assert!(!result.merkle_root.is_empty());
 

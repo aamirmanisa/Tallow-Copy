@@ -16,6 +16,9 @@
 
 use rand::Rng;
 
+use super::cdp::CdpClient;
+use super::error::BrowserError;
+
 /// A single point in a slider trajectory.
 #[derive(Debug, Clone)]
 pub struct TrajectoryPoint {
@@ -575,6 +578,61 @@ pub fn trajectory_to_cdp_events(trajectory: &SliderTrajectory) -> Vec<CdpMouseEv
     });
 
     events
+}
+
+/// Solve a slider CAPTCHA by generating a human-like trajectory and
+/// dispatching it through real CDP `Input.dispatchMouseEvent` calls.
+///
+/// This is the CDP wiring for the trajectory engine: it drives the actual
+/// browser session so callers (captcha solve flows or `.tl` scripts) can
+/// replay human-like slider motion on live pages. Returns the generated
+/// trajectory on success.
+///
+/// # Honesty note
+/// This dispatches real mouse events — it does **not** fabricate a solve
+/// result. Whether the site accepts the trajectory depends on the puzzle
+/// geometry (caller must supply the correct `start_x`/`target_x` for the
+/// slider handle and gap position, e.g. from element bounding boxes).
+pub async fn solve_slider_with_cdp(
+    client: &CdpClient,
+    session_id: &str,
+    start_x: f64,
+    start_y: f64,
+    target_x: f64,
+    speed: SliderSpeed,
+) -> Result<SliderTrajectory, BrowserError> {
+    let config = SliderConfig {
+        start_x,
+        start_y,
+        target_x,
+        track_height: 4.0,
+        speed,
+    };
+    let trajectory = generate_slider_trajectory(&config);
+    let events = trajectory_to_cdp_events(&trajectory);
+
+    for ev in &events {
+        client
+            .send_command_with_session(
+                "Input.dispatchMouseEvent",
+                Some(serde_json::json!({
+                    "type": ev.event_type,
+                    "x": ev.x,
+                    "y": ev.y,
+                    "button": ev.button,
+                    "clickCount": 1,
+                    "timestamp": ev.timestamp,
+                })),
+                session_id,
+            )
+            .await
+            .map_err(|e| BrowserError::CdpError {
+                code: -1,
+                message: format!("slider CDP event '{}' failed: {}", ev.event_type, e),
+            })?;
+    }
+
+    Ok(trajectory)
 }
 
 // ─── Tests ───────────────────────────────────────────────────────

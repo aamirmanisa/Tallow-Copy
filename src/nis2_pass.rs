@@ -2,9 +2,8 @@
 //!
 //! Scans crypto function calls and maps algorithms to BSI TR-02102 recommendation status.
 //! - E2000: forbidden algorithm (e.g. MD5)
-//! - E2001: key size below BSI minimum
+//! - E2001: key size below BSI minimum (name carries explicit sub-min key bits)
 //! - W2000: deprecated algorithm with recommended replacement
-//! - W2001: no crypto policy in tallow.toml (reserved)
 //! - W2002: classical algorithm used where PQC alternative exists
 
 use crate::ast::*;
@@ -282,6 +281,13 @@ pub static BSI_TR_02102_TABLE: &[AlgorithmPolicy] = &[
         note: "RSA-2048: acceptable until 2028 per BSI, transition to PQC recommended",
         recommended_replacement: Some("ml_kem_768"),
     },
+    AlgorithmPolicy {
+        name: "rsa_1024",
+        status: BsiStatus::Deprecated,
+        min_key_bits: Some(2048),
+        note: "RSA-1024: below BSI TR-02102 minimum key size, must be migrated",
+        recommended_replacement: Some("ml_kem_768"),
+    },
 
     // ─── Forbidden algorithms (error) ──────────────────────────────────────
     AlgorithmPolicy {
@@ -296,6 +302,40 @@ pub static BSI_TR_02102_TABLE: &[AlgorithmPolicy] = &[
 /// Look up an algorithm in the BSI TR-02102 table by name.
 pub fn lookup_bsi_policy(algo_name: &str) -> Option<&'static AlgorithmPolicy> {
     BSI_TR_02102_TABLE.iter().find(|p| p.name == algo_name)
+}
+
+/// Extract the nominal key size (in bits) from an algorithm name, when the
+/// name carries one. Returns `None` when the name does not encode a key size
+/// (e.g. `blake3`, `aes_kw`, `siphash`) or when the embedded number is not a
+/// key size (e.g. the `20` in `chacha20` is a family name, not key bits).
+fn extract_key_bits(algo: &str) -> Option<u32> {
+    let n = algo.to_lowercase();
+    // Fixed-key-size families: the first numeric token is the key size.
+    if n.starts_with("aes_") || n.starts_with("rsa_") {
+        return n
+            .split(['_', '-'])
+            .find_map(|t| t.parse::<u32>().ok());
+    }
+    // AEGIS names may carry a trailing 'l' (aegis_128l → 128).
+    if n.starts_with("aegis_") {
+        return n
+            .split(['_', '-'])
+            .find_map(|t| t.trim_end_matches('l').parse::<u32>().ok());
+    }
+    // ECDSA curves: ecdsa_p256 → 256.
+    if n.starts_with("ecdsa_p") {
+        return n
+            .split(['_', '-'])
+            .find_map(|t| t.trim_start_matches('p').parse::<u32>().ok());
+    }
+    // Curve names where the embedded number is the curve size, not the key
+    // size: Ed25519/X25519 keys are 256 bits (32 bytes).
+    match n.as_str() {
+        "ed25519" | "x25519" => Some(256),
+        // ChaCha20 family: the '20' is a family/round name; keys are 256 bits.
+        "chacha20" | "chacha20_poly" | "xchacha20" | "xchacha20_poly" => Some(256),
+        _ => None,
+    }
 }
 
 // ── Crypto method names we scan for ────────────────────────────────────────
@@ -635,6 +675,31 @@ impl<'a> Nis2Pass<'a> {
                         }
                     }
                 }
+
+                // E2001: key size below the BSI TR-02102 minimum. Only applies
+                // when the algorithm name carries an explicit key size that we
+                // can compare against `min_key_bits` (e.g. rsa_1024 → 1024
+                // bits vs a 2048-bit minimum).
+                if let Some(min_bits) = policy.min_key_bits {
+                    if let Some(key_bits) = extract_key_bits(&algo) {
+                        if key_bits < min_bits {
+                            self.diags.push(
+                                Diagnostic::error(
+                                    "E2001",
+                                    format!(
+                                        "NIS2: key size {key_bits} bits for `{algo}` is below the BSI TR-02102 minimum of {min_bits} bits"
+                                    ),
+                                    span,
+                                )
+                                .with_help(format!(
+                                    "BSI TR-02102-1 requires at least {min_bits}-bit keys for \
+                                     `{algo}`. Migrate to a larger key or a PQC algorithm \
+                                     (e.g. `ml_kem_768`)."
+                                )),
+                            );
+                        }
+                    }
+                }
             }
             None => {
                 // Unknown algorithm — not in BSI table, no diagnostic
@@ -833,6 +898,74 @@ fn old_encrypt(data: String) -> String {
             .filter(|d| d.code == "W2000")
             .collect();
         assert_eq!(w2000.len(), 1, "3DES should produce W2000 deprecated warning");
+    }
+
+    // Additional: E2001 for key size below minimum (RSA-1024 vs 2048-bit min)
+    #[test]
+    fn test_e2001_key_size_below_minimum() {
+        let src = r#"
+fn old_encrypt(data: String) -> String {
+    let enc = data.encrypt(algo: .rsa_1024)
+    enc
+}
+"#;
+        let diags = parse_and_check(src);
+        let e2001: Vec<_> = diags
+            .items
+            .iter()
+            .filter(|d| d.code == "E2001")
+            .collect();
+        assert_eq!(
+            e2001.len(),
+            1,
+            "rsa_1024 should produce E2001 (1024 < 2048 BSI minimum), got: {:?}",
+            diags.items
+        );
+        assert!(
+            e2001[0].msg.contains("1024") && e2001[0].msg.contains("2048"),
+            "E2001 should name both key sizes, got: {}",
+            e2001[0].msg
+        );
+    }
+
+    #[test]
+    fn test_no_e2001_when_key_size_meets_minimum() {
+        let src = r#"
+fn good_encrypt(data: String) -> String {
+    let enc = data.encrypt(algo: .rsa_2048)
+    enc
+}
+"#;
+        let diags = parse_and_check(src);
+        let e2001: Vec<_> = diags
+            .items
+            .iter()
+            .filter(|d| d.code == "E2001")
+            .collect();
+        assert!(
+            e2001.is_empty(),
+            "rsa_2048 meets the 2048-bit minimum — no E2001 expected, got: {:?}",
+            diags.items
+        );
+    }
+
+    #[test]
+    fn test_extract_key_bits_helpers() {
+        assert_eq!(extract_key_bits("aes_128_gcm"), Some(128));
+        assert_eq!(extract_key_bits("aes_256_gcm"), Some(256));
+        assert_eq!(extract_key_bits("rsa_2048"), Some(2048));
+        assert_eq!(extract_key_bits("rsa_1024"), Some(1024));
+        assert_eq!(extract_key_bits("aegis_128l"), Some(128));
+        assert_eq!(extract_key_bits("aegis_256"), Some(256));
+        assert_eq!(extract_key_bits("ecdsa_p256"), Some(256));
+        assert_eq!(extract_key_bits("ed25519"), Some(256));
+        assert_eq!(extract_key_bits("x25519"), Some(256));
+        assert_eq!(extract_key_bits("chacha20_poly"), Some(256));
+        // Names without an extractable key size
+        assert_eq!(extract_key_bits("blake3"), None);
+        assert_eq!(extract_key_bits("aes_kw"), None);
+        assert_eq!(extract_key_bits("siphash"), None);
+        assert_eq!(extract_key_bits("ml_kem_768"), None);
     }
 
     // Additional: Multiple algorithms in one function

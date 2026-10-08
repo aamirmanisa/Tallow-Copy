@@ -29,6 +29,12 @@ pub struct Parser {
     /// When true, the parser collects errors and continues instead of
     /// returning on the first failure.
     recover_mode: bool,
+    /// Non-zero while parsing a construct whose own `{` follows the expression
+    /// being parsed (currently a `match` subject). Suppresses the trailing
+    /// closure/block reading of `expr.field { ... }`, so that
+    /// `match self.status { Completed -> ... }` is not parsed as a call to
+    /// `self.status { Completed -> ... }`.
+    no_trailing_block: usize,
 }
 
 impl Parser {
@@ -38,6 +44,7 @@ impl Parser {
             pos: 0,
             errors: Vec::new(),
             recover_mode: false,
+            no_trailing_block: 0,
         }
     }
 
@@ -83,6 +90,10 @@ impl Parser {
         let mut items = Vec::new();
 
         while !self.at_eof() {
+            // `module a.b` file-header directive (stdlib declaration surfaces).
+            if self.eat_module_directive() {
+                continue;
+            }
             if self.recover_mode {
                 match self.parse_item() {
                     Ok(item) => items.push(item),
@@ -142,6 +153,17 @@ impl Parser {
         // Collect annotations
         let annotations = self.parse_annotations()?;
         let is_async = self.eat(TokenKind::Async);
+
+        // `native fn` / `method` declarations (stdlib declaration surfaces).
+        // Both markers are consumed by parse_fn_decl, so route to its arm.
+        if (matches!(self.peek_kind(), TokenKind::Ident(n) if n == "native")
+            && matches!(self.peek_kind_ahead(1), Some(TokenKind::Fn)))
+            || (matches!(self.peek_kind(), TokenKind::Ident(n) if n == "method")
+                && matches!(self.peek_kind_ahead(1), Some(TokenKind::Ident(_))))
+        {
+            let f = self.parse_fn_decl(annotations, is_async)?;
+            return Ok(Item::Fn(f));
+        }
 
         match self.peek_kind() {
             TokenKind::Fn => {
@@ -447,8 +469,30 @@ impl Parser {
             self.span()
         };
 
-        self.expect(TokenKind::Fn)?;
-        let name = self.expect_ident()?;
+        // `native fn f(...) -> T` — the bodyless declaration form used by the
+        // stdlib declaration surfaces (stdlib/*.tl): the implementation lives in
+        // the compiler runtime, so no Tallow body is written. The marker is not
+        // modelled in the AST, and such a declaration gets an empty body below.
+        self.eat_native_fn_marker();
+        // Declared-method form: `method insert(...) -> Bool on TimeSeries`.
+        // The `fn` keyword is absent and the receiver is named after the
+        // signature with `on <Type>`.
+        let is_method_form = self.eat_method_marker();
+
+        if !is_method_form {
+            self.expect(TokenKind::Fn)?;
+        }
+        let mut name = self.expect_name()?;
+        // Namespaced declaration name: `fn Playbook.compile(...)` on the stdlib
+        // declaration surfaces. The full dotted name is kept in FnDecl.name.
+        while self.check(TokenKind::Dot)
+            && matches!(self.peek_kind_ahead(1), Some(TokenKind::Ident(_)))
+        {
+            self.advance();
+            let part = self.expect_ident()?;
+            name.push('.');
+            name.push_str(&part);
+        }
 
         // Optional generic type parameters: fn first<T>(...)
         let type_params = if self.eat(TokenKind::Lt) {
@@ -475,7 +519,33 @@ impl Parser {
             None
         };
 
-        let body = self.parse_block()?;
+        // `... on TimeSeries` — the declared receiver of a `method`
+        // declaration. It is folded into the function name (`TimeSeries.insert`)
+        // the same way a dotted name is, so the declaration is documented
+        // against its type without adding a receiver concept to the AST.
+        if is_method_form {
+            if !matches!(self.peek_kind(), TokenKind::Ident(n) if n == "on") {
+                return Err(self.error("expected `on <Type>` after a `method` declaration"));
+            }
+            self.advance();
+            let receiver = self.expect_ident()?;
+            name = format!("{receiver}.{name}");
+        }
+
+        let body = if !self.check(TokenKind::LBrace) {
+            // Bodyless declaration (`native fn f(...) -> T`, or a bare
+            // `fn f(...) -> T` on the stdlib declaration surfaces): record an
+            // empty block so downstream passes see an ordinary empty function.
+            // A declaration that returns a value is still rejected by the
+            // empty-body diagnostic, so a genuinely missing body is not masked.
+            let at = self.span();
+            Block {
+                stmts: Vec::new(),
+                span: Span::new(at.start, at.start),
+            }
+        } else {
+            self.parse_block()?
+        };
 
         Ok(FnDecl {
             annotations,
@@ -499,6 +569,7 @@ impl Parser {
             params.push(Param {
                 name: "self".to_string(),
                 ty: TypeExpr::new(TypeExprKind::Named("Self".to_string()), start),
+                default: None,
                 span: start,
             });
             if self.eat(TokenKind::Comma) {
@@ -509,12 +580,28 @@ impl Parser {
         }
         while !self.check(TokenKind::RParen) && !self.at_eof() {
             let start = self.span();
-            let name = self.expect_ident()?;
+            let name = self.expect_name()?;
+            // Optional-parameter marker: `fn f(x?: str)` == `x: str?`, the
+            // spelling used by the stdlib declaration surfaces.
+            let optional_marker = self.eat(TokenKind::Question);
             self.expect(TokenKind::Colon)?;
-            let ty = self.parse_type()?;
+            let mut ty = self.parse_type()?;
+            if optional_marker && !matches!(ty.kind, TypeExprKind::Optional(_)) {
+                let span = ty.span;
+                ty = TypeExpr::new(TypeExprKind::Optional(Box::new(ty)), span);
+            }
+            // Optional default value (`fn f(x: i32 = 0)`). The interpreter
+            // applies it when the caller omits the argument. Declared stdlib
+            // surfaces (stdlib/browser.tl, stdlib/crypto.tl) use this syntax.
+            let default = if self.eat(TokenKind::Eq) {
+                Some(self.parse_expr()?)
+            } else {
+                None
+            };
             params.push(Param {
                 name,
                 ty,
+                default,
                 span: Span::new(start.start, self.prev_span().end),
             });
             if !self.eat(TokenKind::Comma) {
@@ -550,7 +637,7 @@ impl Parser {
         let mut fields = Vec::new();
         while !self.check(TokenKind::RBrace) && !self.at_eof() {
             let fstart = self.span();
-            let fname = self.expect_ident()?;
+            let fname = self.expect_name()?;
             self.expect(TokenKind::Colon)?;
             let ty = self.parse_type()?;
             let default = if self.eat(TokenKind::Eq) {
@@ -787,6 +874,17 @@ impl Parser {
         let start = self.span();
         self.expect(TokenKind::Type)?;
         let name = self.expect_ident()?;
+        // Generic alias parameters: `type MetaPrivate<T> = private T`. The
+        // parameters are not modelled in the AST; the alias target is kept.
+        if self.eat(TokenKind::Lt) {
+            while !self.check(TokenKind::Gt) && !self.at_eof() {
+                self.expect_ident()?;
+                if !self.eat(TokenKind::Comma) {
+                    break;
+                }
+            }
+            self.expect(TokenKind::Gt)?;
+        }
         self.expect(TokenKind::Eq)?;
 
         // Check for privacy qualifier: `type Email = private String`
@@ -1740,6 +1838,7 @@ impl Parser {
                             span,
                         );
                     } else if self.check(TokenKind::LBrace)
+                        && self.no_trailing_block == 0
                         && (self.looks_like_closure() || self.looks_like_trailing_block())
                     {
                         // Trailing closure/block as sole argument: expr.name { x -> body } or expr.name { expr }
@@ -1962,7 +2061,12 @@ impl Parser {
     fn parse_match_expr(&mut self) -> Result<Expr, ParseError> {
         let start = self.span();
         self.expect(TokenKind::Match)?;
-        let subject = self.parse_expr()?;
+        // The subject is followed by the arm block, so a `{` after it is never a
+        // trailing-closure argument: `match self.status { Completed -> ... }`.
+        self.no_trailing_block += 1;
+        let subject = self.parse_expr();
+        self.no_trailing_block -= 1;
+        let subject = subject?;
         self.expect(TokenKind::LBrace)?;
         let arms = self.parse_match_arms()?;
         self.expect(TokenKind::RBrace)?;
@@ -2155,7 +2259,7 @@ impl Parser {
                 }
             }
 
-            let fname = self.expect_ident()?;
+            let fname = self.expect_name()?;
             self.expect(TokenKind::Colon)?;
             let value = self.parse_expr()?;
             fields.push(StructLitField {
@@ -2185,7 +2289,10 @@ impl Parser {
     fn looks_like_struct_lit(&self) -> bool {
         // Look for `{ ident :` pattern
         if let Some(t1) = self.peek_ahead(1) {
-            if let TokenKind::Ident(_) = &t1.kind {
+            if matches!(
+                &t1.kind,
+                TokenKind::Ident(_) | TokenKind::Private | TokenKind::Secret | TokenKind::Type
+            ) {
                 if let Some(t2) = self.peek_ahead(2) {
                     return t2.kind == TokenKind::Colon;
                 }
@@ -2473,7 +2580,10 @@ impl Parser {
         // BUT: { ident : type , ident : type -> } is a closure with typed params, not a map.
         // So if we see the map-like pattern, scan ahead to check for -> before }.
         if let Some(t1) = self.peek_ahead(1) {
-            if let TokenKind::Ident(_) = &t1.kind {
+            if matches!(
+                &t1.kind,
+                TokenKind::Ident(_) | TokenKind::Private | TokenKind::Secret | TokenKind::Type
+            ) {
                 if let Some(t2) = self.peek_ahead(2) {
                     if t2.kind == TokenKind::Colon {
                         // Check t3: if it's followed by an ident then comma/rbrace/dot, it COULD be a map
@@ -2725,11 +2835,65 @@ impl Parser {
     fn parse_type(&mut self) -> Result<TypeExpr, ParseError> {
         let start = self.span();
 
-        // Slice type: []T
+        // Anonymous record type: `{name: T, other: U}` (the map spelling
+        // `{K: V}` has the same shape). Used by the stdlib declaration surfaces.
+        if self.check(TokenKind::LBrace) {
+            self.advance();
+            // Named entries (`{name: T, other: U}`) are an anonymous record; a
+            // bare list (`{A, B}`) is the positional aggregate — a tuple — in
+            // brace spelling.
+            let named_entries = matches!(
+                self.peek_kind(),
+                TokenKind::Ident(_)
+                    | TokenKind::Private
+                    | TokenKind::Secret
+                    | TokenKind::Type
+                    | TokenKind::Await
+                    | TokenKind::Return
+            ) && matches!(self.peek_kind_ahead(1), Some(TokenKind::Colon));
+            let mut ty = if named_entries {
+                let mut fields: Vec<(String, TypeExpr)> = Vec::new();
+                while !self.check(TokenKind::RBrace) && !self.at_eof() {
+                    let field_name = self.expect_name()?;
+                    self.expect(TokenKind::Colon)?;
+                    let field_ty = self.parse_type()?;
+                    fields.push((field_name, field_ty));
+                    if !self.eat(TokenKind::Comma) {
+                        break;
+                    }
+                }
+                self.expect(TokenKind::RBrace)?;
+                let span = Span::new(start.start, self.prev_span().end);
+                TypeExpr::new(TypeExprKind::AnonRecord(fields), span)
+            } else {
+                let mut items: Vec<TypeExpr> = Vec::new();
+                while !self.check(TokenKind::RBrace) && !self.at_eof() {
+                    items.push(self.parse_type()?);
+                    if !self.eat(TokenKind::Comma) {
+                        break;
+                    }
+                }
+                self.expect(TokenKind::RBrace)?;
+                let span = Span::new(start.start, self.prev_span().end);
+                TypeExpr::new(TypeExprKind::Tuple(items), span)
+            };
+            if self.eat(TokenKind::Question) {
+                let span = Span::new(ty.span.start, self.prev_span().end);
+                ty = TypeExpr::new(TypeExprKind::Optional(Box::new(ty)), span);
+            }
+            return Ok(ty);
+        }
+
+        // Sequence type: []T, and the [T] spelling used on the declaration surfaces.
         if self.check(TokenKind::LBracket) {
             self.advance();
-            self.expect(TokenKind::RBracket)?;
-            let element = self.parse_type()?;
+            let element = if self.eat(TokenKind::RBracket) {
+                self.parse_type()?
+            } else {
+                let inner = self.parse_type()?;
+                self.expect(TokenKind::RBracket)?;
+                inner
+            };
             let span = Span::new(start.start, element.span.end);
             let mut ty = TypeExpr::new(TypeExprKind::Slice(Box::new(element)), span);
             // Postfix ?
@@ -2772,8 +2936,15 @@ impl Parser {
                 }
             }
             self.expect(TokenKind::RParen)?;
-            self.expect(TokenKind::Arrow)?;
-            let return_type = self.parse_type()?;
+            // `fn()` (no `-> T`) denotes a void-returning function type.
+            let return_type = if self.eat(TokenKind::Arrow) {
+                self.parse_type()?
+            } else {
+                TypeExpr::new(
+                    TypeExprKind::Named("Void".to_string()),
+                    Span::new(start.start, self.prev_span().end),
+                )
+            };
             let span = Span::new(start.start, return_type.span.end);
             return Ok(TypeExpr::new(
                 TypeExprKind::Function {
@@ -2950,6 +3121,93 @@ impl Parser {
             Ok(name)
         } else {
             Err(self.error(format!("expected identifier, found '{}'", self.peek_kind())))
+        }
+    }
+
+    /// Consume a leading `native` marker (`native fn f(...)`) if one is present.
+    ///
+    /// `native` is not a keyword: it is an identifier that acts as a marker only
+    /// immediately before `fn`, so this stays unambiguous.
+    fn eat_native_fn_marker(&mut self) -> bool {
+        let is_marker = matches!(self.peek_kind(), TokenKind::Ident(n) if n == "native")
+            && matches!(self.peek_kind_ahead(1), Some(TokenKind::Fn));
+        if is_marker {
+            self.advance();
+        }
+        is_marker
+    }
+
+    /// Consume a leading `method` marker (`method f(...) -> T on Type`) if one
+    /// is present. `method` is not a keyword; it acts as a marker only when an
+    /// identifier follows it.
+    fn eat_method_marker(&mut self) -> bool {
+        let is_marker = matches!(self.peek_kind(), TokenKind::Ident(n) if n == "method")
+            && matches!(self.peek_kind_ahead(1), Some(TokenKind::Ident(_)));
+        if is_marker {
+            self.advance();
+        }
+        is_marker
+    }
+
+    /// Consume a `module a.b.c` file-header directive if one is present.
+    ///
+    /// The stdlib declaration surfaces open with such a line. The language has
+    /// no module system, so the directive is consumed and ignored; the
+    /// declarations that follow are parsed normally. Requires a dotted,
+    /// identifier-only path so an ordinary identifier named `module` in
+    /// statement position is left alone.
+    fn eat_module_directive(&mut self) -> bool {
+        if !matches!(self.peek_kind(), TokenKind::Ident(n) if n == "module") {
+            return false;
+        }
+        let mut i = 1;
+        if !matches!(self.peek_kind_ahead(i), Some(TokenKind::Ident(_))) {
+            return false;
+        }
+        i += 1;
+        while matches!(self.peek_kind_ahead(i), Some(TokenKind::Dot)) {
+            if !matches!(self.peek_kind_ahead(i + 1), Some(TokenKind::Ident(_))) {
+                return false;
+            }
+            i += 2;
+        }
+        for _ in 0..i {
+            self.advance();
+        }
+        true
+    }
+
+    /// Like `expect_ident`, but also accepts declaration keywords that are
+    /// unambiguous as *names*: `private` / `secret` (type modifiers, and also
+    /// field names on the stdlib surfaces) and `type` (the alias keyword).
+    ///
+    /// In a name position — a parameter, a struct field, a struct-literal field
+    /// — none of these can start a declaration, so treating them as identifiers
+    /// is unambiguous. `stdlib/browser.tl`, `stdlib/crypto.tl` and
+    /// `stdlib/net.tl` declare fields or parameters with exactly these names.
+    fn expect_name(&mut self) -> Result<String, ParseError> {
+        match self.peek_kind() {
+            TokenKind::Private => {
+                self.advance();
+                Ok("private".to_string())
+            }
+            TokenKind::Secret => {
+                self.advance();
+                Ok("secret".to_string())
+            }
+            TokenKind::Type => {
+                self.advance();
+                Ok("type".to_string())
+            }
+            TokenKind::Await => {
+                self.advance();
+                Ok("await".to_string())
+            }
+            TokenKind::Return => {
+                self.advance();
+                Ok("return".to_string())
+            }
+            _ => self.expect_ident(),
         }
     }
 
@@ -3853,6 +4111,34 @@ mod tests {
         } else {
             panic!("expected let");
         }
+    }
+
+    #[test]
+    fn parse_brace_record_and_brace_tuple_types() {
+        let program = parse(
+            r#"
+            fn f(items: [{tenor: Float, rate: Float}], book: {String: Float}) -> {Float, Float} {
+                let x = 1
+            }
+        "#,
+        );
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!("expected fn")
+        };
+        let TypeExprKind::Slice(inner) = &f.params[0].ty.kind else {
+            panic!("expected slice type, got {:?}", f.params[0].ty.kind)
+        };
+        let TypeExprKind::AnonRecord(fields) = &inner.kind else {
+            panic!("expected record type, got {:?}", inner.kind)
+        };
+        assert_eq!(fields[0].0, "tenor");
+        assert_eq!(fields[1].0, "rate");
+        assert!(matches!(
+            f.params[1].ty.kind,
+            TypeExprKind::AnonRecord(_)
+        ));
+        let ret = f.return_type.as_ref().expect("return type");
+        assert!(matches!(ret.kind, TypeExprKind::Tuple(ref items) if items.len() == 2));
     }
 
     #[test]

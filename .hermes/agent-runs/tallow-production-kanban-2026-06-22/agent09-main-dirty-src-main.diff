@@ -1,0 +1,608 @@
+diff --git a/src/main.rs b/src/main.rs
+index ae32840..24c6420 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -100,6 +100,36 @@ enum ParserMode {
+     Fast,
+ }
+ 
++#[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
++enum RunPlanNetworkScope {
++    Local,
++    LivePreflight,
++    Live,
++}
++
++impl RunPlanNetworkScope {
++    fn as_str(self) -> &'static str {
++        match self {
++            Self::Local => "local",
++            Self::LivePreflight => "live-preflight",
++            Self::Live => "live",
++        }
++    }
++}
++
++#[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
++enum RunPlanPolicy {
++    Strict,
++}
++
++impl RunPlanPolicy {
++    fn as_str(self) -> &'static str {
++        match self {
++            Self::Strict => "strict",
++        }
++    }
++}
++
+ #[derive(Subcommand)]
+ enum Command {
+     /// Generate shell completions
+@@ -113,6 +143,12 @@ enum Command {
+         #[command(subcommand)]
+         action: ConfigAction,
+     },
++    /// Run Tallow environment diagnostics
++    Doctor {
++        /// Fail fast if scraper-critical stdlib runtime/declaration/test surfaces drift
++        #[arg(long)]
++        stdlib_scraper: bool,
++    },
+     /// Compile a .tl source file
+     Build {
+         #[arg()]
+@@ -166,6 +202,41 @@ enum Command {
+         #[arg(long, default_value = "text")]
+         format: String,
+     },
++    /// Execute or preflight a request-plan JSON artifact
++    #[command(name = "run-plan")]
++    RunPlan {
++        /// Path to a tallow.request_plan.v1 JSON file
++        #[arg(long)]
++        plan: PathBuf,
++
++        /// Directory for run artifacts and snapshots
++        #[arg(long, default_value = "artifacts/tallow-run-plan")]
++        output_dir: PathBuf,
++
++        /// Network execution boundary
++        #[arg(long, value_enum, default_value = "local")]
++        network_scope: RunPlanNetworkScope,
++
++        /// Policy enforcement mode
++        #[arg(long, value_enum, default_value = "strict")]
++        policy: RunPlanPolicy,
++
++        /// Validate/classify only; perform no network I/O
++        #[arg(long)]
++        dry_run: bool,
++
++        /// Optional loopback mock base URL for local-scope rewrites
++        #[arg(long)]
++        mock_base_url: Option<String>,
++
++        /// Explicitly approve policy-gated live network execution
++        #[arg(long)]
++        approve_live: bool,
++
++        /// Optional path to also write the JSON report
++        #[arg(long)]
++        report_path: Option<PathBuf>,
++    },
+     /// Generate legal compliance report
+     Audit {
+         #[arg()]
+@@ -1778,6 +1849,451 @@ fn configure_throughput_runtime(threads: Option<usize>, quiet: bool) {
+     }
+ }
+ 
++fn run_doctor() -> anyhow::Result<()> {
++    #[cfg(target_os = "windows")]
++    {
++        let manifest_script = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
++            .join("scripts")
++            .join("tallow_doctor.ps1");
++        let cwd_script = std::env::current_dir()
++            .ok()
++            .map(|dir| dir.join("scripts").join("tallow_doctor.ps1"));
++        let script = if manifest_script.exists() {
++            manifest_script
++        } else if let Some(path) = cwd_script.filter(|path| path.exists()) {
++            path
++        } else {
++            eprintln!(
++                "tallow doctor could not find scripts/tallow_doctor.ps1 (looked under {} and the current directory)",
++                env!("CARGO_MANIFEST_DIR")
++            );
++            std::process::exit(exit_codes::IO_ERROR);
++        };
++
++        let status = match std::process::Command::new("powershell.exe")
++            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
++            .arg(&script)
++            .status()
++        {
++            Ok(status) => status,
++            Err(e) => {
++                eprintln!("tallow doctor failed to start PowerShell: {e}");
++                std::process::exit(exit_codes::DEPENDENCY_ERROR);
++            }
++        };
++
++        if status.success() {
++            return Ok(());
++        }
++
++        std::process::exit(status.code().unwrap_or(exit_codes::IO_ERROR));
++    }
++
++    #[cfg(not(target_os = "windows"))]
++    {
++        use std::path::{Path, PathBuf};
++
++        #[derive(serde::Serialize)]
++        struct DoctorCheck {
++            name: String,
++            status: String,
++            severity: String,
++            message: String,
++            command: Option<String>,
++            exit_code: Option<i32>,
++            output: String,
++            blocker_ids: Vec<&'static str>,
++        }
++
++        fn compact_output(stdout: &[u8], stderr: &[u8]) -> String {
++            let mut text = String::new();
++            if !stdout.is_empty() {
++                text.push_str(&String::from_utf8_lossy(stdout));
++            }
++            if !stderr.is_empty() {
++                if !text.is_empty() && !text.ends_with('\n') {
++                    text.push('\n');
++                }
++                text.push_str(&String::from_utf8_lossy(stderr));
++            }
++            let text = text.trim().to_string();
++            if text.chars().count() > 4_000 {
++                text.chars().take(4_000).collect::<String>() + "\n... truncated ..."
++            } else {
++                text
++            }
++        }
++
++        fn find_on_path(name: &str) -> Option<PathBuf> {
++            let path_var = std::env::var_os("PATH")?;
++            for dir in std::env::split_paths(&path_var) {
++                let candidate = dir.join(name);
++                if candidate.is_file() {
++                    return Some(candidate);
++                }
++            }
++            None
++        }
++
++        fn command_text(program: &Path, args: &[&str]) -> String {
++            if args.is_empty() {
++                program.display().to_string()
++            } else {
++                format!("{} {}", program.display(), args.join(" "))
++            }
++        }
++
++        fn run_command_check(
++            name: &str,
++            program: &Path,
++            args: &[&str],
++            required: bool,
++            success_message: &str,
++            failure_message: &str,
++            blocker_ids: Vec<&'static str>,
++            timeout: std::time::Duration,
++        ) -> DoctorCheck {
++            let command = command_text(program, args);
++            let mut child = match std::process::Command::new(program)
++                .args(args)
++                .stdout(std::process::Stdio::piped())
++                .stderr(std::process::Stdio::piped())
++                .spawn()
++            {
++                Ok(child) => child,
++                Err(e) => {
++                    return DoctorCheck {
++                        name: name.to_string(),
++                        status: if required { "fail" } else { "warn" }.to_string(),
++                        severity: if required { "error" } else { "warning" }.to_string(),
++                        message: format!("{failure_message}: {e}"),
++                        command: Some(command),
++                        exit_code: None,
++                        output: String::new(),
++                        blocker_ids,
++                    };
++                }
++            };
++
++            let started = std::time::Instant::now();
++            loop {
++                match child.try_wait() {
++                    Ok(Some(_status)) => {
++                        return match child.wait_with_output() {
++                            Ok(output) => {
++                                let exit_code = output.status.code();
++                                let ok = output.status.success();
++                                DoctorCheck {
++                                    name: name.to_string(),
++                                    status: if ok {
++                                        "pass".to_string()
++                                    } else if required {
++                                        "fail".to_string()
++                                    } else {
++                                        "warn".to_string()
++                                    },
++                                    severity: if required { "error" } else { "warning" }
++                                        .to_string(),
++                                    message: if ok {
++                                        success_message.to_string()
++                                    } else {
++                                        format!(
++                                            "{failure_message} (exit {})",
++                                            exit_code.unwrap_or(-1)
++                                        )
++                                    },
++                                    command: Some(command),
++                                    exit_code,
++                                    output: compact_output(&output.stdout, &output.stderr),
++                                    blocker_ids: if ok { Vec::new() } else { blocker_ids.clone() },
++                                }
++                            }
++                            Err(e) => DoctorCheck {
++                                name: name.to_string(),
++                                status: if required { "fail" } else { "warn" }.to_string(),
++                                severity: if required { "error" } else { "warning" }.to_string(),
++                                message: format!(
++                                    "{failure_message}: failed to collect output: {e}"
++                                ),
++                                command: Some(command),
++                                exit_code: None,
++                                output: String::new(),
++                                blocker_ids: blocker_ids.clone(),
++                            },
++                        };
++                    }
++                    Ok(None) if started.elapsed() >= timeout => {
++                        let _ = child.kill();
++                        return match child.wait_with_output() {
++                            Ok(output) => DoctorCheck {
++                                name: name.to_string(),
++                                status: if required { "fail" } else { "warn" }.to_string(),
++                                severity: if required { "error" } else { "warning" }.to_string(),
++                                message: format!(
++                                    "{failure_message}: timed out after {}s",
++                                    timeout.as_secs()
++                                ),
++                                command: Some(command),
++                                exit_code: output.status.code(),
++                                output: compact_output(&output.stdout, &output.stderr),
++                                blocker_ids: blocker_ids.clone(),
++                            },
++                            Err(e) => DoctorCheck {
++                                name: name.to_string(),
++                                status: if required { "fail" } else { "warn" }.to_string(),
++                                severity: if required { "error" } else { "warning" }.to_string(),
++                                message: format!(
++                                    "{failure_message}: timed out after {}s; failed to collect output: {e}",
++                                    timeout.as_secs()
++                                ),
++                                command: Some(command),
++                                exit_code: None,
++                                output: String::new(),
++                                blocker_ids: blocker_ids.clone(),
++                            },
++                        };
++                    }
++                    Ok(None) => std::thread::sleep(std::time::Duration::from_millis(20)),
++                    Err(e) => {
++                        let _ = child.kill();
++                        return DoctorCheck {
++                            name: name.to_string(),
++                            status: if required { "fail" } else { "warn" }.to_string(),
++                            severity: if required { "error" } else { "warning" }.to_string(),
++                            message: format!("{failure_message}: wait failed: {e}"),
++                            command: Some(command),
++                            exit_code: None,
++                            output: String::new(),
++                            blocker_ids: blocker_ids.clone(),
++                        };
++                    }
++                }
++            }
++        }
++
++        fn tool_check(name: &str, required: bool, blocker_ids: Vec<&'static str>) -> DoctorCheck {
++            match find_on_path(name) {
++                Some(path) => run_command_check(
++                    &format!("tool:{name}"),
++                    &path,
++                    &["--version"],
++                    required,
++                    &format!("found at {}", path.display()),
++                    "version probe failed",
++                    blocker_ids,
++                    std::time::Duration::from_secs(30),
++                ),
++                None => DoctorCheck {
++                    name: format!("tool:{name}"),
++                    status: if required { "fail" } else { "warn" }.to_string(),
++                    severity: if required { "error" } else { "warning" }.to_string(),
++                    message: "not found on PATH".to_string(),
++                    command: Some(format!("{name} --version")),
++                    exit_code: None,
++                    output: String::new(),
++                    blocker_ids,
++                },
++            }
++        }
++
++        let started_at = chrono::Utc::now().to_rfc3339();
++        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
++        let current_exe = std::env::current_exe().ok();
++        let report_dir = cwd.join("artifacts").join("doctor");
++        let report_path = report_dir.join("tallow_doctor_report.json");
++        let mut checks: Vec<DoctorCheck> = Vec::new();
++
++        checks.push(DoctorCheck {
++            name: "platform".to_string(),
++            status: "pass".to_string(),
++            severity: "info".to_string(),
++            message: format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
++            command: None,
++            exit_code: None,
++            output: String::new(),
++            blocker_ids: Vec::new(),
++        });
++
++        checks.push(tool_check("cargo", true, vec!["BLK-002"]));
++        checks.push(tool_check("rustc", true, vec!["BLK-002"]));
++        checks.push(tool_check("git", true, vec!["BLK-002"]));
++        checks.push(tool_check("node", false, vec!["BLK-002"]));
++        checks.push(tool_check("npm", false, vec!["BLK-002"]));
++
++        match std::fs::create_dir_all(&report_dir) {
++            Ok(()) => {
++                let probe = report_dir.join(".doctor-write-probe");
++                match std::fs::write(&probe, b"ok") {
++                    Ok(()) => {
++                        let _ = std::fs::remove_file(&probe);
++                        checks.push(DoctorCheck {
++                            name: "artifact-write".to_string(),
++                            status: "pass".to_string(),
++                            severity: "error".to_string(),
++                            message: format!("writable: {}", report_dir.display()),
++                            command: None,
++                            exit_code: None,
++                            output: String::new(),
++                            blocker_ids: Vec::new(),
++                        });
++                    }
++                    Err(e) => checks.push(DoctorCheck {
++                        name: "artifact-write".to_string(),
++                        status: "fail".to_string(),
++                        severity: "error".to_string(),
++                        message: format!("cannot write artifact probe: {e}"),
++                        command: None,
++                        exit_code: None,
++                        output: String::new(),
++                        blocker_ids: vec!["BLK-004"],
++                    }),
++                }
++            }
++            Err(e) => checks.push(DoctorCheck {
++                name: "artifact-write".to_string(),
++                status: "fail".to_string(),
++                severity: "error".to_string(),
++                message: format!("cannot create artifact dir {}: {e}", report_dir.display()),
++                command: None,
++                exit_code: None,
++                output: String::new(),
++                blocker_ids: vec!["BLK-004"],
++            }),
++        }
++
++        if let Some(exe) = current_exe.as_ref() {
++            checks.push(run_command_check(
++                "tallow:--version",
++                exe,
++                &["--version"],
++                true,
++                "current Tallow binary reports --version",
++                "current Tallow binary --version failed",
++                vec!["BLK-004"],
++                std::time::Duration::from_secs(30),
++            ));
++            checks.push(run_command_check(
++                "tallow:version",
++                exe,
++                &["version"],
++                true,
++                "current Tallow binary reports detailed version",
++                "current Tallow binary version subcommand failed",
++                vec!["BLK-004"],
++                std::time::Duration::from_secs(30),
++            ));
++            checks.push(run_command_check(
++                "tallow:browser-path",
++                exe,
++                &["browser", "path"],
++                true,
++                "Tallow browser path resolved",
++                "Tallow browser path failed",
++                vec!["BLK-005"],
++                std::time::Duration::from_secs(60),
++            ));
++        } else {
++            checks.push(DoctorCheck {
++                name: "tallow:current-exe".to_string(),
++                status: "fail".to_string(),
++                severity: "error".to_string(),
++                message: "could not resolve current executable path".to_string(),
++                command: None,
++                exit_code: None,
++                output: String::new(),
++                blocker_ids: vec!["BLK-004"],
++            });
++        }
++
++        match tallow::browser::download::find_installed_chrome() {
++            Some(browser_path) => {
++                checks.push(DoctorCheck {
++                    name: "browser:resolver".to_string(),
++                    status: "pass".to_string(),
++                    severity: "error".to_string(),
++                    message: format!("found: {}", browser_path.display()),
++                    command: None,
++                    exit_code: None,
++                    output: String::new(),
++                    blocker_ids: Vec::new(),
++                });
++                checks.push(run_command_check(
++                    "browser:version",
++                    &browser_path,
++                    &["--version"],
++                    false,
++                    "browser version reported",
++                    "browser version probe failed",
++                    vec!["BLK-005"],
++                    std::time::Duration::from_secs(30),
++                ));
++            }
++            None => checks.push(DoctorCheck {
++                name: "browser:resolver".to_string(),
++                status: "fail".to_string(),
++                severity: "error".to_string(),
++                message: "no Chrome/Chromium-compatible browser found".to_string(),
++                command: None,
++                exit_code: None,
++                output: String::new(),
++                blocker_ids: vec!["BLK-005"],
++            }),
++        }
++
++        let pass_count = checks.iter().filter(|check| check.status == "pass").count();
++        let warn_count = checks.iter().filter(|check| check.status == "warn").count();
++        let fail_count = checks.iter().filter(|check| check.status == "fail").count();
++
++        let report = serde_json::json!({
++            "schema_version": 1,
++            "name": "tallow_doctor",
++            "target": "linux-cachyos",
++            "started_at": started_at,
++            "finished_at": chrono::Utc::now().to_rfc3339(),
++            "repo_root": cwd,
++            "current_exe": current_exe,
++            "report_path": report_path,
++            "passed": fail_count == 0,
++            "summary": {
++                "pass": pass_count,
++                "warn": warn_count,
++                "fail": fail_count,
++            },
++            "checks": checks,
++        });
++
++        let report_tmp_path = report_path.with_extension("json.tmp");
++        std::fs::write(&report_tmp_path, serde_json::to_string_pretty(&report)?)?;
++        std::fs::rename(&report_tmp_path, &report_path)?;
++
++        println!("Tallow doctor — Linux/CachyOS Phase 1 diagnostics");
++        for check in report["checks"].as_array().into_iter().flatten() {
++            let status = check["status"].as_str().unwrap_or("unknown").to_uppercase();
++            let name = check["name"].as_str().unwrap_or("unknown");
++            let message = check["message"].as_str().unwrap_or("");
++            println!("[{status}] {name}: {message}");
++        }
++        println!("Summary: pass={pass_count} warn={warn_count} fail={fail_count}");
++        println!("Report: {}", report_path.display());
++
++        if fail_count > 0 {
++            std::process::exit(exit_codes::DEPENDENCY_ERROR);
++        }
++
++        Ok(())
++    }
++}
++
++fn run_stdlib_scraper_doctor() -> anyhow::Result<()> {
++    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
++    let report = tallow::stdlib::build_scraper_critical_doctor_report(&repo_root);
++    println!("{}", serde_json::to_string_pretty(&report)?);
++    if !report["passed"].as_bool().unwrap_or(false) {
++        std::process::exit(exit_codes::DEPENDENCY_ERROR);
++    }
++    Ok(())
++}
++
+ fn main() {
+     // ICE (Internal Compiler Error) handler
+     std::panic::set_hook(Box::new(|info| {
+@@ -1924,6 +2440,44 @@ fn real_main() -> anyhow::Result<()> {
+             }
+             return Ok(());
+         }
++        Command::Doctor { stdlib_scraper } => {
++            if stdlib_scraper {
++                return run_stdlib_scraper_doctor();
++            }
++            return run_doctor();
++        }
++        Command::RunPlan {
++            ref plan,
++            ref output_dir,
++            network_scope,
++            policy,
++            dry_run,
++            ref mock_base_url,
++            approve_live,
++            ref report_path,
++        } => {
++            let (report, exit_code) = tallow::request_plan::build_native_run_plan_report(
++                plan,
++                output_dir,
++                network_scope.as_str(),
++                policy.as_str(),
++                dry_run,
++                mock_base_url.as_deref(),
++                approve_live,
++            )?;
++            let report_text = serde_json::to_string_pretty(&report)? + "\n";
++            if let Some(path) = report_path {
++                if let Some(parent) = path.parent() {
++                    std::fs::create_dir_all(parent)?;
++                }
++                std::fs::write(path, &report_text)?;
++            }
++            print!("{}", report_text);
++            if exit_code != 0 {
++                std::process::exit(exit_code);
++            }
++            return Ok(());
++        }
+         Command::New {
+             ref name,
+             ref template,
+@@ -6343,8 +6897,12 @@ fn real_main() -> anyhow::Result<()> {
+             let rt = tokio::runtime::Runtime::new()?;
+             rt.block_on(async {
+                 match action {
+-                    JobAction::List { ref status } => tallow::cli::daemon::job_list(status.clone()).await,
+-                    JobAction::Submit { ref script } => tallow::cli::daemon::job_submit(script).await,
++                    JobAction::List { ref status } => {
++                        tallow::cli::daemon::job_list(status.clone()).await
++                    }
++                    JobAction::Submit { ref script } => {
++                        tallow::cli::daemon::job_submit(script).await
++                    }
+                     JobAction::Show { ref id } => tallow::cli::daemon::job_show(id).await,
+                     JobAction::History { ref id } => tallow::cli::daemon::job_history(id).await,
+                 }

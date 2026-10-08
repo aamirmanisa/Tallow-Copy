@@ -9,7 +9,7 @@
 //! - `OHLCV.to_array(bars, field)` — extract field as flat array
 
 use super::StdlibResult;
-use crate::interp::{type_name, Value};
+use crate::interp::Value;
 
 fn extract_tick(tick: &Value) -> Option<(i64, f64, f64)> {
     match tick {

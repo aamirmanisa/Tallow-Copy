@@ -141,12 +141,86 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
         "irr" => Some(fin_irr(args)),
         "pmt" => Some(fin_pmt(args)),
         "ratio" => Some(fin_ratio(args)),
+        // ── Contract parity with stdlib/finance.tl (2026-08-27) ──
+        // The .tl declarations expose flat ratio functions with positional
+        // args (current_ratio(current_assets, current_liabilities), etc.).
+        // Implement them here so code written against the documented API
+        // dispatches for real instead of "undefined function".
+        "current_ratio" => Some(fin_flat_ratio("current_ratio", args)),
+        "quick_ratio" => Some(fin_flat_ratio("quick_ratio", args)),
+        "debt_to_equity" => Some(fin_flat_ratio("debt_to_equity", args)),
+        "roe" => Some(fin_flat_ratio("roe", args)),
+        "roa" => Some(fin_flat_ratio("roa", args)),
+        "gross_margin" => Some(fin_flat_ratio("gross_margin", args)),
+        "operating_margin" => Some(fin_flat_ratio("operating_margin", args)),
+        "net_margin" => Some(fin_flat_ratio("net_margin", args)),
+        "pe_ratio" => Some(fin_flat_ratio("pe_ratio", args)),
+        "pb_ratio" => Some(fin_flat_ratio("pb_ratio", args)),
+        "dividend_yield" => Some(fin_flat_ratio("dividend_yield", args)),
+        "eps" => Some(fin_flat_ratio("eps", args)),
+        "free_cash_flow_yield" => Some(fin_flat_ratio("free_cash_flow_yield", args)),
+        "interest_coverage" => Some(fin_flat_ratio("interest_coverage", args)),
+        "asset_turnover" => Some(fin_flat_ratio("asset_turnover", args)),
         _ => None,
     }
 }
 
+/// Flat ratio implementations matching stdlib/finance.tl declarations.
+fn fin_flat_ratio(name: &str, args: Vec<Value>) -> StdlibResult {
+    let two = |a: usize, b: usize| -> StdlibResult {
+        let x = get_f64(&args, a)?;
+        let y = get_f64(&args, b)?;
+        if y == 0.0 {
+            return Err(format!("{name}: division by zero (arg {b})"));
+        }
+        Ok(Value::Float(x / y))
+    };
+    match name {
+        "current_ratio" => two(0, 1),
+        // quick_ratio(cash, receivables, current_liabilities)
+        "quick_ratio" => {
+            let cash = get_f64(&args, 0)?;
+            let receivables = get_f64(&args, 1)?;
+            let liabilities = get_f64(&args, 2)?;
+            if liabilities == 0.0 {
+                return Err("quick_ratio: division by zero (current_liabilities)".into());
+            }
+            Ok(Value::Float((cash + receivables) / liabilities))
+        }
+        "debt_to_equity" => two(0, 1),
+        "roe" => two(0, 1),
+        "roa" => two(0, 1),
+        // gross_margin(revenue, cogs) = (revenue - cogs) / revenue
+        "gross_margin" => {
+            let revenue = get_f64(&args, 0)?;
+            let cogs = get_f64(&args, 1)?;
+            if revenue == 0.0 {
+                return Err("gross_margin: division by zero (revenue)".into());
+            }
+            Ok(Value::Float((revenue - cogs) / revenue))
+        }
+        "operating_margin" => two(0, 1),
+        "net_margin" => two(0, 1),
+        "pe_ratio" => two(0, 1),
+        "pb_ratio" => two(0, 1),
+        "dividend_yield" => two(0, 1),
+        // eps(earnings, shares) — shares may be Int (get_f64 handles Int)
+        "eps" => two(0, 1),
+        "free_cash_flow_yield" => two(0, 1),
+        "interest_coverage" => two(0, 1),
+        "asset_turnover" => two(0, 1),
+        _ => Err(format!("Unknown ratio: {name}")),
+    }
+}
+
 pub fn is_known_function(function: &str) -> bool {
-    matches!(function, "pv" | "fv" | "npv" | "irr" | "pmt" | "ratio")
+    matches!(
+        function,
+        "pv" | "fv" | "npv" | "irr" | "pmt" | "ratio" | "current_ratio" | "quick_ratio"
+            | "debt_to_equity" | "roe" | "roa" | "gross_margin" | "operating_margin"
+            | "net_margin" | "pe_ratio" | "pb_ratio" | "dividend_yield" | "eps"
+            | "free_cash_flow_yield" | "interest_coverage" | "asset_turnover"
+    )
 }
 
 fn get_f64(args: &[Value], idx: usize) -> Result<f64, String> {

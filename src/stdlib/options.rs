@@ -14,7 +14,7 @@
 use super::StdlibResult;
 use crate::interp::{type_name, Value};
 
-use std::f64::consts::{PI, SQRT_2};
+use std::f64::consts::{PI};
 
 /// Standard normal CDF using Abramowitz & Stegun approximation
 fn norm_cdf(x: f64) -> f64 {

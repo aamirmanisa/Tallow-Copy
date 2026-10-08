@@ -6,7 +6,7 @@
 
 use super::StdlibResult;
 use crate::browser::cdp::CdpClient;
-use crate::browser::page::{Page, WaitUntil};
+use crate::browser::page::WaitUntil;
 use crate::browser::process::{BrowserConfig, BrowserProcess};
 use crate::browser::session::{get_cookies, get_local_storage, get_session_storage, CdpCookie};
 use crate::browser::warmup::{execute_warmup, WarmupSequence};

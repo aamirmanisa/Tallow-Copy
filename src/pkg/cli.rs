@@ -188,19 +188,22 @@ pub fn pkg_remove(
     let registry = LocalRegistry::open(registry_path.to_path_buf(), cache.clone());
     let _resolved = resolve_and_link(project_dir, &registry, &cache)?;
 
-    // Remove from tallow_modules/ if present
+    // Remove from tallow_modules/ if present.
+    //
+    // The installed entry is normally a DIRECTORY (a materialised package), so the previous
+    // `remove_file` could never touch it and `remove_dir` only works when it is empty. Both
+    // errors were discarded with `let _ =`, so a removed package left a dangling
+    // `tallow_modules/<pkg>` behind that was still importable.
     let modules_path = project_dir.join("tallow_modules").join(pkg_name);
-    if modules_path.exists() || modules_path.symlink_metadata().is_ok() {
-        #[cfg(windows)]
-        {
-            if modules_path.is_dir() {
-                let _ = fs::remove_dir(&modules_path);
-            }
-        }
-        #[cfg(unix)]
-        {
-            let _ = fs::remove_file(&modules_path);
-            let _ = fs::remove_dir(&modules_path);
+    if let Ok(meta) = fs::symlink_metadata(&modules_path) {
+        let ft = meta.file_type();
+        let outcome = if ft.is_symlink() || ft.is_file() {
+            fs::remove_file(&modules_path)
+        } else {
+            fs::remove_dir_all(&modules_path)
+        };
+        if let Err(e) = outcome {
+            bail!("failed to remove tallow_modules/{}: {}", pkg_name, e);
         }
     }
 

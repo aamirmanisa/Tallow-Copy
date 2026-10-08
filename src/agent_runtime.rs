@@ -940,6 +940,229 @@ impl AgentRuntime {
     pub fn trust_for(&self, callee_id: &str) -> f64 {
         self.trust_scores.get_score(&self.agent_id, callee_id)
     }
+
+    /// Run the agent task loop over a JSON task queue.
+    ///
+    /// Reads `<queue_dir>/*.json` task files, executes each one, writes a result
+    /// report to `<queue_dir>/results/<id>.result.json`, and moves the consumed
+    /// task file to `<queue_dir>/done/`. Supported actions: `shell`, `http_get`,
+    /// `sleep`, `echo`. Every task runs through the real runtime machinery
+    /// (budget checks, heartbeats, step spans, operation outcomes).
+    ///
+    /// Returns an honest report of what was executed. If the queue directory
+    /// does not exist, an `Err` is returned — nothing is fabricated.
+    pub fn run(&mut self, queue_dir: Option<&std::path::Path>) -> Result<AgentRunReport, String> {
+        let dir = match queue_dir {
+            Some(d) => d.to_path_buf(),
+            None => default_task_queue_dir()?,
+        };
+        if !dir.is_dir() {
+            return Err(format!(
+                "agent runtime: task queue directory '{}' does not exist",
+                dir.display()
+            ));
+        }
+        let done_dir = dir.join("done");
+        let results_dir = dir.join("results");
+        std::fs::create_dir_all(&done_dir)
+            .map_err(|e| format!("agent runtime: create done dir: {e}"))?;
+        std::fs::create_dir_all(&results_dir)
+            .map_err(|e| format!("agent runtime: create results dir: {e}"))?;
+
+        let mut task_files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
+            .map_err(|e| format!("agent runtime: read queue dir: {e}"))?
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| {
+                p.extension().map(|x| x == "json").unwrap_or(false)
+                    && p.file_name()
+                        .map(|n| !n.to_string_lossy().starts_with('.'))
+                        .unwrap_or(false)
+            })
+            .collect();
+        task_files.sort();
+
+        let mut report = AgentRunReport {
+            agent_id: self.agent_id.clone(),
+            queue_dir: dir.display().to_string(),
+            tasks_processed: 0,
+            tasks_ok: 0,
+            tasks_failed: 0,
+            results: Vec::new(),
+        };
+
+        for path in task_files {
+            // Stop if the agent was killed (budget/heartbeat/manual).
+            if let Err(reason) = self.pre_step() {
+                report.results.push(AgentTaskResult {
+                    id: "(runtime)".to_string(),
+                    action: "stop".to_string(),
+                    status: "error".to_string(),
+                    output: format!("agent killed before further work: {reason}"),
+                    duration_ms: 0,
+                    agent_id: self.agent_id.clone(),
+                });
+                report.tasks_failed += 1;
+                break;
+            }
+
+            let content = match std::fs::read_to_string(&path) {
+                Ok(c) => c,
+                Err(e) => {
+                    eprintln!("agent: cannot read task {}: {e}", path.display());
+                    continue;
+                }
+            };
+            let task: AgentTask = match serde_json::from_str(&content) {
+                Ok(t) => t,
+                Err(e) => {
+                    eprintln!("agent: cannot parse task {}: {e}", path.display());
+                    continue;
+                }
+            };
+
+            let start = Instant::now();
+            let outcome = self.execute_task(&task);
+            let duration_ms = start.elapsed().as_millis() as u64;
+            let (status, output) = match outcome {
+                Ok(o) => ("ok", o),
+                Err(e) => ("error", e),
+            };
+            self.heartbeat();
+            self.record_operation_outcome(status == "ok", duration_ms, 1000);
+
+            let result = AgentTaskResult {
+                id: task.id.clone(),
+                action: task.action.clone(),
+                status: status.to_string(),
+                output,
+                duration_ms,
+                agent_id: self.agent_id.clone(),
+            };
+
+            // Report: write a result file, then move the task to done/.
+            let result_path = results_dir.join(format!("{}.result.json", result.id));
+            if let Ok(json) = serde_json::to_string_pretty(&result) {
+                let _ = std::fs::write(&result_path, json);
+            }
+            let done_path = done_dir.join(path.file_name().unwrap_or_default());
+            let _ = std::fs::rename(&path, &done_path);
+
+            report.tasks_processed += 1;
+            if status == "ok" {
+                report.tasks_ok += 1;
+            } else {
+                report.tasks_failed += 1;
+            }
+            report.results.push(result);
+        }
+
+        Ok(report)
+    }
+
+    /// Execute a single agent task. Only real actions are supported; anything
+    /// else returns an explicit error naming the unsupported action.
+    fn execute_task(&mut self, task: &AgentTask) -> Result<String, String> {
+        match task.action.as_str() {
+            "shell" | "run" => {
+                let cmd = task
+                    .args
+                    .first()
+                    .ok_or_else(|| "agent task 'shell' requires args[0] = command".to_string())?;
+                let out = std::process::Command::new("sh")
+                    .arg("-c")
+                    .arg(cmd)
+                    .output()
+                    .map_err(|e| format!("agent task 'shell': {e}"))?;
+                let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if out.status.success() {
+                    Ok(stdout)
+                } else {
+                    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                    Err(format!(
+                        "agent task 'shell' exited {}: {}",
+                        out.status,
+                        if stderr.is_empty() { stdout } else { stderr }
+                    ))
+                }
+            }
+            "http_get" => {
+                let url = task
+                    .args
+                    .first()
+                    .ok_or_else(|| "agent task 'http_get' requires args[0] = url".to_string())?;
+                let resp = ureq::get(url)
+                    .config()
+                    .timeout_global(Some(Duration::from_secs(15)))
+                    .build()
+                    .call()
+                    .map_err(|e| format!("agent task 'http_get' {url}: {e}"))?;
+                let body = resp
+                    .into_body()
+                    .read_to_string()
+                    .map_err(|e| format!("agent task 'http_get' read body: {e}"))?;
+                Ok(body.chars().take(2000).collect())
+            }
+            "sleep" => {
+                let ms: u64 = task
+                    .args
+                    .first()
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(0)
+                    .min(30_000);
+                std::thread::sleep(Duration::from_millis(ms));
+                Ok(format!("slept {ms}ms"))
+            }
+            "echo" => Ok(task.args.join(" ")),
+            other => Err(format!(
+                "agent task: action '{other}' not supported (supported: shell, http_get, sleep, echo)"
+            )),
+        }
+    }
+}
+
+// ── Agent task queue (JSON on disk) ─────────────────────────────────────────
+
+/// A single task pulled from the agent's task queue.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct AgentTask {
+    pub id: String,
+    pub action: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+}
+
+/// Result of one executed agent task.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct AgentTaskResult {
+    pub id: String,
+    pub action: String,
+    pub status: String,
+    pub output: String,
+    pub duration_ms: u64,
+    pub agent_id: String,
+}
+
+/// Summary of one `AgentRuntime::run` invocation.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct AgentRunReport {
+    pub agent_id: String,
+    pub queue_dir: String,
+    pub tasks_processed: usize,
+    pub tasks_ok: usize,
+    pub tasks_failed: usize,
+    pub results: Vec<AgentTaskResult>,
+}
+
+/// Default task queue location: `~/.tallow/agent/tasks/`.
+fn default_task_queue_dir() -> Result<std::path::PathBuf, String> {
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .map_err(|_| "agent runtime: cannot determine home directory (HOME unset)".to_string())?;
+    Ok(std::path::PathBuf::from(home)
+        .join(".tallow")
+        .join("agent")
+        .join("tasks"))
 }
 
 // ── Tests ───────────────────────────────────────────────────────────────────

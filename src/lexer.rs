@@ -569,6 +569,15 @@ impl<'src> Lexer<'src> {
                 continue;
             }
 
+            // `{}` is literal text, not an empty interpolation: `"{}"` is a
+            // common format/JSON literal and must not start an expression.
+            if ch == b'{' && self.pos + 1 < self.bytes.len() && self.bytes[self.pos + 1] == b'}' {
+                value.push('{');
+                value.push('}');
+                self.advance();
+                self.advance();
+                continue;
+            }
             // Interpolation: unescaped `{` starts an embedded expression
             if ch == b'{' {
                 self.advance(); // consume '{'
@@ -621,6 +630,15 @@ impl<'src> Lexer<'src> {
                 continue;
             }
 
+            // `{}` is literal text, not an empty interpolation: `"{}"` is a
+            // common format/JSON literal and must not start an expression.
+            if ch == b'{' && self.pos + 1 < self.bytes.len() && self.bytes[self.pos + 1] == b'}' {
+                value.push('{');
+                value.push('}');
+                self.advance();
+                self.advance();
+                continue;
+            }
             // Interpolation inside triple-quoted strings
             if ch == b'{' {
                 self.advance();
@@ -712,6 +730,15 @@ impl<'src> Lexer<'src> {
                 continue;
             }
 
+            // `{}` is literal text, not an empty interpolation: `"{}"` is a
+            // common format/JSON literal and must not start an expression.
+            if ch == b'{' && self.pos + 1 < self.bytes.len() && self.bytes[self.pos + 1] == b'}' {
+                value.push('{');
+                value.push('}');
+                self.advance();
+                self.advance();
+                continue;
+            }
             // Another interpolation
             if ch == b'{' {
                 self.advance(); // consume '{'

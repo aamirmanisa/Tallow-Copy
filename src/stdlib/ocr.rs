@@ -30,7 +30,7 @@ pub fn dispatch_method(object: &Value, method: &str, _args: Vec<Value>) -> Optio
 }
 
 /// Run tesseract OCR on image bytes, returning structured OcrResult.
-fn ocr_extract(mut args: Vec<Value>) -> StdlibResult {
+fn ocr_extract(args: Vec<Value>) -> StdlibResult {
     let image_data = match args.first() {
         Some(Value::Bytes(data)) => data.clone(),
         Some(other) => {
@@ -116,7 +116,7 @@ fn ocr_extract(mut args: Vec<Value>) -> StdlibResult {
 }
 
 /// Parse OCR text into a structured table using whitespace heuristics.
-fn ocr_parse_table(mut args: Vec<Value>) -> StdlibResult {
+fn ocr_parse_table(args: Vec<Value>) -> StdlibResult {
     let ocr_text = match args.first() {
         Some(Value::String(s)) => s.clone(),
         Some(other) => {

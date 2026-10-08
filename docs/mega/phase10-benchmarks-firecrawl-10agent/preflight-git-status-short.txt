@@ -1,0 +1,1453 @@
+ M .claude/commands/baseline-ui.md
+ M .claude/commands/fixing-accessibility.md
+ M .claude/commands/fixing-motion-performance.md
+ M .claude/settings.json
+ M .claude/settings.local.json
+ M .github/workflows/hackthecart-ci.yml
+ M .github/workflows/release.yml
+ M .gitignore
+ D .playwright-mcp/page-2026-04-04T23-58-07-832Z.yml
+ D .playwright-mcp/page-2026-04-05T17-31-10-670Z.yml
+ D .playwright-mcp/page-2026-04-06T16-48-05-567Z.yml
+ D .playwright-mcp/page-2026-04-06T16-48-47-564Z.yml
+ D .playwright-mcp/page-2026-04-06T16-49-37-570Z.yml
+ D .playwright-mcp/page-2026-04-06T16-50-01-014Z.yml
+ D .playwright-mcp/page-2026-04-06T16-50-26-337Z.yml
+ D .playwright-mcp/page-2026-04-06T16-51-01-473Z.yml
+ D .playwright-mcp/page-2026-04-06T16-51-53-637Z.yml
+ D .playwright-mcp/page-2026-04-07T04-22-26-315Z.yml
+ D .playwright-mcp/page-2026-04-10T04-05-06-173Z.yml
+ D .playwright-mcp/page-2026-04-10T04-05-37-781Z.yml
+ D .playwright-mcp/page-2026-04-10T04-13-27-293Z.yml
+ D .playwright-mcp/page-2026-04-10T04-13-59-674Z.yml
+ D .playwright-mcp/page-2026-04-10T04-14-23-847Z.yml
+ D .playwright-mcp/page-2026-04-10T04-15-11-679Z.yml
+ D .playwright-mcp/page-2026-04-10T04-15-36-115Z.yml
+ D .playwright-mcp/page-2026-04-10T04-15-50-767Z.yml
+ D .playwright-mcp/page-2026-04-10T04-16-07-961Z.yml
+ D .playwright-mcp/page-2026-04-10T04-16-34-199Z.yml
+ D .playwright-mcp/page-2026-04-10T13-02-03-436Z.yml
+ D .playwright-mcp/page-2026-04-10T14-08-57-510Z.yml
+ D .playwright-mcp/page-2026-04-10T14-15-26-800Z.yml
+ D .playwright-mcp/page-2026-04-10T14-34-47-119Z.yml
+ D .playwright-mcp/page-2026-04-10T15-11-15-659Z.yml
+ D .playwright-mcp/page-2026-04-10T16-41-33-499Z.yml
+ D .playwright-mcp/page-2026-04-10T16-41-45-163Z.png
+ D .playwright-mcp/page-2026-04-10T16-49-53-928Z.yml
+ D .playwright-mcp/page-2026-04-10T16-53-20-871Z.png
+ D .playwright-mcp/page-2026-04-10T17-37-01-699Z.yml
+ D .playwright-mcp/page-2026-04-10T17-37-10-101Z.png
+ D .playwright-mcp/page-2026-04-10T17-37-49-373Z.png
+ D .playwright-mcp/page-2026-04-10T17-38-23-328Z.yml
+ D .playwright-mcp/page-2026-04-10T17-38-33-144Z.png
+ D .playwright-mcp/page-2026-04-10T17-38-45-248Z.yml
+ D .playwright-mcp/page-2026-04-10T17-39-19-091Z.yml
+ D .playwright-mcp/page-2026-04-10T17-39-28-418Z.png
+ D .playwright-mcp/page-2026-04-10T17-39-54-432Z.yml
+ D .playwright-mcp/page-2026-04-10T17-40-09-976Z.png
+ D .playwright-mcp/page-2026-04-10T17-40-30-630Z.yml
+ D .playwright-mcp/page-2026-04-10T17-40-42-131Z.png
+ D .playwright-mcp/page-2026-04-10T17-41-21-095Z.yml
+ D .playwright-mcp/page-2026-04-10T17-41-30-522Z.png
+ D .playwright-mcp/page-2026-04-10T17-42-15-024Z.png
+ D .playwright-mcp/page-2026-04-10T17-43-56-247Z.png
+ D .playwright-mcp/page-2026-04-10T17-44-21-650Z.png
+ D .playwright-mcp/page-2026-04-10T17-50-31-965Z.yml
+ D .playwright-mcp/page-2026-04-10T17-50-41-631Z.png
+ D .playwright-mcp/page-2026-04-10T18-10-38-376Z.yml
+ D .playwright-mcp/page-2026-04-10T18-10-48-986Z.png
+ D .playwright-mcp/page-2026-04-10T18-11-14-632Z.yml
+ D .playwright-mcp/page-2026-04-10T20-33-36-675Z.yml
+ D .playwright-mcp/page-2026-04-10T20-36-00-750Z.png
+ D .playwright-mcp/page-2026-04-10T20-36-59-402Z.png
+ D .playwright-mcp/page-2026-04-10T20-37-14-805Z.yml
+ D .playwright-mcp/page-2026-04-10T20-37-19-917Z.png
+ D .playwright-mcp/page-2026-04-10T20-37-36-916Z.yml
+ D .playwright-mcp/page-2026-04-10T20-37-58-150Z.png
+ D .playwright-mcp/page-2026-04-10T20-38-10-514Z.yml
+ D .playwright-mcp/page-2026-04-10T20-38-34-004Z.yml
+ D .playwright-mcp/page-2026-04-10T20-39-02-043Z.png
+ D .playwright-mcp/page-2026-04-10T20-39-23-134Z.yml
+ D .playwright-mcp/page-2026-04-10T20-39-27-707Z.png
+ D .playwright-mcp/page-2026-04-10T20-39-42-354Z.yml
+ D .playwright-mcp/page-2026-04-10T20-39-47-027Z.png
+ D .playwright-mcp/page-2026-04-10T20-40-01-213Z.yml
+ D .playwright-mcp/page-2026-04-10T20-40-39-435Z.yml
+ D .playwright-mcp/page-2026-04-10T20-40-45-153Z.png
+ D .playwright-mcp/page-2026-04-10T20-41-04-711Z.yml
+ D .playwright-mcp/page-2026-04-10T20-41-17-943Z.yml
+ D .playwright-mcp/page-2026-04-10T20-41-30-988Z.yml
+ D .playwright-mcp/page-2026-04-10T20-41-35-579Z.png
+ D .playwright-mcp/page-2026-04-10T20-41-47-157Z.yml
+ D .playwright-mcp/page-2026-04-10T21-11-59-369Z.yml
+ D .playwright-mcp/page-2026-04-10T21-12-04-976Z.png
+ D .playwright-mcp/page-2026-04-10T21-12-11-421Z.yml
+ D .playwright-mcp/page-2026-04-10T21-12-28-443Z.yml
+ D .playwright-mcp/page-2026-04-10T21-12-32-905Z.png
+ D .playwright-mcp/page-2026-04-10T21-12-47-851Z.yml
+ D .playwright-mcp/page-2026-04-10T21-12-53-602Z.png
+ D .playwright-mcp/page-2026-04-10T21-13-05-539Z.yml
+ D .playwright-mcp/page-2026-04-10T21-13-17-737Z.yml
+ D .playwright-mcp/page-2026-04-10T21-13-22-473Z.png
+ D .playwright-mcp/page-2026-04-10T21-13-32-522Z.yml
+ D .playwright-mcp/page-2026-04-10T21-13-37-847Z.yml
+ D .playwright-mcp/page-2026-04-10T21-13-46-550Z.png
+ D .playwright-mcp/page-2026-04-10T21-14-05-655Z.yml
+ D .playwright-mcp/page-2026-04-10T21-14-10-655Z.png
+ D .playwright-mcp/page-2026-04-10T21-14-24-960Z.yml
+ D .playwright-mcp/page-2026-04-10T21-14-29-744Z.png
+ D .playwright-mcp/page-2026-04-10T21-20-07-724Z.yml
+ D .playwright-mcp/page-2026-04-10T21-20-14-112Z.png
+ D .playwright-mcp/page-2026-04-10T21-21-09-727Z.yml
+ D .playwright-mcp/page-2026-04-10T21-21-15-754Z.yml
+ D .playwright-mcp/page-2026-04-10T21-21-20-971Z.png
+ D .playwright-mcp/page-2026-04-10T21-26-56-071Z.yml
+ D .playwright-mcp/page-2026-04-10T21-27-39-929Z.yml
+ D .playwright-mcp/page-2026-04-10T21-28-26-945Z.yml
+ D .playwright-mcp/page-2026-04-10T21-29-46-904Z.yml
+ D .playwright-mcp/page-2026-04-10T21-29-59-835Z.png
+ D .playwright-mcp/page-2026-04-10T21-30-33-827Z.yml
+ D .playwright-mcp/page-2026-04-10T21-30-39-930Z.png
+ D .playwright-mcp/page-2026-04-10T21-31-05-016Z.yml
+ D .playwright-mcp/page-2026-04-10T21-31-11-354Z.png
+ D .playwright-mcp/page-2026-04-10T21-32-10-645Z.yml
+ D .playwright-mcp/page-2026-04-10T21-32-16-582Z.png
+ D .playwright-mcp/page-2026-04-10T21-33-16-368Z.yml
+ D .playwright-mcp/page-2026-04-10T21-33-24-307Z.yml
+ D .playwright-mcp/page-2026-04-10T21-33-31-153Z.png
+ D .playwright-mcp/page-2026-04-10T21-34-26-486Z.yml
+ D .playwright-mcp/page-2026-04-10T21-34-41-249Z.yml
+ D .playwright-mcp/page-2026-04-10T21-34-47-611Z.yml
+ D .playwright-mcp/page-2026-04-10T21-34-52-910Z.png
+ D .playwright-mcp/page-2026-04-10T21-36-39-180Z.yml
+ D .playwright-mcp/page-2026-04-10T21-36-45-795Z.yml
+ D .playwright-mcp/page-2026-04-10T21-36-52-775Z.png
+ D .playwright-mcp/page-2026-04-10T21-38-02-236Z.yml
+ D .playwright-mcp/page-2026-04-10T21-38-10-113Z.yml
+ D .playwright-mcp/page-2026-04-10T21-38-16-715Z.png
+ D .playwright-mcp/page-2026-04-10T21-38-25-180Z.yml
+ D .playwright-mcp/page-2026-04-10T21-38-32-977Z.png
+ D .playwright-mcp/page-2026-04-10T21-46-53-109Z.yml
+ D .playwright-mcp/page-2026-04-10T21-47-51-940Z.yml
+ D .playwright-mcp/page-2026-04-10T21-47-58-638Z.yml
+ D .playwright-mcp/page-2026-04-10T21-48-05-346Z.png
+ D .playwright-mcp/page-2026-04-10T21-48-15-715Z.yml
+ D .playwright-mcp/page-2026-04-10T21-48-21-762Z.yml
+ D .playwright-mcp/page-2026-04-10T21-48-38-517Z.yml
+ D .playwright-mcp/page-2026-04-10T21-48-44-693Z.png
+ D .playwright-mcp/page-2026-04-10T21-48-59-171Z.yml
+ D .playwright-mcp/page-2026-04-10T21-49-05-896Z.yml
+ D .playwright-mcp/page-2026-04-10T21-49-10-438Z.png
+ D .playwright-mcp/page-2026-04-10T21-50-16-626Z.yml
+ D .playwright-mcp/page-2026-04-10T21-50-23-464Z.yml
+ D .playwright-mcp/page-2026-04-10T21-50-30-876Z.png
+ D .playwright-mcp/page-2026-04-10T21-55-11-800Z.yml
+ D .playwright-mcp/page-2026-04-10T21-55-54-559Z.yml
+ D .playwright-mcp/page-2026-04-10T21-56-55-719Z.yml
+ D .playwright-mcp/page-2026-04-10T22-02-06-446Z.yml
+ D .playwright-mcp/page-2026-04-10T22-09-49-225Z.yml
+ D .playwright-mcp/page-2026-04-10T22-10-32-459Z.yml
+ D .playwright-mcp/page-2026-04-10T22-20-57-574Z.yml
+ D .playwright-mcp/page-2026-04-10T22-21-03-586Z.png
+ D .playwright-mcp/page-2026-04-10T22-21-13-137Z.yml
+ D .playwright-mcp/page-2026-04-10T22-21-19-337Z.png
+ D .playwright-mcp/page-2026-04-10T22-21-30-910Z.yml
+ D .playwright-mcp/page-2026-04-10T22-21-37-433Z.png
+ D .playwright-mcp/page-2026-04-10T22-21-55-768Z.png
+ D .playwright-mcp/page-2026-04-10T22-22-46-926Z.yml
+ D .playwright-mcp/page-2026-04-10T22-32-36-548Z.yml
+ D .playwright-mcp/page-2026-04-10T22-33-19-016Z.yml
+ D .playwright-mcp/page-2026-04-10T22-34-01-456Z.yml
+ D .playwright-mcp/page-2026-04-10T22-35-21-076Z.yml
+ D .playwright-mcp/page-2026-04-10T22-35-28-764Z.png
+ D .playwright-mcp/page-2026-04-10T22-39-19-260Z.yml
+ D .playwright-mcp/page-2026-04-10T22-40-29-228Z.yml
+ D .playwright-mcp/page-2026-04-10T22-46-58-739Z.yml
+ D .playwright-mcp/page-2026-04-10T22-47-40-795Z.yml
+ D .playwright-mcp/page-2026-04-10T22-53-21-686Z.yml
+ D .playwright-mcp/page-2026-04-10T22-53-29-210Z.png
+ D .playwright-mcp/page-2026-04-10T22-55-04-654Z.yml
+ D .playwright-mcp/page-2026-04-10T22-55-11-161Z.png
+ D .playwright-mcp/page-2026-04-10T22-56-23-532Z.yml
+ D .playwright-mcp/page-2026-04-10T22-56-33-529Z.yml
+ D .playwright-mcp/page-2026-04-10T22-57-01-941Z.png
+ D .playwright-mcp/page-2026-04-10T22-57-31-133Z.yml
+ D .playwright-mcp/page-2026-04-10T22-57-44-975Z.yml
+ D .playwright-mcp/page-2026-04-10T22-57-54-061Z.png
+ D .playwright-mcp/page-2026-04-10T22-59-11-849Z.yml
+ D .playwright-mcp/page-2026-04-10T22-59-29-895Z.yml
+ D .playwright-mcp/page-2026-04-10T22-59-42-794Z.yml
+ D .playwright-mcp/page-2026-04-10T22-59-51-159Z.png
+ D .playwright-mcp/page-2026-04-11T00-26-29-440Z.yml
+ D .playwright-mcp/page-2026-04-11T00-26-48-388Z.yml
+ D .playwright-mcp/page-2026-04-11T00-27-52-752Z.yml
+ D .playwright-mcp/page-2026-04-11T00-32-10-523Z.yml
+ D .playwright-mcp/page-2026-04-11T00-32-28-058Z.yml
+ D .playwright-mcp/page-2026-04-11T00-37-44-749Z.yml
+ D .playwright-mcp/page-2026-04-11T00-38-14-759Z.yml
+ D .playwright-mcp/page-2026-04-11T00-38-29-300Z.yml
+ D .playwright-mcp/page-2026-04-11T00-38-39-667Z.yml
+ D .playwright-mcp/page-2026-04-11T00-48-09-449Z.yml
+ D .playwright-mcp/page-2026-04-11T00-48-38-414Z.yml
+ D .playwright-mcp/page-2026-04-11T00-48-52-290Z.yml
+ D .playwright-mcp/page-2026-04-11T00-49-05-159Z.yml
+ D .playwright-mcp/page-2026-04-11T00-50-06-819Z.yml
+ D .playwright-mcp/page-2026-04-11T00-50-19-116Z.yml
+ D .playwright-mcp/page-2026-04-11T00-50-34-141Z.yml
+ D .playwright-mcp/page-2026-04-11T00-50-41-333Z.yml
+ D .playwright-mcp/page-2026-04-11T00-51-21-317Z.yml
+ D .playwright-mcp/page-2026-04-11T00-51-35-838Z.yml
+ D .playwright-mcp/page-2026-04-11T00-52-40-490Z.yml
+ D .playwright-mcp/page-2026-04-11T00-52-55-039Z.yml
+ D .playwright-mcp/page-2026-04-11T00-53-06-670Z.yml
+ D .playwright-mcp/page-2026-04-11T01-01-49-946Z.yml
+ D .playwright-mcp/page-2026-04-11T01-02-25-010Z.yml
+ D .playwright-mcp/page-2026-04-11T01-12-49-781Z.yml
+ D .playwright-mcp/page-2026-04-11T01-13-09-808Z.yml
+ D .playwright-mcp/page-2026-04-11T01-13-26-811Z.yml
+ D .playwright-mcp/page-2026-04-11T01-13-44-126Z.yml
+ D .playwright-mcp/page-2026-04-11T01-13-59-758Z.yml
+ D .playwright-mcp/page-2026-04-11T01-14-25-405Z.yml
+ D .playwright-mcp/page-2026-04-11T01-14-45-783Z.yml
+ D .playwright-mcp/page-2026-04-11T01-15-16-381Z.yml
+ D .playwright-mcp/page-2026-04-11T01-15-34-546Z.yml
+ D .playwright-mcp/page-2026-04-11T01-15-43-561Z.yml
+ D .playwright-mcp/page-2026-04-11T01-15-53-423Z.yml
+ D .playwright-mcp/page-2026-04-11T01-16-10-782Z.yml
+ D .playwright-mcp/page-2026-04-11T01-16-36-612Z.yml
+ D .playwright-mcp/page-2026-04-11T01-16-44-093Z.yml
+ D .playwright-mcp/page-2026-04-11T01-17-00-271Z.yml
+ D .playwright-mcp/page-2026-04-11T01-18-02-501Z.yml
+ D .playwright-mcp/page-2026-04-11T01-18-14-945Z.yml
+ D .playwright-mcp/page-2026-04-11T01-21-04-524Z.yml
+ D .playwright-mcp/page-2026-04-11T01-56-35-849Z.yml
+ D .playwright-mcp/page-2026-04-11T01-56-53-025Z.yml
+ D .playwright-mcp/page-2026-04-11T01-59-54-525Z.yml
+ D .playwright-mcp/page-2026-04-11T02-00-01-255Z.yml
+ D .playwright-mcp/page-2026-04-11T02-01-46-839Z.yml
+ D .playwright-mcp/page-2026-04-11T02-01-53-527Z.yml
+ D .playwright-mcp/page-2026-04-11T02-04-47-291Z.yml
+ D .playwright-mcp/page-2026-04-11T02-04-53-704Z.yml
+ D .playwright-mcp/page-2026-04-11T02-04-59-864Z.yml
+ D .playwright-mcp/page-2026-04-11T02-08-24-180Z.yml
+ D .playwright-mcp/page-2026-04-11T02-08-31-118Z.yml
+ D .playwright-mcp/page-2026-04-11T02-37-35-043Z.yml
+ D .playwright-mcp/page-2026-04-11T02-37-47-254Z.yml
+ D .playwright-mcp/page-2026-04-11T02-40-49-726Z.yml
+ D .playwright-mcp/page-2026-04-11T03-16-45-413Z.yml
+ D .playwright-mcp/page-2026-04-11T04-02-02-857Z.yml
+ D .playwright-mcp/page-2026-04-11T04-04-18-654Z.yml
+ D .playwright-mcp/page-2026-04-11T17-41-54-611Z.yml
+ D .playwright-mcp/page-2026-04-11T17-44-14-908Z.yml
+ D .playwright-mcp/page-2026-04-11T17-46-19-119Z.yml
+ D .playwright-mcp/page-2026-04-11T17-47-30-117Z.yml
+ D .playwright-mcp/page-2026-04-11T17-47-59-147Z.yml
+ D .playwright-mcp/page-2026-04-11T17-48-59-979Z.yml
+ D .playwright-mcp/page-2026-04-11T17-49-41-251Z.yml
+ D .playwright-mcp/page-2026-04-11T19-55-50-551Z.yml
+ D .playwright-mcp/page-2026-04-11T19-56-22-739Z.yml
+ D .playwright-mcp/page-2026-04-11T19-56-27-266Z.yml
+ D .playwright-mcp/page-2026-04-11T19-56-27-652Z.yml
+ D .playwright-mcp/page-2026-04-11T20-54-18-509Z.yml
+ M CLAUDE.md
+ M Cargo.lock
+ M Cargo.toml
+ M apps/tallowsync/package-lock.json
+ M apps/tallowsync/package.json
+ M apps/tallowsync/src-tauri/Cargo.toml
+ M apps/tallowsync/src-tauri/capabilities/default.json
+ M apps/tallowsync/src-tauri/src/lib.rs
+ M apps/tallowsync/src-tauri/tauri.conf.json
+ M apps/tallowsync/src/App.tsx
+ M apps/tallowsync/src/bindings.ts
+ M crates/tallow-crypto/benches/crypto_benchmarks.rs
+ M crates/tallow-crypto/fuzz/Cargo.toml
+ M crates/tallow-crypto/fuzz/fuzz_targets/fuzz_aes_gcm.rs
+ M crates/tallow-crypto/fuzz/fuzz_targets/fuzz_ed25519_verify.rs
+ M crates/tallow-crypto/fuzz/fuzz_targets/fuzz_file_chunk.rs
+ M crates/tallow-crypto/fuzz/fuzz_targets/fuzz_hkdf.rs
+ M crates/tallow-crypto/fuzz/fuzz_targets/fuzz_nonce_gen.rs
+ M crates/tallow-crypto/fuzz/fuzz_targets/fuzz_x25519_dh.rs
+ M crates/tallow-crypto/src/error.rs
+ M crates/tallow-crypto/src/file/decrypt.rs
+ M crates/tallow-crypto/src/file/encrypt.rs
+ M crates/tallow-crypto/src/hash/domain.rs
+ M crates/tallow-crypto/src/hash/merkle.rs
+ M crates/tallow-crypto/src/hash/mod.rs
+ M crates/tallow-crypto/src/kdf/argon2.rs
+ M crates/tallow-crypto/src/kdf/eff_wordlist.rs
+ M crates/tallow-crypto/src/kdf/hkdf.rs
+ M crates/tallow-crypto/src/kdf/mod.rs
+ M crates/tallow-crypto/src/kdf/password.rs
+ M crates/tallow-crypto/src/kem/hybrid.rs
+ M crates/tallow-crypto/src/kem/mlkem.rs
+ M crates/tallow-crypto/src/kem/mod.rs
+ M crates/tallow-crypto/src/kem/x25519.rs
+ M crates/tallow-crypto/src/keys/identity.rs
+ M crates/tallow-crypto/src/keys/prekeys.rs
+ M crates/tallow-crypto/src/keys/rotation.rs
+ M crates/tallow-crypto/src/keys/storage.rs
+ M crates/tallow-crypto/src/lib.rs
+ M crates/tallow-crypto/src/mem/wipe.rs
+ M crates/tallow-crypto/src/pake/cpace.rs
+ M crates/tallow-crypto/src/pake/mod.rs
+ M crates/tallow-crypto/src/ratchet/double.rs
+ M crates/tallow-crypto/src/ratchet/sparse_pq.rs
+ M crates/tallow-crypto/src/ratchet/triple.rs
+ M crates/tallow-crypto/src/sig/ed25519.rs
+ M crates/tallow-crypto/src/sig/file_signing.rs
+ M crates/tallow-crypto/src/sig/hybrid.rs
+ M crates/tallow-crypto/src/sig/mldsa.rs
+ M crates/tallow-crypto/src/sig/mod.rs
+ M crates/tallow-crypto/src/sig/slhdsa.rs
+ M crates/tallow-crypto/src/symmetric/negotiation.rs
+ M crates/tallow-crypto/src/symmetric/nonce.rs
+ M crates/tallow-crypto/tests/proptest_crypto.rs
+ M crates/tallow-crypto/tests/wasm_compat.rs
+ M crates/tallow-crypto/tests/wycheproof_tests.rs
+ M crates/tallow-daemon/Cargo.toml
+ M crates/tallow-daemon/src/auth.rs
+ M crates/tallow-daemon/src/catchup.rs
+ M crates/tallow-daemon/src/config.rs
+ M crates/tallow-daemon/src/conflict.rs
+ M crates/tallow-daemon/src/db.rs
+ M crates/tallow-daemon/src/delta.rs
+ M crates/tallow-daemon/src/executor.rs
+ M crates/tallow-daemon/src/main.rs
+ M crates/tallow-daemon/src/mesh.rs
+ M crates/tallow-daemon/src/queue.rs
+ M crates/tallow-daemon/src/resume.rs
+ M crates/tallow-daemon/src/routes/jobs.rs
+ M crates/tallow-daemon/src/routes/mod.rs
+ M crates/tallow-daemon/src/routes/shutdown.rs
+ M crates/tallow-daemon/src/routes/sync.rs
+ M crates/tallow-daemon/src/service.rs
+ M crates/tallow-daemon/src/sse.rs
+ M crates/tallow-daemon/src/sync_executor.rs
+ M crates/tallow-daemon/src/throttle.rs
+ M crates/tallow-daemon/src/watcher.rs
+ M crates/tallow-net/src/discovery/lan.rs
+ M crates/tallow-net/src/discovery/mdns.rs
+ M crates/tallow-net/src/error.rs
+ M crates/tallow-net/src/lib.rs
+ M crates/tallow-net/src/nat/candidates.rs
+ M crates/tallow-net/src/nat/detection.rs
+ M crates/tallow-net/src/nat/hole_punch.rs
+ M crates/tallow-net/src/nat/mod.rs
+ M crates/tallow-net/src/nat/stun.rs
+ M crates/tallow-net/src/nat/turn.rs
+ M crates/tallow-net/src/nat/upnp.rs
+ M crates/tallow-net/src/privacy/doh.rs
+ M crates/tallow-net/src/privacy/socks5.rs
+ M crates/tallow-net/src/privacy/tor_control.rs
+ M crates/tallow-net/src/privacy/traffic_analysis.rs
+ M crates/tallow-net/src/relay/client.rs
+ M crates/tallow-net/src/relay/directory.rs
+ M crates/tallow-net/src/signaling/client.rs
+ M crates/tallow-net/src/signaling/mod.rs
+ M crates/tallow-net/src/signaling/protocol.rs
+ M crates/tallow-net/src/transport/bandwidth.rs
+ M crates/tallow-net/src/transport/fallback.rs
+ M crates/tallow-net/src/transport/negotiation.rs
+ M crates/tallow-net/src/transport/peer_channel.rs
+ M crates/tallow-net/src/transport/quic.rs
+ M crates/tallow-net/src/transport/reconnect.rs
+ M crates/tallow-net/src/transport/tcp_tls.rs
+ M crates/tallow-net/src/transport/tls_config.rs
+ M crates/tallow-net/tests/proxy_integration.rs
+ M crates/tallow-protocol/src/chat/encrypt.rs
+ M crates/tallow-protocol/src/chat/message.rs
+ M crates/tallow-protocol/src/chat/mod.rs
+ M crates/tallow-protocol/src/chat/session.rs
+ M crates/tallow-protocol/src/compression/brotli.rs
+ M crates/tallow-protocol/src/compression/lz4.rs
+ M crates/tallow-protocol/src/compression/lzma.rs
+ M crates/tallow-protocol/src/compression/mod.rs
+ M crates/tallow-protocol/src/compression/pipeline.rs
+ M crates/tallow-protocol/src/compression/zstd.rs
+ M crates/tallow-protocol/src/kex.rs
+ M crates/tallow-protocol/src/lib.rs
+ M crates/tallow-protocol/src/metadata/filename.rs
+ M crates/tallow-protocol/src/metadata/mod.rs
+ M crates/tallow-protocol/src/metadata/stripper.rs
+ M crates/tallow-protocol/src/multi.rs
+ M crates/tallow-protocol/src/room/code.rs
+ M crates/tallow-protocol/src/room/manager.rs
+ M crates/tallow-protocol/src/room/mod.rs
+ M crates/tallow-protocol/src/transfer/chunking.rs
+ M crates/tallow-protocol/src/transfer/exclusion.rs
+ M crates/tallow-protocol/src/transfer/manifest.rs
+ M crates/tallow-protocol/src/transfer/mod.rs
+ M crates/tallow-protocol/src/transfer/receive.rs
+ M crates/tallow-protocol/src/transfer/resume.rs
+ M crates/tallow-protocol/src/transfer/sanitize.rs
+ M crates/tallow-protocol/src/wire/codec.rs
+ M crates/tallow-protocol/src/wire/messages.rs
+ M crates/tallow-protocol/src/wire/mod.rs
+ M crates/tallow-protocol/src/wire/version.rs
+ M docs/TALLOW-CAPABILITIES.md
+ M docs/browser-specs.md
+ M docs/tallow-transfer-browser-guide.html
+ M docs/transfer-reference.html
+ M examples/hello_simple.ll
+ M examples/struct_array.ll
+ M hackthecart/Cargo.lock
+ M hackthecart/api/Cargo.toml
+ M hackthecart/api/openapi.yaml
+ M hackthecart/api/src/auth/routes.rs
+ M hackthecart/api/src/lib.rs
+ M hackthecart/api/src/observability.rs
+ M hackthecart/api/src/routes/billing.rs
+ M hackthecart/api/src/routes/gdpr.rs
+ M hackthecart/api/src/routes/recipe_to_basket.rs
+ M hackthecart/api/src/routes/search.rs
+ M hackthecart/api/src/routes/sse.rs
+ M hackthecart/api/src/routes/store_profile.rs
+ M hackthecart/api/src/routes/watchlist.rs
+ M hackthecart/api/src/state.rs
+ M hackthecart/api/tests/route_equivalents.rs
+ M hackthecart/api/tests/route_honesty_audit.rs
+ M hackthecart/api/tests/route_recipe_to_basket.rs
+ M hackthecart/api/tests/route_search.rs
+ M hackthecart/api/tests/routes.rs
+ M hackthecart/emails/emails/price-alert.tsx
+ M hackthecart/fastembed/src/main.rs
+ M hackthecart/import/tallow/canonical_matcher.tl
+ M hackthecart/import/tallow/common_crawl_recipes.tl
+ M hackthecart/import/tallow/equivalence_clusterer.tl
+ M hackthecart/import/tallow/observability.tl
+ M hackthecart/import/tallow/price_crawler_common.tl
+ M hackthecart/import/tallow/shipt_markup_compare.tl
+ M hackthecart/import/tallow/store_sources.tl
+ M hackthecart/indexer/src/document.rs
+ M hackthecart/indexer/src/main.rs
+ M hackthecart/infra/deploy/smoke_test.tl
+ M hackthecart/infra/meilisearch/settings.json
+ M hackthecart/infra/scripts/bulk_nutrition.js
+ M hackthecart/infra/scripts/scrape_heb.mjs
+ M hackthecart/infra/scripts/scrape_stores.mjs
+ M hackthecart/legal/LAUNCH_CHECKLIST.md
+ M hackthecart/legal/README.md
+ M hackthecart/mailer/src/templates.rs
+ M hackthecart/storage/src/watchlists.rs
+ M hackthecart/web/package.json
+ M hackthecart/web/public/robots.txt
+ M hackthecart/web/src/components/Footer.astro
+ M hackthecart/web/src/components/MobileFilterSheet.svelte
+ M hackthecart/web/src/components/ProductDetail.svelte
+ M hackthecart/web/src/components/SearchBox.svelte
+ M hackthecart/web/src/components/SearchResults.svelte
+ M hackthecart/web/src/components/ZipPrompt.svelte
+ M hackthecart/web/src/layouts/Layout.astro
+ M hackthecart/web/src/lib/api-client.ts
+ M hackthecart/web/src/pages/city/[zip].astro
+ M hackthecart/web/src/pages/index.astro
+ M hackthecart/web/src/pages/privacy.astro
+ M hackthecart/web/src/pages/product/[slug].astro
+ M hackthecart/web/src/pages/recipe.astro
+ M hackthecart/web/src/pages/search.astro
+ M hackthecart/web/src/pages/store/[chain].astro
+ M hackthecart/web/src/pages/stores.astro
+ M hackthecart/web/src/pages/terms.astro
+ D heb-milk-search.jpg
+ D hetzner-console.jpg
+ D hetzner-gen-token.jpg
+ D hetzner-htc-dashboard.jpg
+ D hetzner-primaryips.jpg
+ D hetzner-rescue.jpg
+ D hetzner-server-overview.jpg
+ D hetzner-servers.jpg
+ D hetzner-sshkeys.jpg
+ D hetzner-token-created.jpg
+ D hetzner-token-reveal.jpg
+ D hetzner-tokens.jpg
+ D homepage-final.png
+ D homepage-full.png
+ M install.ps1
+ D kroger-api-products.jpg
+ D kroger-dev-home.jpg
+ D kroger-dev.jpg
+ D kroger-personal-app.jpg
+ D kroger-register-app.jpg
+ D kroger-registered.jpg
+ D kroger-review-bottom.jpg
+ D kroger-step2.jpg
+ D kroger-step3-review.jpg
+ D kroger-verify.jpg
+ M package-lock.json
+ M package.json
+ D prod-all-products.jpg
+ D prod-chicken-final.jpg
+ D prod-final-search.jpg
+ D prod-homepage.jpg
+ D prod-recipe.jpg
+ D prod-search-fixed.jpg
+ D prod-search-loaded.jpg
+ D prod-store-heb-final.jpg
+ D prod-store-heb.jpg
+ D prod-working-search.jpg
+ D product-click-test.jpg
+ D product-detail-final.jpg
+ D product-detail-live.jpg
+ D recipe-page.png
+ D recipe-results.png
+ D search-chicken-bottom.png
+ D search-chicken-fixed.png
+ D search-chicken-images.png
+ D search-chicken.png
+ M seed_production.sql
+ M src/agent_comm.rs
+ M src/agent_memory.rs
+ M src/agent_observability.rs
+ M src/agent_pass.rs
+ M src/agent_reasoning.rs
+ M src/agent_runtime.rs
+ M src/agent_safety_pass.rs
+ M src/ai_act_pass.rs
+ M src/ast.rs
+ M src/browser/ab_detector.rs
+ M src/browser/accessibility.rs
+ M src/browser/adaptive_crawler.rs
+ M src/browser/affiliate.rs
+ M src/browser/ai_extract.rs
+ M src/browser/antibot.rs
+ M src/browser/auth.rs
+ M src/browser/basket_optimizer.rs
+ M src/browser/canary.rs
+ M src/browser/captcha.rs
+ M src/browser/cdp.rs
+ M src/browser/circuit_breaker.rs
+ M src/browser/compliance.rs
+ M src/browser/config/browser_conf.rs
+ M src/browser/config/loader.rs
+ M src/browser/config/mod.rs
+ M src/browser/config/stealth_conf.rs
+ M src/browser/cookie_farm.rs
+ M src/browser/crawl_queue.rs
+ M src/browser/devices.rs
+ M src/browser/distributed/coordinator.rs
+ M src/browser/distributed/discovery.rs
+ M src/browser/distributed/mod.rs
+ M src/browser/distributed/registry.rs
+ M src/browser/distributed/relay.rs
+ M src/browser/distributed/scheduler.rs
+ M src/browser/dlq.rs
+ M src/browser/download.rs
+ M src/browser/element.rs
+ M src/browser/emulation.rs
+ M src/browser/error.rs
+ M src/browser/fingerprint_validator.rs
+ M src/browser/frame.rs
+ M src/browser/html_parser.rs
+ M src/browser/http2_fingerprint.rs
+ M src/browser/interaction.rs
+ M src/browser/job_queue.rs
+ M src/browser/markdown.rs
+ M src/browser/ml/embeddings.rs
+ M src/browser/ml/ml_matcher.rs
+ M src/browser/ml/vector_store.rs
+ M src/browser/mod.rs
+ M src/browser/network.rs
+ M src/browser/page.rs
+ M src/browser/plugins.rs
+ M src/browser/pool.rs
+ M src/browser/price_history.rs
+ M src/browser/privacy.rs
+ M src/browser/process.rs
+ M src/browser/product_matcher.rs
+ M src/browser/provenance.rs
+ M src/browser/proxy.rs
+ M src/browser/quality_validator.rs
+ M src/browser/ratelimit.rs
+ M src/browser/recipe_parser.rs
+ M src/browser/recording.rs
+ M src/browser/resource_blocker.rs
+ M src/browser/retry.rs
+ M src/browser/robots.rs
+ M src/browser/scheduler.rs
+ M src/browser/schema_drift.rs
+ M src/browser/search_engine.rs
+ M src/browser/search_index.rs
+ M src/browser/selector_chain.rs
+ M src/browser/self_heal.rs
+ M src/browser/session.rs
+ M src/browser/shrinkflation.rs
+ M src/browser/sitemap.rs
+ M src/browser/smart_extract.rs
+ M src/browser/snapshot_sampler.rs
+ M src/browser/stealth.rs
+ M src/browser/stealth_v2.rs
+ M src/browser/structured_data.rs
+ M src/browser/substitution.rs
+ M src/browser/tor_stealth.rs
+ M src/browser/trace.rs
+ M src/browser/triangulation.rs
+ M src/browser/typesense.rs
+ M src/browser/visual.rs
+ M src/browser/warmup.rs
+ M src/browser/zip_rotation.rs
+ M src/cli/daemon.rs
+ M src/consent_pass.rs
+ M src/constitution_pass.rs
+ M src/consttime_pass.rs
+ M src/contract_pass.rs
+ M src/cra_pass.rs
+ M src/crypto_policy_pass.rs
+ M src/detection_pass.rs
+ M src/dp_pass.rs
+ M src/enclave_pass.rs
+ M src/erasure_pass.rs
+ M src/error.rs
+ M src/error_recovery.rs
+ M src/he_pass.rs
+ M src/hw_safety_pass.rs
+ M src/identity_pass.rs
+ M src/interp.rs
+ M src/interp_hackthecart_dispatch.rs
+ M src/legal_pass.rs
+ M src/lexer.rs
+ M src/lineage_pass.rs
+ M src/lsp.rs
+ M src/main.rs
+ M src/merkle_audit.rs
+ M src/mpc_pass.rs
+ M src/net/ip_pool.rs
+ M src/nis2_pass.rs
+ M src/otel_pass.rs
+ M src/parser.rs
+ M src/pec_pass.rs
+ M src/pkg/archive.rs
+ M src/pkg/cache.rs
+ M src/pkg/cli.rs
+ M src/pkg/enterprise.rs
+ M src/pkg/hosted_registry.rs
+ M src/pkg/interface_gen.rs
+ M src/pkg/legal_propagation.rs
+ M src/pkg/lockfile.rs
+ M src/pkg/manifest.rs
+ M src/pkg/mod.rs
+ M src/pkg/registry.rs
+ M src/pkg/resolver.rs
+ M src/pkg/script_runner.rs
+ M src/pkg/semver_req.rs
+ M src/pkg/workspace.rs
+ M src/runtime/browser.rs
+ M src/runtime/crypto_ffi.rs
+ M src/runtime/enterprise_ffi.rs
+ M src/runtime/io_uring_runtime.rs
+ M src/runtime/kernel_tune.rs
+ M src/runtime/mod.rs
+ M src/runtime/transfer_ffi.rs
+ M src/safety_pass.rs
+ M src/sandbox_pass.rs
+ M src/sbom.rs
+ M src/signing.rs
+ M src/smt_export.rs
+ M src/stdlib/compress.rs
+ M src/stdlib/copy.rs
+ M src/stdlib/crypto.rs
+ M src/stdlib/docs.rs
+ M src/stdlib/filter.rs
+ M src/stdlib/forensics.rs
+ M src/stdlib/fs.rs
+ M src/stdlib/html.rs
+ M src/stdlib/http.rs
+ M src/stdlib/io_backend.rs
+ M src/stdlib/mesh.rs
+ M src/stdlib/mod.rs
+ M src/stdlib/net.rs
+ M src/stdlib/osint.rs
+ M src/stdlib/path_util.rs
+ M src/stdlib/platform/unix/xattr.rs
+ M src/stdlib/platform/windows/ntfs_attrs.rs
+ M src/stdlib/process.rs
+ M src/stdlib/rand.rs
+ M src/stdlib/regex.rs
+ M src/stdlib/sync.rs
+ M src/stdlib/time.rs
+ M src/stdlib/transfer.rs
+ M src/stdlib/transfer_net.rs
+ M src/stealth_pass.rs
+ M src/supply_chain.rs
+ M src/tor/manager.rs
+ M src/tor/pool.rs
+ M src/vault/audit.rs
+ M src/vault/autotype.rs
+ M src/vault/db.rs
+ M src/vault/entry.rs
+ M src/vault/generate.rs
+ M src/vault/health.rs
+ M src/vault/import_export.rs
+ M src/vault/mod.rs
+ M src/vault/pqc.rs
+ M src/vault/share.rs
+ M src/vault/ssh_agent.rs
+ M src/vault/sync.rs
+ M src/vault/totp.rs
+ M src/zk_pass.rs
+ M stdlib/browser.tl
+ M stdlib/transfer.tl
+ M tallow-search/Cargo.lock
+ M tallow-search/api/Cargo.toml
+ M tallow-search/api/src/auth.rs
+ M tallow-search/api/src/config.rs
+ M tallow-search/api/src/db/postgres.rs
+ M tallow-search/api/src/db/sqlite_cache.rs
+ M tallow-search/api/src/discovery.rs
+ M tallow-search/api/src/engine.rs
+ M tallow-search/api/src/main.rs
+ M tallow-search/api/src/meili.rs
+ M tallow-search/api/src/models.rs
+ M tallow-search/api/src/proxy.rs
+ M tallow-search/api/src/routes/alerts.rs
+ M tallow-search/api/src/routes/analyze.rs
+ M tallow-search/api/src/routes/auth.rs
+ M tallow-search/api/src/routes/changes.rs
+ M tallow-search/api/src/routes/execute.rs
+ M tallow-search/api/src/routes/export.rs
+ M tallow-search/api/src/routes/health.rs
+ M tallow-search/api/src/routes/jobs.rs
+ M tallow-search/api/src/routes/mod.rs
+ M tallow-search/api/src/routes/presets.rs
+ M tallow-search/api/src/routes/price_history.rs
+ M tallow-search/api/src/routes/product_search.rs
+ M tallow-search/api/src/routes/product_upc.rs
+ M tallow-search/api/src/routes/proxies.rs
+ M tallow-search/api/src/routes/push.rs
+ M tallow-search/api/src/routes/results.rs
+ M tallow-search/api/src/routes/search.rs
+ M tallow-search/api/src/routes/sse.rs
+ M tallow-search/api/src/routes/stores.rs
+ M tallow-search/api/src/routes/webhooks.rs
+ M tallow-search/api/src/scheduler.rs
+ M tallow-search/api/src/state.rs
+ M tallow-search/extension/background.js
+ M tallow-search/extension/manifest.json
+ M tallow-search/extension/popup.js
+ M tallow-search/web/astro.config.mjs
+ M tallow-search/web/package-lock.json
+ M tallow-search/web/package.json
+ M tallow-search/web/src/components/CommandPalette.svelte
+ M tallow-search/web/src/components/ExportPanel.svelte
+ M tallow-search/web/src/components/JobProgress.svelte
+ M tallow-search/web/src/components/LevelSelector.svelte
+ M tallow-search/web/src/components/Nav.astro
+ M tallow-search/web/src/components/SearchBox.svelte
+ M tallow-search/web/src/components/SearchResults.svelte
+ M tallow-search/web/src/lib/api.ts
+ M tallow-search/web/src/lib/push.ts
+ M tallow-search/web/src/lib/types.ts
+ M tallow-search/web/src/pages/jobs/[id].astro
+ M tallow-search/web/src/pages/jobs/index.astro
+ M tallow-search/web/src/pages/jobs/new.astro
+ D test-01-homepage.png
+ D test-02-search-eggs.png
+ D test-03-search-all.png
+ D test-04-search-bread.png
+ D test-05-recipe-manual.png
+ D test-06-stores.png
+ D test-07-store-heb.png
+ D test-08-mobile-home.png
+ D test-09-mobile-search.png
+ D test-10-mobile-recipe.png
+ M tests/browser_codegen_integration.rs
+ M tests/compiler_bench.rs
+ M tests/fixtures/copy_dir.tl
+ M tests/fixtures/copy_single.tl
+ M tests/fixtures/filter_test.tl
+ M tests/fixtures/stdlib_codegen_test.tl
+ M tests/fuzz_safety.rs
+ M tests/perf_binary_startup.rs
+ M tests/perf_install.rs
+ M tests/pkg_archive.rs
+ M tests/pkg_cache.rs
+ M tests/pkg_cli.rs
+ M tests/pkg_import.rs
+ M tests/pkg_lockfile.rs
+ M tests/pkg_manifest.rs
+ M tests/pkg_registry.rs
+ M tests/pkg_resolver.rs
+ M tests/stdlib_dispatch.rs
+ M tests/stdlib_fs.rs
+ M tests/stdlib_json.rs
+ M tests/stdlib_math_env.rs
+ M tests/stdlib_rand.rs
+ M tests/stdlib_time_log.rs
+ D usda-signup.jpg
+ D zip-prompt-first-visit.jpg
+ D zip-prompt-test.jpg
+ D zip-search-katy.jpg
+ D zip-set-katy.jpg
+ D zip-typed-katy.jpg
+?? .cargo/
+?? .codex/
+?? .github/workflows/aamifin-ci.yml
+?? .github/workflows/hackthecart-launch-readiness.yml
+?? .github/workflows/hackthecart-stripe-readiness.yml
+?? .github/workflows/hackthecart-uptime.yml
+?? .github/workflows/ideabrowser-scripts-smoke.yml
+?? .github/workflows/openclaw-tallow-gates.yml
+?? .github/workflows/production-gates.yml
+?? .github/workflows/tallow-scraper-tools-ci.yml
+?? .github/workflows/tallow-search-production-gates.yml
+?? .hermes/
+?? .kilo/
+?? .localapp/
+?? .localappdata/
+?? .ssh/
+?? .tallow-bin/
+?? .tallow-headless-shell-profile/
+?? .tallow-test-profile/
+?? .venv-tests/
+?? AGENTS.md
+?? AamiFinancial/
+?? CON
+?? apps/tallow-copy/
+?? beboldfurniture/
+?? configs/
+?? crates/tallow-copy-engine/
+?? docs/MEGA_SCRAPER_ENGINE_RESEARCH.md
+?? docs/TALLOW_FULL_FEATURES_REPORT.md
+?? docs/TALLOW_SCOPE_COUNTS.csv
+?? docs/TALLOW_SCOPE_EXTENSION_COUNTS.csv
+?? docs/TALLOW_SCOPE_FILE_FOLDER_INDEX.txt
+?? docs/architecture/
+?? docs/benchmarks/
+?? docs/codex/
+?? docs/compiler_parser_perf.md
+?? docs/mega/
+?? docs/mockups/
+?? docs/operations/
+?? docs/performance/
+?? docs/plans/
+?? docs/qa/
+?? docs/reference-assets/
+?? docs/strategy/
+?? docs/superpowers/plans/2026-04-18-tallow-scraper-dashboard.md
+?? docs/superpowers/plans/2026-04-18-tallow-search-api.md
+?? docs/superpowers/plans/2026-04-18-tallow-search-deploy.md
+?? docs/superpowers/plans/2026-04-18-tallow-search-frontend.md
+?? docs/tallow-scraper-full-task-list.md
+?? examples/mbs_browser_recon.tl
+?? examples/mbs_scraper.tl
+?? examples/scrape_targets.md
+?? examples/smbdealhunter_public_max_graphjson.tl
+?? examples/smbdealhunter_scraper.tl
+?? firecrawl-self-hosted/
+?? hackthecart/AGENTS.md
+?? hackthecart/api/AGENTS.override.md
+?? hackthecart/api/src/query_parser.rs
+?? hackthecart/api/tests/route_auth_passwordless_surface.rs
+?? hackthecart/api/tests/route_auth_signup_terms.rs
+?? hackthecart/api/tests/route_billing_portal.rs
+?? hackthecart/api/tests/route_billing_webhook.rs
+?? hackthecart/api/tests/route_gdpr.rs
+?? hackthecart/benchmark_scrape.tl
+?? hackthecart/config/
+?? hackthecart/data/
+?? hackthecart/deploy.sh
+?? hackthecart/import/AGENTS.override.md
+?? hackthecart/import/data/
+?? hackthecart/import/tallow/enrich_chunk.tl
+?? hackthecart/import/tallow/enrich_off.tl
+?? hackthecart/import/tallow/heb_extract.js
+?? hackthecart/import/tallow/heb_set_store.js
+?? hackthecart/import/tallow/kroger_api_catalog.tl
+?? hackthecart/import/tallow/kroger_debug.tl
+?? hackthecart/import/tallow/kroger_debug2.tl
+?? hackthecart/import/tallow/kroger_full_enrich.tl
+?? hackthecart/import/tallow/kroger_test.tl
+?? hackthecart/import/tallow/scrape_heb_full.tl
+?? hackthecart/import/tallow/test_batch.tl
+?? hackthecart/import/tallow/test_fast_json.tl
+?? hackthecart/import/tallow/test_kroger_detail.tl
+?? hackthecart/infra/SECURITY_HARDENING_FEASIBILITY.md
+?? hackthecart/infra/cloudflare-worker/
+?? hackthecart/infra/compliance/
+?? hackthecart/infra/data/
+?? hackthecart/infra/oracle/BACKUP_POLICY.md
+?? hackthecart/infra/oracle/restore_drill.sh
+?? hackthecart/infra/scripts/AGENTS.override.md
+?? hackthecart/infra/scripts/align_to_browse.js
+?? hackthecart/infra/scripts/api_keys_status.md
+?? hackthecart/infra/scripts/backfill_quality_score.js
+?? hackthecart/infra/scripts/build_target_meili.mjs
+?? hackthecart/infra/scripts/categorize_products.mjs
+?? hackthecart/infra/scripts/definitive_categorize.js
+?? hackthecart/infra/scripts/deploy_web.sh
+?? hackthecart/infra/scripts/enrich_kroger_nutrition.mjs
+?? hackthecart/infra/scripts/expand_depts.js
+?? hackthecart/infra/scripts/fix_all_filters.js
+?? hackthecart/infra/scripts/fix_departments_final.js
+?? hackthecart/infra/scripts/fix_nutrition.mjs
+?? hackthecart/infra/scripts/fix_nutrition_remaining.mjs
+?? hackthecart/infra/scripts/fix_target_meili.mjs
+?? hackthecart/infra/scripts/graphql_1_heb.mjs
+?? hackthecart/infra/scripts/graphql_2_kroger.mjs
+?? hackthecart/infra/scripts/graphql_2_walmart.mjs
+?? hackthecart/infra/scripts/graphql_kroger_full.mjs
+?? hackthecart/infra/scripts/heb.csv
+?? hackthecart/infra/scripts/heb_40k_scraper.mjs
+?? hackthecart/infra/scripts/heb_50k.mjs
+?? hackthecart/infra/scripts/heb_50k_pass2.mjs
+?? hackthecart/infra/scripts/heb_50k_pass3.mjs
+?? hackthecart/infra/scripts/heb_all_sources.mjs
+?? hackthecart/infra/scripts/heb_alphabet_scraper.mjs
+?? hackthecart/infra/scripts/heb_bulk_match.mjs
+?? hackthecart/infra/scripts/heb_cdp_full.mjs
+?? hackthecart/infra/scripts/heb_cookie_scraper.mjs
+?? hackthecart/infra/scripts/heb_data/
+?? hackthecart/infra/scripts/heb_fast_scraper.mjs
+?? hackthecart/infra/scripts/heb_fill_nutrition.mjs
+?? hackthecart/infra/scripts/heb_final_scraper.mjs
+?? hackthecart/infra/scripts/heb_full_catalog.mjs
+?? hackthecart/infra/scripts/heb_graphql_scraper.mjs
+?? hackthecart/infra/scripts/heb_instacart_deep.mjs
+?? hackthecart/infra/scripts/heb_instacart_full.mjs
+?? hackthecart/infra/scripts/heb_instacart_max.mjs
+?? hackthecart/infra/scripts/heb_kroger_namematch.mjs
+?? hackthecart/infra/scripts/heb_mobile_api.tl
+?? hackthecart/infra/scripts/heb_mobile_api_test.mjs
+?? hackthecart/infra/scripts/heb_nutrition_graphql.mjs
+?? hackthecart/infra/scripts/heb_off_api_match.mjs
+?? hackthecart/infra/scripts/heb_playwright_full.mjs
+?? hackthecart/infra/scripts/heb_search_terms.json
+?? hackthecart/infra/scripts/heb_single_tab_scraper.mjs
+?? hackthecart/infra/scripts/heb_sync_kroger.mjs
+?? hackthecart/infra/scripts/heb_tallow_test.tl
+?? hackthecart/infra/scripts/heb_tor_full.mjs
+?? hackthecart/infra/scripts/heb_tor_max.mjs
+?? hackthecart/infra/scripts/heb_tor_scraper.mjs
+?? hackthecart/infra/scripts/heb_turbo.mjs
+?? hackthecart/infra/scripts/heb_upc_multi.mjs
+?? hackthecart/infra/scripts/heb_upc_parallel.mjs
+?? hackthecart/infra/scripts/heb_upc_scraper.mjs
+?? hackthecart/infra/scripts/kroger_full_catalog.cjs
+?? hackthecart/infra/scripts/kroger_full_catalog.js
+?? hackthecart/infra/scripts/kroger_full_catalog.json
+?? hackthecart/infra/scripts/kroger_match_heb.mjs
+?? hackthecart/infra/scripts/kroger_mega.cjs
+?? hackthecart/infra/scripts/lib/
+?? hackthecart/infra/scripts/meili_chain_count_probe.mjs
+?? hackthecart/infra/scripts/merge_heb_kroger.mjs
+?? hackthecart/infra/scripts/normalize_depts.js
+?? hackthecart/infra/scripts/nuclear_audit.mjs
+?? hackthecart/infra/scripts/package-lock.json
+?? hackthecart/infra/scripts/package.json
+?? hackthecart/infra/scripts/rebuild_meili_all.mjs
+?? hackthecart/infra/scripts/recipe_proxy.mjs
+?? hackthecart/infra/scripts/smart_departments.js
+?? hackthecart/infra/scripts/staple_v2.mjs
+?? hackthecart/infra/scripts/stealth_verify.tl
+?? hackthecart/infra/scripts/sync_depts.js
+?? hackthecart/infra/scripts/target_10000x.tl
+?? hackthecart/infra/scripts/target_5levels_executor.mjs
+?? hackthecart/infra/scripts/target_5levels_process.mjs
+?? hackthecart/infra/scripts/target_browser_api.tl
+?? hackthecart/infra/scripts/target_data/
+?? hackthecart/infra/scripts/target_full_catalog.mjs
+?? hackthecart/infra/scripts/target_gp99_encrypt.tl
+?? hackthecart/infra/scripts/target_gp99_process.mjs
+?? hackthecart/infra/scripts/target_gp99_scrape.tl
+?? hackthecart/infra/scripts/target_gp99_ultimate.mjs
+?? hackthecart/infra/scripts/target_hybrid.tl
+?? hackthecart/infra/scripts/target_max_speed.tl
+?? hackthecart/infra/scripts/target_parallel_test.tl
+?? hackthecart/infra/scripts/target_scrape.tl
+?? hackthecart/infra/scripts/target_stealth_full.tl
+?? hackthecart/infra/scripts/target_stealth_test.tl
+?? hackthecart/infra/scripts/target_stealth_v2.tl
+?? hackthecart/infra/scripts/target_tallow_max_5levels.tl
+?? hackthecart/infra/scripts/unified_departments.js
+?? hackthecart/infra/scripts/upload_all_nutrition.cjs
+?? hackthecart/infra/scripts/upload_heb_mobile.mjs
+?? hackthecart/infra/scripts/upload_target_gp99_meili.mjs
+?? hackthecart/infra/scripts/verify_nutrition.mjs
+?? hackthecart/infra/security-readiness/
+?? hackthecart/infra/systemd/support-inbox-monitor.service
+?? hackthecart/infra/systemd/support-inbox-monitor.timer
+?? hackthecart/infra/workers/
+?? hackthecart/legal/BRAND_STYLE_GUIDE.md
+?? hackthecart/legal/CEASE_AND_DESIST_RUNBOOK.md
+?? hackthecart/legal/DATA_RETENTION_SCHEDULE.md
+?? hackthecart/legal/DMCA_RUNBOOK.md
+?? hackthecart/legal/INBOX_ROUTING.md
+?? hackthecart/legal/INCIDENT_RESPONSE_PLAN.md
+?? hackthecart/legal/MAP_TAKEDOWN_RUNBOOK.md
+?? hackthecart/legal/SECURITY_ONCALL_ROTATION.md
+?? hackthecart/legal/SUPPORT_INBOX_MONITORING_RUNBOOK.md
+?? hackthecart/legal/audit-reports/
+?? hackthecart/legal/compliance-bucket/
+?? hackthecart/legal/counsel-review/
+?? hackthecart/legal/external-blockers/
+?? hackthecart/legal/insurance/
+?? hackthecart/legal/launch-evidence/
+?? hackthecart/legal/payments-readiness/
+?? hackthecart/legal/privacy-ops/
+?? hackthecart/legal/processor_inventory.json
+?? hackthecart/legal/processor_inventory.schema.json
+?? hackthecart/legal/signoff/
+?? hackthecart/legal/support-ops/
+?? hackthecart/pipeline.tl
+?? hackthecart/pipeline_data/
+?? hackthecart/pipeline_kroger.tl
+?? hackthecart/pipeline_meili_setup.mjs
+?? hackthecart/pipeline_process.mjs
+?? hackthecart/pipeline_target.tl
+?? hackthecart/pipeline_walmart.tl
+?? hackthecart/scrape_heb_max.tl
+?? hackthecart/scripts/
+?? hackthecart/site_check.tl
+?? hackthecart/tallow_1000x.tl
+?? hackthecart/tallow_headed.tl
+?? hackthecart/tallow_max_scrape.tl
+?? hackthecart/tallow_single.tl
+?? hackthecart/test_i18n.tl
+?? hackthecart/web/AGENTS.override.md
+?? hackthecart/web/MAP_ATTRIBUTION_CHECKLIST.md
+?? hackthecart/web/public/.well-known/
+?? hackthecart/web/public/data/
+?? hackthecart/web/public/honesty-audit.json
+?? hackthecart/web/public/translations.json
+?? hackthecart/web/src/components/NoMapFallbackNote.astro
+?? hackthecart/web/src/pages/about/
+?? hackthecart/web/src/pages/aup.astro
+?? hackthecart/web/src/pages/bot.astro
+?? hackthecart/web/src/pages/browse.astro
+?? hackthecart/web/src/pages/calculator.astro
+?? hackthecart/web/src/pages/categories/
+?? hackthecart/web/src/pages/cookies.astro
+?? hackthecart/web/src/pages/data/
+?? hackthecart/web/src/pages/dmca.astro
+?? hackthecart/web/src/pages/do-not-sell.astro
+?? hackthecart/web/src/pages/editorial-independence.astro
+?? hackthecart/web/src/pages/refund-policy.astro
+?? hackthecart/web/src/pages/security.astro
+?? hackthecart/web/src/pages/signup.astro
+?? hackthecart/web/src/pages/status.astro
+?? heretic/
+?? hermes-agent/
+?? jcad_site.js
+?? kroger_data/
+?? kroger_mega_scrape.tl
+?? kroger_verify_tier4.mjs
+?? liberty_asset_0.txt
+?? liberty_asset_1.txt
+?? liberty_asset_2.txt
+?? liberty_asset_3.txt
+?? liberty_asset_4.txt
+?? libertycad_site.js
+?? luma/
+?? mbs_business_info.txt
+?? mbs_coa_download.sh
+?? mbs_coa_urls.txt
+?? mbs_coas/
+?? mbs_products.jsonl
+?? mbs_supplier_intel.md
+?? onenomad_sp_lines.txt
+?? openclaw-tallow/
+?? personal_database/
+?? scan_mega_enriched_summary.txt
+?? schemas/
+?? scripts/AGENTS.override.md
+?? scripts/__pycache__/
+?? scripts/alert_success_drop.ps1
+?? scripts/analyze_route_distribution.ps1
+?? scripts/apollo_turbo_max_parallel_graphql_json.tl
+?? scripts/apollo_turbo_parallel_check.tl
+?? scripts/benchmark_all_sites.ps1
+?? scripts/benchmark_batch_http.tl
+?? scripts/benchmark_compiler_parser.ps1
+?? scripts/benchmark_copy_engine.ps1
+?? scripts/benchmark_scaling_s0s1.ps1
+?? scripts/build_domain_dashboard.ps1
+?? scripts/build_domain_dashboard.py
+?? scripts/build_phase7_baseline_uplift_evidence.ps1
+?? scripts/build_phase8_expansion_evidence.ps1
+?? scripts/build_scan_mega_rollup.ps1
+?? scripts/build_site_profiles_mega_sheet.ps1
+?? scripts/build_tallow_request_plan.py
+?? scripts/check_tallow_search_policy.sh
+?? scripts/classify_site_profiles.tl
+?? scripts/codex/
+?? scripts/collect_ci_required_checks.ps1
+?? scripts/collect_release_signoff_gates.ps1
+?? scripts/compliance_gate.py
+?? scripts/cost_compliance_gate.ps1
+?? scripts/dual_cycle_slo_gate.ps1
+?? scripts/enable_ls_compat.ps1
+?? scripts/expansion_gate_runner.ps1
+?? scripts/export_run_ndjson.ps1
+?? scripts/export_run_parquet.ps1
+?? scripts/extract_run_metrics.ps1
+?? scripts/extract_run_metrics.py
+?? scripts/extractor_sla_gate.ps1
+?? scripts/full_run_slo_gate.ps1
+?? scripts/gasbuddy_turbo_max_parallel_json.tl
+?? scripts/generate_copy_benchmark_dataset.ps1
+?? scripts/generate_golden_files.ps1
+?? scripts/generate_stdlib_surface_manifest.py
+?? scripts/hetzner_register_api_token.ps1
+?? scripts/hetzner_remote_validation_runner.ps1
+?? scripts/hetzner_run_unresolved_gates.ps1
+?? scripts/inject_manifest_into_tl.ps1
+?? scripts/launch_tallow_parallel.ps1
+?? scripts/launcher_integration_test.ps1
+?? scripts/line133_run_known_good_levels.ps1
+?? scripts/line133_write_u2_report.ps1
+?? scripts/line134_generate_completeness_report.ps1
+?? scripts/line135_generate_line133_tied_report.ps1
+?? scripts/line233_t1t2_uplift_check.ps1
+?? scripts/line243_validate_scaling_gate.ps1
+?? scripts/line246_local_pilot_server.py
+?? scripts/line246_mock_server.py
+?? scripts/line246_validate_scaling_gate.ps1
+?? scripts/line253_validate_gate.ps1
+?? scripts/line257_validate_gate.ps1
+?? scripts/line262_validate_cost_compliance.ps1
+?? scripts/line267_policy.json
+?? scripts/line267_signoff_override.json
+?? scripts/line267_validate_cost_compliance.ps1
+?? scripts/line26_validate_baseline_ratio.ps1
+?? scripts/line270_validate_expansion_2000.py
+?? scripts/line271_validate_expansion_14400.py
+?? scripts/line272_validate_dual_cycle.ps1
+?? scripts/line275_validate_full_run_slo.ps1
+?? scripts/line280_validate_dual_cycle.ps1
+?? scripts/line284_run_full_run_slo.ps1
+?? scripts/line316_evaluate_go.ps1
+?? scripts/line_runtime_probe.ps1
+?? scripts/ls.ps1
+?? scripts/merge_mega_sheet_all_sites.ps1
+?? scripts/no_regression_gate.ps1
+?? scripts/normalize_csv_columns.ps1
+?? scripts/normalize_tallow_targets.py
+?? scripts/package_artifact_bundle.ps1
+?? scripts/package_artifact_bundle.py
+?? scripts/phase1_smoke_ladder.ps1
+?? scripts/phase1_smoke_ladder.py
+?? scripts/policy_manifest_validate.ps1
+?? scripts/prepare_tallow_run_config.ps1
+?? scripts/profile_sites.tl
+?? scripts/quality_gate_all_sites.ps1
+?? scripts/queue_dispatcher.ps1
+?? scripts/queue_scheduler.py
+?? scripts/release_readiness_report.ps1
+?? scripts/replay_failed_requests.ps1
+?? scripts/replay_failed_requests.py
+?? scripts/retry_budget_engine.ps1
+?? scripts/run_baseline_benchmark_500.ps1
+?? scripts/run_e2e_mock_targets.ps1
+?? scripts/run_snapshot_db_quality_gate.ps1
+?? scripts/run_tallow_request_plan.py
+?? scripts/run_zacks_full_pipeline.ps1
+?? scripts/run_zacks_level_matrix.ps1
+?? scripts/smbdealhunter_public_pipeline.tl
+?? scripts/tallow_doctor.ps1
+?? scripts/tallow_max_scraper_graphql_json_parallel.tl
+?? scripts/tallow_max_scraper_graphql_json_parallel_v2.tl
+?? scripts/tallow_max_stealth_parallel_graphql_json_scraper.tl
+?? scripts/tmp_arcgis_geocode_probe.tl
+?? scripts/tmp_arcgis_poi_probe.tl
+?? scripts/tmp_arcgis_probe.tl
+?? scripts/tmp_arcgis_query.tl
+?? scripts/tmp_arcgis_query_simple.tl
+?? scripts/tmp_baytown_chamber_probe.tl
+?? scripts/tmp_baytown_layers.tl
+?? scripts/tmp_baytown_queries.tl
+?? scripts/tmp_chambers_dtconst.tl
+?? scripts/tmp_chambers_post_probe.tl
+?? scripts/tmp_chambers_probe.tl
+?? scripts/tmp_chambers_queries.tl
+?? scripts/tmp_chambers_search.tl
+?? scripts/tmp_chambers_search_more.tl
+?? scripts/tmp_chambers_searchtable_get.tl
+?? scripts/tmp_chamberscad_site_probe.tl
+?? scripts/tmp_harris_8944_grand.tl
+?? scripts/tmp_harris_where_quote.tl
+?? scripts/tmp_hcad_home.tl
+?? scripts/tmp_hcad_js_probe.tl
+?? scripts/tmp_hcad_org_probe.tl
+?? scripts/tmp_hcad_probe.tl
+?? scripts/tmp_hcad_search_probe.tl
+?? scripts/tmp_overpass_kumi.tl
+?? scripts/tmp_overpass_test.tl
+?? scripts/tmp_overpass_test2.tl
+?? scripts/tmp_owner_point_query.tl
+?? scripts/tmp_poi_near_bound.tl
+?? scripts/tmp_poi_nearby.tl
+?? scripts/tmp_probe_sources.tl
+?? scripts/tmp_reverse_kroozin.tl
+?? scripts/tmp_reverse_target.tl
+?? scripts/tmp_stratmap_probe.tl
+?? scripts/tmp_stratmap_urls.tl
+?? scripts/tmp_target_exact_probe.tl
+?? scripts/validate_extraction_rows.py
+?? scripts/validate_output_convention.ps1
+?? scripts/validate_output_schema.ps1
+?? scripts/validate_rows_strict.ps1
+?? scripts/validate_tallow_contracts.py
+?? scripts/zacks_fill_missing_turbo.tl
+?? scripts/zacks_level_matrix.tl
+?? scripts/zacks_mega_dump.tl
+?? scripts/zacks_quality_gate.ps1
+?? scripts/zacks_turbo_smoke.tl
+?? smbdealhunter-scraper/
+?? src/AGENTS.override.md
+?? src/bin/
+?? src/browser/advanced_stealth.rs
+?? src/browser/autonomous.rs
+?? src/browser/behavior.rs
+?? src/browser/dpi_bypass.rs
+?? src/browser/dual_mode.rs
+?? src/browser/fallback.rs
+?? src/browser/fingerprint_coherence.rs
+?? src/browser/free_proxies.rs
+?? src/browser/intelligence.rs
+?? src/browser/io_uring_http.rs
+?? src/browser/ippool.rs
+?? src/browser/ipv6_pool.rs
+?? src/browser/llm_extract.rs
+?? src/browser/network_stealth.rs
+?? src/browser/perf_engine.rs
+?? src/browser/presets.rs
+?? src/browser/proxy_intelligence.rs
+?? src/browser/reality.rs
+?? src/browser/retry_intelligence.rs
+?? src/browser/route_model.rs
+?? src/browser/router.rs
+?? src/browser/simd_parser.rs
+?? src/browser/slider_captcha.rs
+?? src/browser/stealth_v3.rs
+?? src/browser/traffic_morph.rs
+?? src/browser/turbo_crawler.rs
+?? src/browser/vendor_detect.rs
+?? src/stdlib/browser.rs
+?? src/stdlib/copy_engine.rs
+?? tallow-copy-task5-smoke.png
+?? tallow-search/AGENTS.md
+?? tallow-search/DEEP_RESEARCH_14400_SCAN_PLAN.md
+?? tallow-search/DEPLOYMENT_VERIFICATION_CHECKLIST.md
+?? tallow-search/FULL_TASKLIST_ADD_FIX_NOW.md
+?? tallow-search/FULL_TASKLIST_EXECUTION_NOW.md
+?? tallow-search/FULL_TASK_CHECKLIST.md
+?? tallow-search/FULL_TASK_CHECKLIST_10000X_ALL_SITES.md
+?? tallow-search/FULL_TASK_CHECKLIST_IN_DEPTH.md
+?? tallow-search/MEGA_REMAINING_TASKS_CHECKLIST.md
+?? tallow-search/MEMORY.md
+?? tallow-search/PENDING_FIXES_CHECKLIST.md
+?? tallow-search/PENDING_REMAINING_72.md
+?? tallow-search/api/.tallow-schemas-test-engine/
+?? tallow-search/api/AGENTS.override.md
+?? tallow-search/api/full_report.html
+?? tallow-search/api/migrations/
+?? tallow-search/api/property_report_21503_iron_oak_ln.pdf
+?? tallow-search/api/property_report_FULL_21503_iron_oak.pdf
+?? tallow-search/api/scripts/
+?? tallow-search/api/src/bin/
+?? tallow-search/api/src/engine_stub.rs
+?? tallow-search/api/src/policy/
+?? tallow-search/api/src/routes/data_app_ratings.rs
+?? tallow-search/api/src/routes/data_backtester.rs
+?? tallow-search/api/src/routes/data_congress.rs
+?? tallow-search/api/src/routes/data_congress_real.rs
+?? tallow-search/api/src/routes/data_contracts.rs
+?? tallow-search/api/src/routes/data_crypto.rs
+?? tallow-search/api/src/routes/data_crypto_extra.rs
+?? tallow-search/api/src/routes/data_darkpool_real.rs
+?? tallow-search/api/src/routes/data_election.rs
+?? tallow-search/api/src/routes/data_global_econ.rs
+?? tallow-search/api/src/routes/data_insider.rs
+?? tallow-search/api/src/routes/data_jets.rs
+?? tallow-search/api/src/routes/data_lobbying.rs
+?? tallow-search/api/src/routes/data_market.rs
+?? tallow-search/api/src/routes/data_news.rs
+?? tallow-search/api/src/routes/data_options_real.rs
+?? tallow-search/api/src/routes/data_patents.rs
+?? tallow-search/api/src/routes/data_regulatory.rs
+?? tallow-search/api/src/routes/data_sec_edgar.rs
+?? tallow-search/api/src/routes/data_sentiment_real.rs
+?? tallow-search/api/src/routes/data_tradingview.rs
+?? tallow-search/api/src/routes/data_treasury.rs
+?? tallow-search/api/src/routes/data_yahoo_fundamentals.rs
+?? tallow-search/api/src/routes/data_zacks.rs
+?? tallow-search/api/src/routes/execute_artifacts.rs
+?? tallow-search/api/src/routes/execute_cookies.rs
+?? tallow-search/api/src/routes/execute_dual_mode.rs
+?? tallow-search/api/src/routes/execute_network.rs
+?? tallow-search/api/src/routes/execute_policy_gate.rs
+?? tallow-search/api/src/routes/finance_alerts.rs
+?? tallow-search/api/src/routes/finance_altdata.rs
+?? tallow-search/api/src/routes/finance_congress.rs
+?? tallow-search/api/src/routes/finance_data.rs
+?? tallow-search/api/src/routes/finance_export.rs
+?? tallow-search/api/src/routes/geocode_county.rs
+?? tallow-search/api/src/routes/grocery_nearby.rs
+?? tallow-search/api/src/routes/mega_status.rs
+?? tallow-search/api/src/routes/property_lookup.rs
+?? tallow-search/api/src/routes/property_scrapers.rs
+?? tallow-search/api/src/routes/site_profiles.rs
+?? tallow-search/api/src/routes/site_profiles_ai.rs
+?? tallow-search/api/src/routes/site_profiles_austin.rs
+?? tallow-search/api/src/routes/site_profiles_austin_counties.rs
+?? tallow-search/api/src/routes/site_profiles_batch10.rs
+?? tallow-search/api/src/routes/site_profiles_batch11.rs
+?? tallow-search/api/src/routes/site_profiles_batch12.rs
+?? tallow-search/api/src/routes/site_profiles_batch13.rs
+?? tallow-search/api/src/routes/site_profiles_batch2.rs
+?? tallow-search/api/src/routes/site_profiles_batch3.rs
+?? tallow-search/api/src/routes/site_profiles_batch4.rs
+?? tallow-search/api/src/routes/site_profiles_batch5.rs
+?? tallow-search/api/src/routes/site_profiles_batch6.rs
+?? tallow-search/api/src/routes/site_profiles_batch7.rs
+?? tallow-search/api/src/routes/site_profiles_batch8.rs
+?? tallow-search/api/src/routes/site_profiles_batch9.rs
+?? tallow-search/api/src/routes/site_profiles_cities_batch1.rs
+?? tallow-search/api/src/routes/site_profiles_cities_batch2.rs
+?? tallow-search/api/src/routes/site_profiles_city_depts.rs
+?? tallow-search/api/src/routes/site_profiles_counties_batch1.rs
+?? tallow-search/api/src/routes/site_profiles_counties_batch2.rs
+?? tallow-search/api/src/routes/site_profiles_county_depts.rs
+?? tallow-search/api/src/routes/site_profiles_dallas.rs
+?? tallow-search/api/src/routes/site_profiles_dallas_counties.rs
+?? tallow-search/api/src/routes/site_profiles_extra.rs
+?? tallow-search/api/src/routes/site_profiles_finance.rs
+?? tallow-search/api/src/routes/site_profiles_financial.rs
+?? tallow-search/api/src/routes/site_profiles_gov.rs
+?? tallow-search/api/src/routes/site_profiles_gov_cities.rs
+?? tallow-search/api/src/routes/site_profiles_gov_counties.rs
+?? tallow-search/api/src/routes/site_profiles_gov_county_local.rs
+?? tallow-search/api/src/routes/site_profiles_gov_courts.rs
+?? tallow-search/api/src/routes/site_profiles_gov_depts.rs
+?? tallow-search/api/src/routes/site_profiles_gov_dnr.rs
+?? tallow-search/api/src/routes/site_profiles_gov_regulatory.rs
+?? tallow-search/api/src/routes/site_profiles_gov_sos.rs
+?? tallow-search/api/src/routes/site_profiles_gov_tax.rs
+?? tallow-search/api/src/routes/site_profiles_grocery.rs
+?? tallow-search/api/src/routes/site_profiles_houston.rs
+?? tallow-search/api/src/routes/site_profiles_houston_counties.rs
+?? tallow-search/api/src/routes/site_profiles_metro_special.rs
+?? tallow-search/api/src/routes/site_profiles_sanantonio.rs
+?? tallow-search/api/src/routes/site_profiles_sanantonio_counties.rs
+?? tallow-search/api/src/routes/site_profiles_school_districts.rs
+?? tallow-search/api/src/routes/site_profiles_state_capitals.rs
+?? tallow-search/api/src/routes/site_profiles_states.rs
+?? tallow-search/api/src/routes/site_profiles_tech.rs
+?? tallow-search/api/src/routes/site_profiles_transit_utilities.rs
+?? tallow-search/api/src/routes/site_profiles_travel.rs
+?? tallow-search/api/src/routes/texas_county_metadata.rs
+?? tallow-search/api/src/routes/texas_zip_county.rs
+?? tallow-search/api/src/routes/unified_search.rs
+?? tallow-search/api/src/routes/watchlist.rs
+?? tallow-search/api/tests/
+?? tallow-search/artifacts/
+?? tallow-search/config/
+?? tallow-search/docs/
+?? tallow-search/extension/AGENTS.override.md
+?? tallow-search/ideabrowser_mega_1776994294635/
+?? tallow-search/ideabrowser_mega_1776999364722/
+?? tallow-search/ideabrowser_mega_1776999821249/
+?? tallow-search/ideabrowser_mega_1777001303139/
+?? tallow-search/ideabrowser_mega_1777121101658/
+?? tallow-search/ideabrowser_mega_1777126890906/
+?? tallow-search/ideabrowser_mega_1777148111126/
+?? tallow-search/ideabrowser_mega_1777161698886/
+?? tallow-search/ideabrowser_mega_1777163745674/
+?? tallow-search/ideabrowser_mega_1777163998219/
+?? tallow-search/ideabrowser_mega_1777164160112/
+?? tallow-search/ideabrowser_mega_1777165948620/
+?? tallow-search/ideabrowser_mega_1777166097035/
+?? tallow-search/ideabrowser_mega_1777168239058/
+?? tallow-search/ideabrowser_mega_1777168341011/
+?? tallow-search/ideabrowser_mega_1777168431987/
+?? tallow-search/ideabrowser_mega_after_seedmerge_full/
+?? tallow-search/ideabrowser_mega_after_seedmerge_full_v2/
+?? tallow-search/ideabrowser_mega_after_seedmerge_full_v3/
+?? tallow-search/ideabrowser_mega_smoke20_after_seedmerge/
+?? tallow-search/ideabrowser_mega_smoke_after_linkcount_patch/
+?? tallow-search/ideabrowser_mega_smoke_after_seedmerge/
+?? tallow-search/jcad_cookies.txt
+?? tallow-search/probe_browser_page_ops_1777036837574/
+?? tallow-search/probe_ideabrowser_1777001969383/
+?? tallow-search/scripts/
+?? tallow-search/tallow_owner_business_baytown_city_businesses.csv
+?? tallow-search/tallow_owner_business_kroozin_baytown.csv
+?? tallow-search/tallow_owner_business_kroozin_hits.csv
+?? tallow-search/tallow_owner_business_kroozin_individual_owners.csv
+?? tallow-search/tallow_owner_business_kroozin_store_owners.csv
+?? tallow-search/tallow_owner_business_nearby_businesses.csv
+?? tallow-search/tallow_owner_business_owners.csv
+?? tallow-search/tallow_owner_business_stats.json
+?? tallow-search/tallow_owner_business_turbo_parallel_1776907653653_index.json
+?? tallow-search/tallow_owner_business_turbo_parallel_1776907653653_resp_0.txt
+?? tallow-search/tallow_owner_business_turbo_parallel_1776907653653_resp_1.txt
+?? tallow-search/tallow_owner_business_turbo_parallel_1776907653653_resp_10.txt
+?? tallow-search/tallow_owner_business_turbo_parallel_1776907653653_resp_11.txt
+?? tallow-search/tallow_owner_business_turbo_parallel_1776907653653_resp_12.txt
+?? tallow-search/tallow_owner_business_turbo_parallel_1776907653653_resp_13.txt
+?? tallow-search/tallow_owner_business_turbo_parallel_1776907653653_resp_14.txt
+?? tallow-search/tallow_owner_business_turbo_parallel_1776907653653_resp_15.txt
+?? tallow-search/tallow_owner_business_turbo_parallel_1776907653653_resp_16.txt
+?? tallow-search/tallow_owner_business_turbo_parallel_1776907653653_resp_17.txt
+?? tallow-search/tallow_owner_business_turbo_parallel_1776907653653_resp_18.txt
+?? tallow-search/tallow_owner_business_turbo_parallel_1776907653653_resp_2.txt
+?? tallow-search/tallow_owner_business_turbo_parallel_1776907653653_resp_3.txt
+?? tallow-search/tallow_owner_business_turbo_parallel_1776907653653_resp_4.txt
+?? tallow-search/tallow_owner_business_turbo_parallel_1776907653653_resp_5.txt
+?? tallow-search/tallow_owner_business_turbo_parallel_1776907653653_resp_6.txt
+?? tallow-search/tallow_owner_business_turbo_parallel_1776907653653_resp_7.txt
+?? tallow-search/tallow_owner_business_turbo_parallel_1776907653653_resp_8.txt
+?? tallow-search/tallow_owner_business_turbo_parallel_1776907653653_resp_9.txt
+?? tallow-search/tallow_owner_business_turbo_parallel_1776907653653_status.csv
+?? tallow-search/tallow_owner_business_turbo_parallel_1776907653653_summary.txt
+?? tallow-search/web/.astro/
+?? tallow-search/web/AGENTS.override.md
+?? tallow-search/web/mockups/
+?? tallow-search/web/src/components/CongressTracker.svelte
+?? tallow-search/web/src/components/DarkPoolMonitor.svelte
+?? tallow-search/web/src/components/GrocerySearch.svelte
+?? tallow-search/web/src/components/MacroDashboard.svelte
+?? tallow-search/web/src/components/MegaFinance.svelte
+?? tallow-search/web/src/components/OptionsFlow.svelte
+?? tallow-search/web/src/components/PropertySearch.svelte
+?? tallow-search/web/src/components/RecentHistory.svelte
+?? tallow-search/web/src/components/SignalsFeed.svelte
+?? tallow-search/web/src/components/StockChart.svelte
+?? tallow-search/web/src/components/StockCompare.svelte
+?? tallow-search/web/src/components/StockPage.svelte
+?? tallow-search/web/src/components/StockScreener.svelte
+?? tallow-search/web/src/components/StoreMap.svelte
+?? tallow-search/web/src/lib/finance/
+?? tallow-search/web/src/lib/history.ts
+?? tallow-search/web/src/pages/finance.astro
+?? tallow-search/web/src/pages/finance/
+?? tallow-search/web/src/pages/grocery.astro
+?? tallow-search/web/src/pages/property.astro
+?? test_150_live.tl
+?? test_all_sources.tl
+?? test_ipv4_sites.tl
+?? test_kroger_api.tl
+?? test_kroger_stealth.tl
+?? test_layer3_bypass.tl
+?? test_live_sites.tl
+?? test_medium_tv.tl
+?? test_news.tl
+?? test_research.md
+?? test_target_100.tl
+?? test_zacks_koyfin.tl
+?? tests/AGENTS.override.md
+?? tests/__pycache__/
+?? tests/browser_contracts.rs
+?? tests/browser_fallback_service.rs
+?? tests/browser_flow_runtime_integration.rs
+?? tests/copy_engine_basic.rs
+?? tests/copy_engine_contract.rs
+?? tests/extraction_rows.rs
+?? tests/perf_copy_engine.rs
+?? tests/test_phase2_request_plan_builder.py
+?? tests/test_phase2_request_plan_runner.py
+?? tests/test_phase2_stdlib_surface_manifest.py
+?? tests/test_phase5_extraction_rows.py
+?? tests/test_phase6_queue_scheduler.py
+?? tests/test_phase7_artifacts_replay.py
+?? tests/test_phase9_compliance_gate.py

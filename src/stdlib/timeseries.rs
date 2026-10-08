@@ -16,18 +16,23 @@ use super::StdlibResult;
 use crate::interp::{type_name, Value};
 
 use rusqlite::Connection;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::collections::HashMap;
 
-static mut DB_INSTANCES: Option<HashMap<String, Mutex<Connection>>> = None;
+// FIX12 (2026-08-27): converted `static mut` to a Mutex-wrapped static —
+// edition-2024 denies mutable references to mutable statics, so the orphaned
+// module could not compile once registered.
+static DB_INSTANCES: Mutex<Option<HashMap<String, Arc<Mutex<Connection>>>>> = Mutex::new(None);
 
-fn get_db(name: &str) -> Result<&'static Mutex<Connection>, String> {
-    unsafe {
-        let dbs = DB_INSTANCES.get_or_insert_with(HashMap::new);
-        if !dbs.contains_key(name) {
-            let conn = Connection::open(name)
-                .map_err(|e| format!("TS open: {e}"))?;
-            conn.execute_batch("
+fn get_db(name: &str) -> Result<Arc<Mutex<Connection>>, String> {
+    let mut dbs = DB_INSTANCES
+        .lock()
+        .map_err(|e| format!("TS registry lock: {e}"))?;
+    let dbs = dbs.get_or_insert_with(HashMap::new);
+    if !dbs.contains_key(name) {
+        let conn = Connection::open(name)
+            .map_err(|e| format!("TS open: {e}"))?;
+        conn.execute_batch("
                 CREATE TABLE IF NOT EXISTS ticks (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     symbol TEXT NOT NULL,
@@ -48,10 +53,9 @@ fn get_db(name: &str) -> Result<&'static Mutex<Connection>, String> {
                 );
                 CREATE INDEX IF NOT EXISTS idx_bars_symbol_ts ON bars(symbol, timestamp);
             ").map_err(|e| format!("TS schema: {e}"))?;
-            dbs.insert(name.to_string(), Mutex::new(conn));
-        }
+        dbs.insert(name.to_string(), Arc::new(Mutex::new(conn)));
     }
-    unsafe { DB_INSTANCES.as_ref().and_then(|d| d.get(name)).ok_or("DB not found".into()) }
+    Ok(Arc::clone(dbs.get(name).ok_or("DB not found")?))
 }
 
 pub fn insert_tick(path: &str, symbol: &str, timestamp: i64, price: f64, volume: Option<f64>) -> StdlibResult {

@@ -1,4 +1,4 @@
-use crate::lexer::Span;
+pub use crate::lexer::Span;
 
 // ── Program (root node) ─────────────────────────────────────────────────────
 
@@ -55,6 +55,10 @@ pub struct FnDecl {
 pub struct Param {
     pub name: String,
     pub ty: TypeExpr,
+    /// Optional default value: `fn f(x: i32 = 0)`. Callers may omit any
+    /// parameter that declares one; the expression is evaluated in the callee's
+    /// scope at call time, after the earlier parameters have been bound.
+    pub default: Option<Expr>,
     pub span: Span,
 }
 
@@ -565,4 +569,10 @@ pub enum TypeExprKind {
     ImplTrait(String),
     /// `dyn TraitName` — dynamic dispatch trait object
     DynTrait(String),
+    /// Anonymous record type: `{name: T, other: U}` — the brace spelling used by
+    /// the stdlib declaration surfaces. The map spelling `{K: V}` has the same
+    /// shape: a single entry whose name is the key type. There is no structural
+    /// typing, so the checker treats it as an opaque named type keyed by its
+    /// spelling.
+    AnonRecord(Vec<(String, TypeExpr)>),
 }

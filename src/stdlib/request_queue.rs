@@ -30,6 +30,7 @@ use crate::interp::{type_name, Value};
 
 use std::collections::{HashMap, BinaryHeap, HashSet};
 use std::cmp::Ordering;
+use std::sync::Mutex;
 
 #[derive(Debug, Clone, Eq, PartialEq)]
 struct QueueItem {
@@ -64,6 +65,7 @@ struct RequestQueue {
 }
 
 impl RequestQueue {
+    #[allow(dead_code)] // constructor kept for future in-language queue creation
     fn new(name: &str) -> Self {
         RequestQueue::with_campaign(name, None)
     }
@@ -162,12 +164,14 @@ impl RequestQueue {
 }
 
 // In-memory store of named queues
-static mut QUEUES: Option<HashMap<String, RequestQueue>> = None;
+// FIX12 (2026-08-27): converted `static mut` to a Mutex-wrapped static —
+// edition-2024 denies mutable references to mutable statics, so the orphaned
+// module could not compile once registered.
+static QUEUES: std::sync::LazyLock<Mutex<HashMap<String, RequestQueue>>> =
+    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 
-fn get_queues() -> &'static mut HashMap<String, RequestQueue> {
-    unsafe {
-        QUEUES.get_or_insert_with(HashMap::new)
-    }
+fn get_queues() -> std::sync::MutexGuard<'static, HashMap<String, RequestQueue>> {
+    QUEUES.lock().expect("request_queue registry lock poisoned")
 }
 
 /// Namespaced storage key for a queue: `"<campaign>::<name>"` when a campaign
@@ -244,7 +248,7 @@ fn rq_add(qname: &str, args: Vec<Value>) -> StdlibResult {
     let url = expect_first_str(&args, "url")?;
     let priority = args.get(1).and_then(|v| if let Value::Int(i) = v { Some(*i as i32) } else { None }).unwrap_or(0);
     let metadata = args.get(2).and_then(|v| if let Value::String(s) = v { Some(s.as_str()) } else { None }).unwrap_or("");
-    let queues = get_queues();
+    let mut queues = get_queues();
     match queues.get_mut(qname) {
         Some(q) => Ok(Value::Bool(q.add(url, priority, metadata))),
         None => Err(format!("Queue not found: {qname}")),
@@ -266,7 +270,7 @@ fn rq_add_batch(qname: &str, args: Vec<Value>) -> StdlibResult {
         }).collect(),
         _ => return Err("add_batch: first argument must be an array of URLs or structs".into()),
     };
-    let queues = get_queues();
+    let mut queues = get_queues();
     match queues.get_mut(qname) {
         Some(q) => Ok(q.add_batch(&urls)),
         None => Err(format!("Queue not found: {qname}")),
@@ -274,7 +278,7 @@ fn rq_add_batch(qname: &str, args: Vec<Value>) -> StdlibResult {
 }
 
 fn rq_next(qname: &str) -> StdlibResult {
-    let queues = get_queues();
+    let mut queues = get_queues();
     match queues.get_mut(qname) {
         Some(q) => match q.next() {
             Some(item) => Ok(Value::Struct {
@@ -293,7 +297,7 @@ fn rq_next(qname: &str) -> StdlibResult {
 
 fn rq_next_batch(qname: &str, args: Vec<Value>) -> StdlibResult {
     let count = args.first().and_then(|v| if let Value::Int(i) = v { Some(*i as usize) } else { None }).unwrap_or(10);
-    let queues = get_queues();
+    let mut queues = get_queues();
     match queues.get_mut(qname) {
         Some(q) => {
             let batch = q.next_batch(count);
@@ -331,7 +335,7 @@ fn rq_processed(qname: &str) -> StdlibResult {
 
 fn rq_mark_done(qname: &str, args: Vec<Value>) -> StdlibResult {
     let url = expect_first_str(&args, "url")?;
-    let queues = get_queues();
+    let mut queues = get_queues();
     match queues.get_mut(qname) {
         Some(q) => {
             q.mark_done(url);
@@ -342,7 +346,7 @@ fn rq_mark_done(qname: &str, args: Vec<Value>) -> StdlibResult {
 }
 
 fn rq_clear(qname: &str) -> StdlibResult {
-    let queues = get_queues();
+    let mut queues = get_queues();
     queues.remove(qname);
     Ok(Value::Bool(true))
 }

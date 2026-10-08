@@ -11,7 +11,7 @@
 //! - `book.summary()` — position summary
 
 use super::StdlibResult;
-use crate::interp::{type_name, Value};
+use crate::interp::Value;
 
 pub fn new_book() -> Value {
     Value::Struct {
@@ -70,7 +70,7 @@ pub fn close_position(book: &Value, symbol: &str, price: f64) -> Result<Value, S
     match book {
         Value::Struct { fields, .. } => {
             let positions = field_array(fields, "positions");
-            let mut realized = field_f64(fields, "realized_pnl").unwrap_or(0.0);
+            let realized = field_f64(fields, "realized_pnl").unwrap_or(0.0);
 
             let mut new_positions = Vec::new();
             let mut closed_pnl = 0.0;

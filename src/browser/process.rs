@@ -4,13 +4,59 @@
 //! debug URL from stderr, PID file tracking for zombie cleanup, and
 //! Drop-based process cleanup.
 
+use std::collections::HashSet;
 use std::io::{BufRead, BufReader};
+#[cfg(unix)]
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use super::error::BrowserError;
+use super::juggler::JugglerClient;
+
+/// Browser engine backend.
+///
+/// Tallow historically drives Chromium/Chrome over the Chrome DevTools
+/// Protocol (CDP). This enum adds Firefox-family engines for native-level
+/// stealth that JS-level spoofing on Chromium cannot match (WebGL
+/// `WEBGL_debug_renderer_info`, AudioContext, `hardwareConcurrency`,
+/// WebRTC host-candidate suppression, font rasterization).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BrowserBackend {
+    /// Chromium/Chrome via CDP over `--remote-debugging-port`. Default.
+    #[default]
+    Chromium,
+    /// Camoufox — a from-source Firefox ESR rebuild with native (C++) stealth
+    /// patches. Exposes a CDP subset via `--remote-debugging-port`.
+    Camoufox,
+    /// Stock Firefox via geckodriver/Marionette (WebDriver BiDi).
+    Firefox,
+}
+
+impl BrowserBackend {
+    /// Human-readable engine name (for logs / config / diagnostics).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            BrowserBackend::Chromium => "chromium",
+            BrowserBackend::Camoufox => "camoufox",
+            BrowserBackend::Firefox => "firefox",
+        }
+    }
+
+    /// Parse an engine name (for config files / CLI flags).
+    pub fn from_name(s: &str) -> Option<Self> {
+        match s.to_ascii_lowercase().as_str() {
+            "chromium" | "chrome" | "chromium-headless-shell" => Some(BrowserBackend::Chromium),
+            "camoufox" | "camou" => Some(BrowserBackend::Camoufox),
+            "firefox" | "geckodriver" | "gecko" => Some(BrowserBackend::Firefox),
+            _ => None,
+        }
+    }
+}
 
 /// Configuration for launching a browser process.
 ///
@@ -45,17 +91,34 @@ pub struct BrowserConfig {
     /// For Tor: set to `socks5://127.0.0.1:9050`
     /// For I2P: set to `http://127.0.0.1:4444`
     pub proxy: Option<String>,
+    /// PAC (proxy auto-config) URL for all browser traffic. When set, passed as
+    /// `--proxy-pac-url` instead of `--proxy-server`. A PAC file can route
+    /// specific (e.g. analytics) domains to a dead proxy to block them at the
+    /// network layer — before frame 1 — while everything else goes through the
+    /// normal egress (e.g. Tor SOCKS5). Supersedes `proxy` when both are set.
+    pub proxy_pac: Option<String>,
     /// Use pipe transport (`--remote-debugging-pipe`) instead of WebSocket.
     ///
-    /// Pipe transport communicates via inherited file descriptors (fd 3/4 on Unix)
-    /// or named pipes on Windows, offering ~1.5x lower latency than WebSocket.
-    /// When enabled, `--remote-debugging-port` is not passed and no TCP port is opened.
+    /// Pipe transport communicates via inherited file descriptors 3/4 on Unix
+    /// (NUL-terminated CDP JSON — Chromium's ASCIIZ pipe protocol), offering
+    /// lower latency than WebSocket. When enabled, `--remote-debugging-port`
+    /// is NOT passed and no TCP port is opened — nothing is exposed on the
+    /// network. Launch the browser with `use_pipe = true` (Chromium backend,
+    /// unix only), then connect with
+    /// [`BrowserProcess::connect_pipe_cdp`] / `CdpClient::connect_pipe`.
     ///
-    /// **Note:** Pipe transport is not yet fully implemented in the CDP client.
-    /// Setting this to `true` will configure the browser correctly but
-    /// `CdpClient::connect_pipe` will return an error until the write abstraction
-    /// is in place. Default: `false`.
+    /// On non-unix platforms (and for the Camoufox/Firefox backends) pipe
+    /// mode is not supported; `BrowserProcess::launch` fails with a clear
+    /// error rather than spawning a browser it cannot drive. WebSocket
+    /// transport remains the default (`false`).
     pub use_pipe: bool,
+    /// Browser engine backend (Chromium, Camoufox, Firefox). Default: Chromium.
+    ///
+    /// Selecting a Firefox-family backend changes launch args (`-marionette` /
+    /// `--remote-debugging-port` + Firefox prefs instead of Blink flags) and the
+    /// automation endpoint discovery. The wire protocol is CDP for Chromium and
+    /// WebDriver BiDi (or a CDP subset) for Camoufox/Firefox.
+    pub backend: BrowserBackend,
 }
 
 impl BrowserConfig {
@@ -106,6 +169,19 @@ impl BrowserConfig {
     }
 }
 
+/// Normalize a proxy URL for Chrome. Chrome understands `socks5://` (and does
+/// remote DNS by default), but NOT libcurl's `socks5h://` remote-DNS variant
+/// that leaks in from `TALLOW_PROXY`/Tor env vars. Without this, `--proxy-server`
+/// receives an unrecognized scheme and the browser tunnel fails with
+/// `ERR_TUNNEL_CONNECTION_FAILED`.
+fn normalize_proxy_scheme(url: &str) -> String {
+    if let Some(rest) = url.strip_prefix("socks5h://") {
+        format!("socks5://{rest}")
+    } else {
+        url.to_string()
+    }
+}
+
 impl Default for BrowserConfig {
     fn default() -> Self {
         Self {
@@ -117,7 +193,9 @@ impl Default for BrowserConfig {
             timeout: Duration::from_secs(30),
             stealth: false,
             proxy: None,
+            proxy_pac: None,
             use_pipe: false,
+            backend: BrowserBackend::default(),
         }
     }
 }
@@ -131,6 +209,9 @@ pub struct BrowserProcess {
     pub port: u16,
     /// Path to the PID file, if one was created.
     pid_file: Option<PathBuf>,
+    /// Juggler client for Firefox-family backends (Camoufox/Firefox). `None` for
+    /// Chromium (which uses `ws_url` + CDP).
+    pub juggler: Option<Arc<JugglerClient>>,
 }
 
 impl BrowserProcess {
@@ -142,15 +223,78 @@ impl BrowserProcess {
         // Clean up stale processes first
         cleanup_stale_processes();
 
-        // Find available port
-        let port = match config.port {
-            Some(p) => p,
-            None => find_available_port().map_err(|e| {
-                BrowserError::ConnectionFailed(format!("no available port: {e}"))
-            })?,
+        // Pipe transport (`--remote-debugging-pipe`) is a Chromium CDP
+        // transport. Firefox-family backends speak Juggler over their own
+        // `-juggler-pipe`; a use_pipe request for them would be silently
+        // ignored, so reject it explicitly.
+        if config.use_pipe && config.backend != BrowserBackend::Chromium {
+            return Err(BrowserError::ConnectionFailed(
+                "use_pipe (--remote-debugging-pipe CDP transport) is only supported \
+                 for the Chromium backend; Camoufox/Firefox use their own \
+                 -juggler-pipe transport (BrowserConfig::use_pipe = false)"
+                    .to_string(),
+            ));
+        }
+
+        // Pipe transport (Chromium `--remote-debugging-pipe`) is unix-only: it
+        // needs the child's fds 3/4 wired to real pipes (see create_pipe_io /
+        // the pre_exec dup2 below). On platforms without that wiring, reject
+        // BEFORE spawning so pipe mode never launches a browser it cannot drive.
+        #[cfg(not(unix))]
+        if config.use_pipe {
+            return Err(BrowserError::ConnectionFailed(
+                "--remote-debugging-pipe transport requires unix fd 3/4 wiring \
+                 and is not supported on this platform; use WebSocket CDP \
+                 (use_pipe=false)"
+                    .to_string(),
+            ));
+        }
+
+        // The fd 3/4 pipe ends must exist before the Command is spawned: the
+        // child dup2s them onto fds 3/4 (pre_exec) so Chromium's pipe handler
+        // inherits them. WebSocket launches leave this None.
+        #[cfg(unix)]
+        let pipe_io = if config.use_pipe {
+            Some(create_pipe_io().map_err(|e| {
+                BrowserError::ConnectionFailed(format!(
+                    "failed to create CDP pipe fds (3/4): {e}"
+                ))
+            })?)
+        } else {
+            None
+        };
+        #[cfg(not(unix))]
+        let _pipe_io: Option<()> = None;
+
+        // Find an available debug port — only the WebSocket transport needs
+        // one. Pipe mode opens no TCP port at all (port 0).
+        let port = if config.use_pipe {
+            0
+        } else {
+            match config.port {
+                Some(p) => p,
+                None => find_available_port().map_err(|e| {
+                    BrowserError::ConnectionFailed(format!("no available port: {e}"))
+                })?,
+            }
         };
 
-        // Build command
+        // Firefox-family backends (Camoufox/Firefox) use the Juggler protocol
+        // over a pipe (`-juggler-pipe`), NOT CDP. Early-return keeps the Chromium
+        // path below unchanged.
+        if config.backend != BrowserBackend::Chromium {
+            let (mut child, juggler) = JugglerClient::launch(config)?;
+            let pid_file = write_pid_file(child.id());
+            return Ok(BrowserProcess {
+                child,
+                ws_url: String::new(),
+                port,
+                pid_file,
+                juggler: Some(Arc::new(juggler)),
+            });
+        }
+
+        // Build command (Chromium)
         let mut cmd = Command::new(&config.chrome_path);
 
         // Core debugging flag — pipe vs WebSocket transport
@@ -225,15 +369,47 @@ impl BrowserProcess {
             ]);
         }
 
-        // Proxy: route ALL browser traffic through proxy (Tor, SOCKS5, HTTP)
-        if let Some(ref proxy) = config.proxy {
+        // Proxy: route ALL browser traffic through proxy (Tor, SOCKS5, HTTP).
+        // Clear inherited proxy env vars so Chrome relies solely on
+        // `--proxy-server` — otherwise a `socks5h://` env var (Hermes Tor drop-in)
+        // leaks into the child and Chrome can't parse it (ERR_TUNNEL_CONNECTION_FAILED).
+        for key in [
+            "http_proxy",
+            "https_proxy",
+            "all_proxy",
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "no_proxy",
+            "NO_PROXY",
+        ] {
+            cmd.env_remove(key);
+        }
+        if let Some(ref pac) = config.proxy_pac {
+            cmd.arg(format!("--proxy-pac-url={pac}"));
+            cmd.arg("--proxy-bypass-list=localhost;127.0.0.1");
+        } else if let Some(ref proxy) = config.proxy {
+            let proxy = normalize_proxy_scheme(proxy);
             cmd.arg(format!("--proxy-server={proxy}"));
             // Bypass proxy for localhost (CDP debugging connection)
             cmd.arg("--proxy-bypass-list=localhost;127.0.0.1");
         }
 
-        // User data directory — always use a temp dir to avoid conflicts with user's Chrome
-        if let Some(ref dir) = config.user_data_dir {
+        // User data directory — always use a temp dir to avoid conflicts with
+        // user's Chrome. Pipe mode has no debug port to key the profile on, so
+        // it uses a unique per-launch suffix (two pipe-mode browsers in one
+        // process must never share a profile lock).
+        if config.use_pipe {
+            if let Some(ref dir) = config.user_data_dir {
+                cmd.arg(format!("--user-data-dir={}", dir.display()));
+            } else {
+                static PIPE_PROFILE_SEQ: AtomicU64 = AtomicU64::new(0);
+                let seq = PIPE_PROFILE_SEQ.fetch_add(1, Ordering::Relaxed);
+                let temp_dir = std::env::temp_dir()
+                    .join(format!("tallow-chrome-pipe-{}-{}", std::process::id(), seq));
+                cmd.arg(format!("--user-data-dir={}", temp_dir.display()));
+            }
+        } else if let Some(ref dir) = config.user_data_dir {
             cmd.arg(format!("--user-data-dir={}", dir.display()));
         } else {
             let temp_dir = std::env::temp_dir().join(format!("tallow-chrome-{}", port));
@@ -266,13 +442,80 @@ impl BrowserProcess {
             }
         }
 
+        // Pipe transport: in the child, move the pipe ends onto fds 3 and 4
+        // (Chromium's kReadFD / kWriteFD for `--remote-debugging-pipe`) and
+        // clear CLOEXEC there so they survive exec. Only async-signal-safe
+        // syscalls (dup2/fcntl/close) run here.
+        #[cfg(unix)]
+        if let Some(io) = &pipe_io {
+            use std::os::unix::process::CommandExt;
+            let read_fd = io.child_read_fd;
+            let write_fd = io.child_write_fd;
+            // SAFETY: dup2/fcntl/close are async-signal-safe; the fds were
+            // freshly created above and targets 3/4 are reserved for the child.
+            unsafe {
+                cmd.pre_exec(move || {
+                    if libc::dup2(read_fd, 3) < 0 || libc::dup2(write_fd, 4) < 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    libc::fcntl(3, libc::F_SETFD, 0);
+                    libc::fcntl(4, libc::F_SETFD, 0);
+                    // The originals carry CLOEXEC and would close at exec
+                    // anyway; close them now unless they alias the dup targets.
+                    if read_fd > 4 {
+                        libc::close(read_fd);
+                    }
+                    if write_fd > 4 {
+                        libc::close(write_fd);
+                    }
+                    Ok(())
+                });
+            }
+        }
+
         // Spawn the process
         let mut child = cmd.spawn().map_err(|e| {
+            #[cfg(unix)]
+            if let Some(io) = &pipe_io {
+                // Never leak the raw pipe ends if exec failed.
+                unsafe {
+                    libc::close(io.child_read_fd);
+                    libc::close(io.child_write_fd);
+                }
+            }
             BrowserError::ConnectionFailed(format!(
                 "failed to launch browser at {}: {e}",
                 config.chrome_path.display()
             ))
         })?;
+
+        // Pipe transport bookkeeping: close the parent's copies of the child
+        // ends so EOF works in both directions, keep stdout/stderr drained for
+        // the browser's whole lifetime, and register the owned ends for
+        // `CdpClient::connect_pipe` / `BrowserProcess::connect_pipe_cdp`.
+        #[cfg(unix)]
+        if let Some(io) = pipe_io {
+            unsafe {
+                libc::close(io.child_read_fd);
+                libc::close(io.child_write_fd);
+            }
+            drain_child_output(&mut child);
+
+            let pid = child.id();
+            let ends = PipeEnds {
+                to_browser: io.to_browser,
+                from_browser: io.from_browser,
+            };
+            register_pipe_ends(pid, ends);
+            let pid_file = write_pid_file(pid);
+            return Ok(BrowserProcess {
+                child,
+                ws_url: String::new(),
+                port,
+                pid_file,
+                juggler: None,
+            });
+        }
 
         // Write PID file
         let pid_file = write_pid_file(child.id());
@@ -293,14 +536,37 @@ impl BrowserProcess {
             ws_url,
             port,
             pid_file,
+            juggler: None,
         })
     }
 
     /// Kill the browser process and clean up.
     pub fn kill(&mut self) {
+        #[cfg(unix)]
+        unregister_pipe_ends(self.child.id());
         let _ = self.child.kill();
         let _ = self.child.wait();
         self.remove_pid_file();
+    }
+
+    /// Connect a CDP client over the pipe transport (fds 3/4).
+    ///
+    /// Only valid for processes launched with `use_pipe = true` (Chromium
+    /// backend, unix) — the launch registered this child's fd 3/4 pipe ends.
+    /// For WebSocket launches use `CdpClient::connect(&process.ws_url)`
+    /// instead; this method fails with an honest error when the launch did
+    /// not create pipe ends.
+    ///
+    /// # Example
+    /// ```ignore
+    /// let config = BrowserConfig { use_pipe: true, ..BrowserConfig::default() };
+    /// let mut proc = BrowserProcess::launch(&config)?;
+    /// let client = proc.connect_pipe_cdp().await?;   // no TCP port exposed
+    /// let page = client.create_page(None).await?;
+    /// ```
+    #[cfg(unix)]
+    pub async fn connect_pipe_cdp(&mut self) -> Result<super::cdp::CdpClient, BrowserError> {
+        super::cdp::CdpClient::connect_pipe(&mut self.child).await
     }
 
     /// Remove the PID file if it exists.
@@ -313,11 +579,147 @@ impl BrowserProcess {
 
 impl Drop for BrowserProcess {
     fn drop(&mut self) {
+        #[cfg(unix)]
+        unregister_pipe_ends(self.child.id());
         if let Err(e) = self.child.kill() {
             eprintln!("[tallow] warning: failed to kill browser process: {e}");
         }
         let _ = self.child.wait();
         self.remove_pid_file();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// CDP pipe transport (fd 3/4) plumbing
+// ---------------------------------------------------------------------------
+
+/// Owned pipe ends for the `--remote-debugging-pipe` transport.
+///
+/// Chromium reads DevTools protocol messages from fd 3 (`kReadFD`) and writes
+/// them to fd 4 (`kWriteFD`), each message terminated by a NUL byte (ASCIIZ
+/// framing). The parent keeps the write end of the fd-3 pipe (`to_browser`)
+/// and the read end of the fd-4 pipe (`from_browser`); the child's ends are
+/// dup2'd onto 3/4 before exec.
+#[cfg(unix)]
+pub(crate) struct PipeEnds {
+    /// Parent→browser: commands written here are read by the browser on fd 3.
+    pub(crate) to_browser: std::os::fd::OwnedFd,
+    /// Browser→parent: responses/events written by the browser on fd 4.
+    pub(crate) from_browser: std::os::fd::OwnedFd,
+}
+
+/// Pipe ends registered per live pipe-mode child (keyed by pid) so
+/// `CdpClient::connect_pipe(&mut child)` can claim them after launch. The
+/// `Child` struct itself cannot carry arbitrary fds, so the registry is the
+/// custody hand-off between `launch` and `connect`.
+#[cfg(unix)]
+static PIPE_ENDS: OnceLock<Mutex<HashMap<u32, PipeEnds>>> = OnceLock::new();
+
+#[cfg(unix)]
+fn pipe_ends_map() -> &'static Mutex<HashMap<u32, PipeEnds>> {
+    PIPE_ENDS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Register the pipe ends of a freshly spawned pipe-mode child.
+#[cfg(unix)]
+pub(crate) fn register_pipe_ends(pid: u32, ends: PipeEnds) {
+    if let Ok(mut map) = pipe_ends_map().lock() {
+        map.insert(pid, ends);
+    }
+}
+
+/// Claim (and remove) the registered pipe ends for `pid`, if any.
+#[cfg(unix)]
+pub(crate) fn take_pipe_ends(pid: u32) -> Option<PipeEnds> {
+    pipe_ends_map().lock().ok()?.remove(&pid)
+}
+
+/// Drop any registered pipe ends for `pid` (browser killed / reaped / never
+/// connected). Closes the owned fds.
+#[cfg(unix)]
+pub(crate) fn unregister_pipe_ends(pid: u32) {
+    if let Ok(mut map) = pipe_ends_map().lock() {
+        map.remove(&pid);
+    }
+}
+
+/// Child-side fd numbers plus parent-owned ends for one pipe-mode launch.
+#[cfg(unix)]
+struct PipeIo {
+    /// Raw child-side read end — dup2'd to fd 3 in the child, closed in the
+    /// parent right after spawn.
+    child_read_fd: i32,
+    /// Raw child-side write end — dup2'd to fd 4 in the child, closed in the
+    /// parent right after spawn.
+    child_write_fd: i32,
+    /// Owned parent write end (commands → fd 3).
+    to_browser: std::os::fd::OwnedFd,
+    /// Owned parent read end (messages ← fd 4).
+    from_browser: std::os::fd::OwnedFd,
+}
+
+/// Create the two OS pipes backing a `--remote-debugging-pipe` launch.
+///
+/// `cmd_pipe` is [read, write]: the child reads commands at fd 3 and the
+/// parent writes. `msg_pipe` is [read, write]: the child writes messages at
+/// fd 4 and the parent reads. All ends are created CLOEXEC; the child's dup2
+/// targets (3/4) get CLOEXEC cleared in `pre_exec`.
+/// Create an OS pipe and mark both ends close-on-exec (portable `pipe2`).
+#[cfg(unix)]
+fn pipe_cloexec(fds: &mut [std::os::raw::c_int; 2]) -> std::io::Result<()> {
+    if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    for fd in fds.iter() {
+        unsafe {
+            libc::fcntl(*fd, libc::F_SETFD, libc::FD_CLOEXEC);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn create_pipe_io() -> Result<PipeIo, std::io::Error> {
+    use std::os::fd::{FromRawFd, OwnedFd};
+
+    let mut cmd_pipe: [std::os::raw::c_int; 2] = [0; 2];
+    pipe_cloexec(&mut cmd_pipe)?;
+    let mut msg_pipe: [std::os::raw::c_int; 2] = [0; 2];
+    if let Err(err) = pipe_cloexec(&mut msg_pipe) {
+        unsafe {
+            libc::close(cmd_pipe[0]);
+            libc::close(cmd_pipe[1]);
+        }
+        return Err(err);
+    }
+
+    Ok(PipeIo {
+        child_read_fd: cmd_pipe[0],
+        child_write_fd: msg_pipe[1],
+        to_browser: unsafe { OwnedFd::from_raw_fd(cmd_pipe[1]) },
+        from_browser: unsafe { OwnedFd::from_raw_fd(msg_pipe[0]) },
+    })
+}
+
+/// Drain a pipe-mode child's stdout/stderr for its whole lifetime.
+///
+/// Chromium blocks (and proxy connections fail) if its stderr or stdout pipe
+/// fills while nobody reads — the WebSocket path drains inside
+/// `parse_ws_url_from_stderr`; pipe mode has no ws:// URL to wait for, so it
+/// uses pure drain threads instead.
+#[cfg(unix)]
+fn drain_child_output(child: &mut Child) {
+    if let Some(stderr) = child.stderr.take() {
+        std::thread::spawn(move || {
+            let reader = BufReader::new(stderr);
+            for _line in reader.lines() {}
+        });
+    }
+    if let Some(stdout) = child.stdout.take() {
+        std::thread::spawn(move || {
+            let reader = BufReader::new(stdout);
+            for _line in reader.lines() {}
+        });
     }
 }
 
@@ -396,41 +798,54 @@ fn parse_ws_url_from_stderr(child: &mut Child, timeout: Duration) -> Result<Stri
     let deadline = Instant::now() + timeout;
     let tx2 = tx.clone(); // clone before first thread takes ownership
 
-    // Read stderr in a background thread
+    // Read stderr in a background thread. Keep draining stderr for the browser's
+    // WHOLE lifetime — Chrome BLOCKS (and proxy connections fail) if its stderr
+    // pipe fills up because nobody is reading it. Previously this thread returned
+    // right after finding the ws:// URL, leaving the pipe un-drained.
     std::thread::spawn(move || {
         let reader = BufReader::new(stderr);
+        let mut sent = false;
         for line in reader.lines() {
             match line {
                 Ok(line) => {
-                    if let Some(ws_pos) = line.find("ws://") {
-                        let ws_url: String = line[ws_pos..]
-                            .chars()
-                            .take_while(|c| !c.is_whitespace())
-                            .collect();
-                        let _ = tx.send(Ok(ws_url));
-                        return;
-                    }
-                }
-                Err(_) => break,
-            }
-        }
-        let _ = tx.send(Err("stderr closed without ws:// URL".to_string()));
-    });
-
-    // Also read stdout — non-headless Chrome sometimes outputs DevTools URL there
-    if let Some(stdout) = stdout {
-        std::thread::spawn(move || {
-            let reader = BufReader::new(stdout);
-            for line in reader.lines() {
-                match line {
-                    Ok(line) => {
+                    if !sent {
                         if let Some(ws_pos) = line.find("ws://") {
                             let ws_url: String = line[ws_pos..]
                                 .chars()
                                 .take_while(|c| !c.is_whitespace())
                                 .collect();
-                            let _ = tx2.send(Ok(ws_url));
-                            return;
+                            let _ = tx.send(Ok(ws_url));
+                            sent = true;
+                        }
+                    }
+                    // Otherwise drain and discard (keep the pipe empty).
+                }
+                Err(_) => break,
+            }
+        }
+        if !sent {
+            let _ = tx.send(Err("stderr closed without ws:// URL".to_string()));
+        }
+    });
+
+    // Also read stdout — non-headless Chrome sometimes outputs DevTools URL there.
+    // Same lifetime-drain requirement as stderr.
+    if let Some(stdout) = stdout {
+        std::thread::spawn(move || {
+            let reader = BufReader::new(stdout);
+            let mut sent = false;
+            for line in reader.lines() {
+                match line {
+                    Ok(line) => {
+                        if !sent {
+                            if let Some(ws_pos) = line.find("ws://") {
+                                let ws_url: String = line[ws_pos..]
+                                    .chars()
+                                    .take_while(|c| !c.is_whitespace())
+                                    .collect();
+                                let _ = tx2.send(Ok(ws_url));
+                                sent = true;
+                            }
                         }
                     }
                     Err(_) => break,
@@ -477,8 +892,25 @@ fn tallow_browsers_dir() -> Option<PathBuf> {
     }
 }
 
+/// PIDs of browsers launched by the CURRENT process.
+///
+/// `cleanup_stale_processes` skips these so a second `BrowserProcess::launch`
+/// can never reap (or remove the PID file of) a sibling browser owned by this
+/// process.
+static OWN_BROWSER_PIDS: OnceLock<Mutex<HashSet<u32>>> = OnceLock::new();
+
+fn own_browser_pids() -> &'static Mutex<HashSet<u32>> {
+    OWN_BROWSER_PIDS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
 /// Write a PID file for zombie cleanup.
+///
+/// The PID is registered in [`OWN_BROWSER_PIDS`] first so stale-process
+/// cleanup never touches it, even if the file write fails.
 fn write_pid_file(pid: u32) -> Option<PathBuf> {
+    if let Ok(mut own) = own_browser_pids().lock() {
+        own.insert(pid);
+    }
     let dir = tallow_browsers_dir()?;
     if std::fs::create_dir_all(&dir).is_err() {
         return None;
@@ -491,11 +923,20 @@ fn write_pid_file(pid: u32) -> Option<PathBuf> {
     }
 }
 
-/// Clean up stale browser processes from previous runs.
+/// Remove stale browser PID files left behind by previous runs.
 ///
-/// Reads PID files from `~/.tallow/browsers/` and checks if each process
-/// is still running. If not, removes the PID file. If running (zombie),
-/// attempts to kill it.
+/// Reads PID files from `~/.tallow/browsers/` and removes only those whose
+/// recorded process is *confirmed dead* (liveness probe `kill(pid, 0)`
+/// returning ESRCH — no such process).
+///
+/// SAFETY: this function NEVER kills a process and NEVER deletes the PID file
+/// of a running browser. A live PID may belong to a sibling browser launched
+/// by another session or another process of this program; PID files carry no
+/// ownership information, so the only safe action is to leave live processes
+/// (and their PID files) alone. PID files written by the CURRENT process are
+/// always skipped. This replaces the previous behavior that SIGKILLed every
+/// PID found in the directory, which murdered still-running sibling browsers
+/// on every second `BrowserProcess::launch`.
 pub fn cleanup_stale_processes() {
     let Some(dir) = tallow_browsers_dir() else {
         return;
@@ -506,37 +947,66 @@ pub fn cleanup_stale_processes() {
         Err(_) => return,
     };
 
+    let own = own_browser_pids()
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+
     for entry in entries.flatten() {
         let path = entry.path();
         if path.extension().map(|e| e == "pid").unwrap_or(false) {
             if let Ok(content) = std::fs::read_to_string(&path) {
                 if let Ok(pid) = content.trim().parse::<u32>() {
-                    // Try to check if process is alive and kill if so
-                    kill_process_by_pid(pid);
+                    // Never touch browsers owned by the current process.
+                    if own.contains(&pid) {
+                        continue;
+                    }
+                    // Only remove the file when the process is confirmed gone.
+                    // Running (or unknown) processes keep their PID files.
+                    if !process_is_alive(pid) {
+                        let _ = std::fs::remove_file(&path);
+                    }
                 }
             }
-            let _ = std::fs::remove_file(&path);
         }
     }
 }
 
-/// Attempt to kill a process by PID. Platform-specific.
-fn kill_process_by_pid(pid: u32) {
-    #[cfg(target_os = "windows")]
+/// Liveness probe for a PID.
+///
+/// Returns `false` only when the process is confirmed gone (`kill(pid, 0)`
+/// failed with ESRCH — no such process). Every other outcome — signal
+/// delivered (alive), EPERM (exists but not ours to signal), EINVAL, or a
+/// probe failure — returns `true` so callers err on the side of NOT touching
+/// the process or its PID file.
+fn process_is_alive(pid: u32) -> bool {
+    #[cfg(unix)]
     {
-        let _ = Command::new("taskkill")
-            .args(["/F", "/PID", &pid.to_string()])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        // SAFETY: signal 0 only probes for process existence; it never
+        // delivers a signal to the target process.
+        let rc = unsafe { libc::kill(pid as libc::pid_t, 0) };
+        if rc == 0 {
+            return true; // process exists (and we may signal it)
+        }
+        match std::io::Error::last_os_error().raw_os_error() {
+            Some(libc::ESRCH) => false, // no such process → stale
+            _ => true,                  // EPERM etc. → assume alive
+        }
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(windows)]
     {
-        let _ = Command::new("kill")
-            .args(["-9", &pid.to_string()])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        // `tasklist /FI "PID eq N" /NH` lists the process iff it is running.
+        match Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+            .output()
+        {
+            Ok(out) => String::from_utf8_lossy(&out.stdout).contains(&pid.to_string()),
+            Err(_) => true, // probe failed → assume alive
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        true
     }
 }
 
@@ -619,6 +1089,33 @@ mod tests {
     }
 
     #[test]
+    fn test_backend_default_is_chromium() {
+        let config = BrowserConfig::default();
+        assert_eq!(config.backend, BrowserBackend::Chromium);
+    }
+
+    #[test]
+    fn test_backend_from_name_parses_all_variants() {
+        assert_eq!(BrowserBackend::from_name("chromium"), Some(BrowserBackend::Chromium));
+        assert_eq!(BrowserBackend::from_name("chrome"), Some(BrowserBackend::Chromium));
+        assert_eq!(BrowserBackend::from_name("camoufox"), Some(BrowserBackend::Camoufox));
+        assert_eq!(BrowserBackend::from_name("CAMOU"), Some(BrowserBackend::Camoufox));
+        assert_eq!(BrowserBackend::from_name("firefox"), Some(BrowserBackend::Firefox));
+        assert_eq!(BrowserBackend::from_name("geckodriver"), Some(BrowserBackend::Firefox));
+        assert_eq!(BrowserBackend::from_name("unknown"), None);
+    }
+
+    #[test]
+    fn test_backend_as_str() {
+        assert_eq!(BrowserBackend::Chromium.as_str(), "chromium");
+        assert_eq!(BrowserBackend::Camoufox.as_str(), "camoufox");
+        assert_eq!(BrowserBackend::Firefox.as_str(), "firefox");
+    }
+
+    
+    
+    
+    #[test]
     fn test_browser_config_custom() {
         let config = BrowserConfig {
             chrome_path: PathBuf::from("/usr/bin/chromium"),
@@ -629,7 +1126,9 @@ mod tests {
             timeout: Duration::from_secs(60),
             stealth: false,
             proxy: None,
+            proxy_pac: None,
             use_pipe: false,
+            backend: BrowserBackend::Chromium,
         };
 
         assert!(!config.headless);
@@ -806,4 +1305,115 @@ mod tests {
             flags.len()
         );
     }
+    // -----------------------------------------------------------------------
+    // Pipe transport (--remote-debugging-pipe, fds 3/4)
+    // -----------------------------------------------------------------------
+
+    /// Write a tiny executable "chrome" stand-in that dumps its argv to
+    /// `argv_file` and then parks until killed. Lets launch() be exercised
+    /// without a real browser.
+    #[cfg(unix)]
+    fn fake_chrome(argv_file: &std::path::Path) -> PathBuf {
+        let script = std::env::temp_dir().join(format!(
+            "tallow-fake-chrome-{}-{}.sh",
+            std::process::id(),
+            argv_file
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        ));
+        let body = format!(
+            "#!/bin/sh\necho \"$@\" > {}\nexec sleep 120\n",
+            argv_file.display()
+        );
+        std::fs::write(&script, body).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        script
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_launch_accepts_use_pipe_and_passes_remote_debugging_pipe() {
+        let argv_file = std::env::temp_dir().join(format!(
+            "tallow-pipe-argv-launch-{}.txt",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&argv_file);
+        let script = fake_chrome(&argv_file);
+
+        let config = BrowserConfig {
+            chrome_path: script.clone(),
+            use_pipe: true,
+            timeout: Duration::from_secs(10),
+            ..BrowserConfig::default()
+        };
+        let mut proc =
+            BrowserProcess::launch(&config).expect("use_pipe launch must be accepted");
+
+        // The fake chrome echoes its argv to the file; wait for it to land.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let argv = loop {
+            if let Ok(text) = std::fs::read_to_string(&argv_file) {
+                if !text.trim().is_empty() {
+                    break text;
+                }
+            }
+            assert!(
+                Instant::now() < deadline,
+                "fake chrome never wrote argv to {}",
+                argv_file.display()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
+
+        assert!(
+            argv.contains("--remote-debugging-pipe"),
+            "pipe launch argv missing --remote-debugging-pipe: {argv}"
+        );
+        assert!(
+            !argv.contains("--remote-debugging-port"),
+            "pipe launch must not pass --remote-debugging-port: {argv}"
+        );
+        assert_eq!(proc.port, 0, "pipe mode must not reserve a TCP debug port");
+
+        proc.kill();
+        let _ = std::fs::remove_file(&argv_file);
+        let _ = std::fs::remove_file(&script);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_launch_pipe_registers_ends_and_connects() {
+        let argv_file = std::env::temp_dir().join(format!(
+            "tallow-pipe-argv-connect-{}.txt",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&argv_file);
+        let script = fake_chrome(&argv_file);
+
+        let config = BrowserConfig {
+            chrome_path: script.clone(),
+            use_pipe: true,
+            timeout: Duration::from_secs(10),
+            ..BrowserConfig::default()
+        };
+        let mut proc =
+            BrowserProcess::launch(&config).expect("use_pipe launch must be accepted");
+
+        // The launch registered fd 3/4 ends for this child's pid, so
+        // connecting must succeed and yield a genuine pipe-transport client.
+        let client = proc
+            .connect_pipe_cdp()
+            .await
+            .expect("pipe ends registered by launch should connect");
+        assert!(client.is_pipe_transport());
+        assert_eq!(client.transport_mode(), crate::browser::TransportMode::Pipe);
+
+        proc.kill();
+        drop(client);
+        let _ = std::fs::remove_file(&argv_file);
+        let _ = std::fs::remove_file(&script);
+    }
 }
+

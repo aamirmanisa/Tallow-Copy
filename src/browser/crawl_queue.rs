@@ -95,6 +95,40 @@ pub struct UrlCacheEntry {
     pub fetched_at_epoch: Option<i64>,
 }
 
+/// A delta (incremental) crawl plan over a URL set, derived from the queue's
+/// stored HTTP cache metadata (content hash + ETag/Last-Modified validators).
+#[derive(Debug, Clone, Default)]
+pub struct DeltaPlan {
+    /// URLs that must be re-fetched (first crawl, or cached-but-no-validator
+    /// so the caller must confirm via a conditional GET / body-hash match).
+    pub re_fetch: Vec<String>,
+    /// URLs trusted-unchanged: a stored content hash **and** a revalidation
+    /// validator (ETag / Last-Modified) — skip re-crawling entirely.
+    pub skip: Vec<String>,
+}
+
+impl DeltaPlan {
+    /// Fraction of the full set (re-fetch + skip) that was skipped.
+    pub fn skip_ratio(&self) -> f64 {
+        let total = self.re_fetch.len() + self.skip.len();
+        if total == 0 {
+            0.0
+        } else {
+            self.skip.len() as f64 / total as f64
+        }
+    }
+}
+
+/// Whether delta/incremental crawling is enabled via `TALLOW_DELTA_CRAWL=1`.
+///
+/// The scheduler sets this on subprocesses when a `ScheduledJob.delta` is set;
+/// the crawl path consumes it to skip re-fetching/re-extracting unchanged URLs.
+pub fn delta_crawl_enabled() -> bool {
+    std::env::var("TALLOW_DELTA_CRAWL")
+        .map(|v| v == "1")
+        .unwrap_or(false)
+}
+
 /// Persistent URL queue with deduplication and priority ordering.
 ///
 /// Jobs are ordered by priority (lower number = higher priority).
@@ -293,6 +327,38 @@ impl CrawlQueue {
             out.push(("If-Modified-Since".to_string(), lm.to_string()));
         }
         out
+    }
+
+    /// Plan a delta (incremental) crawl over `urls` using the stored HTTP cache
+    /// metadata (content hash + ETag/Last-Modified validators).
+    ///
+    /// This is the glue that connects the queue's cache to `plan_incremental_crawl`:
+    /// * no prior `content_hash` → `re_fetch` (first crawl / unknown);
+    /// * `content_hash` **and** a validator (ETag/Last-Modified) → `skip`
+    ///   (trusted unchanged, no re-crawl this pass);
+    /// * `content_hash` but no validator → `re_fetch` (confirm via conditional GET).
+    pub fn delta_plan(&self, urls: &[String]) -> DeltaPlan {
+        let mut plan = DeltaPlan::default();
+        for url in urls {
+            let entry = self.cache.get(&normalize_url(url));
+            let has_hash = entry.and_then(|e| e.content_hash.as_ref()).is_some();
+            let has_validator = entry
+                .map(|e| e.etag.is_some() || e.last_modified.is_some())
+                .unwrap_or(false);
+            if has_hash && has_validator {
+                plan.skip.push(url.clone());
+            } else {
+                plan.re_fetch.push(url.clone());
+            }
+        }
+        plan
+    }
+
+    /// Whether extraction should be skipped for a freshly-fetched body during a
+    /// delta crawl: `TALLOW_DELTA_CRAWL=1` **and** the body's hash matches the
+    /// last recorded hash (unchanged content). Consume this before re-extracting.
+    pub fn should_skip_extraction(&self, url: &str, body: &str) -> bool {
+        delta_crawl_enabled() && self.is_unchanged(url, &sha256_hex(body))
     }
 
     /// Number of URLs with cached response metadata.
@@ -579,5 +645,39 @@ mod tests {
 
         // Clean up
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn test_delta_plan_classifies_by_cache() {
+        let mut q = CrawlQueue::new();
+        // first crawl: no cache → re_fetch
+        // cached with ETag validator → skip
+        // cached with content hash but no validator → re_fetch (conditional)
+        q.record_response("https://a.com/1", None, None, "body-a");
+        q.record_response("https://b.com/2", Some("\"etag-1\""), None, "body-b");
+        q.record_response("https://c.com/3", None, None, "body-c");
+
+        let urls = vec![
+            "https://a.com/1".to_string(), // hash, no validator → re_fetch
+            "https://b.com/2".to_string(), // hash + etag → skip
+            "https://c.com/3".to_string(), // hash, no validator → re_fetch
+            "https://d.com/4".to_string(), // never seen → re_fetch
+        ];
+
+        let plan = q.delta_plan(&urls);
+        assert_eq!(plan.skip, vec!["https://b.com/2".to_string()]);
+        assert_eq!(plan.re_fetch.len(), 3);
+        assert!((plan.skip_ratio() - 0.25).abs() < 1e-9);
+    }
+
+    #[test]
+    fn test_should_skip_extraction_gated_by_env() {
+        // TALLOW_DELTA_CRAWL is unset by default → never skip.
+        let mut q = CrawlQueue::new();
+        q.record_response("https://a.com/1", None, None, "same-body");
+        // Same body (unchanged) but delta disabled → do NOT skip.
+        assert!(!q.should_skip_extraction("https://a.com/1", "same-body"));
+        // Changed body → never skip regardless.
+        assert!(!q.should_skip_extraction("https://a.com/1", "different"));
     }
 }

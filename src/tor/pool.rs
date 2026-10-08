@@ -12,7 +12,7 @@ use std::time::Duration;
 use tokio::sync::Mutex;
 
 use tallow_net::privacy::socks5::{ProxyAuth, ProxyConfig};
-use tallow_net::privacy::tor_control::TorError;
+use tallow_net::privacy::tor_control::{AuthMethod, TorControlPort, TorError};
 
 use crate::browser::stealth::StealthProfile;
 use crate::browser::tor_stealth::{adjust_stealth_for_tor, tor_browser_profile};
@@ -61,6 +61,26 @@ pub struct TorBrowserEgress {
     pub proxy_url: String,
     /// Tor Browser stealth fingerprint to apply to the session.
     pub profile: StealthProfile,
+}
+
+/// Format a [`ProxyConfig`] as a browser `--proxy-server` URL, embedding the
+/// SOCKS5 credentials (RFC 1929) so Tor's `IsolateSOCKSAuth` assigns that
+/// stream its own circuit.
+///
+/// Returns e.g. `socks5://<user>:<pass>@127.0.0.1:9050` when auth is present,
+/// or `socks5://127.0.0.1:9050` when not.
+pub fn tor_proxy_url(cfg: &ProxyConfig) -> String {
+    let addr = cfg.socks5_addr;
+    match &cfg.auth {
+        Some(a) => format!(
+            "socks5://{}:{}@{}:{}",
+            a.username,
+            a.password,
+            addr.ip(),
+            addr.port()
+        ),
+        None => format!("socks5://{}:{}", addr.ip(), addr.port()),
+    }
 }
 
 impl TorPool {
@@ -181,9 +201,19 @@ impl TorPool {
     }
 
     /// Signal NEWNYM on **all** running instances, requesting fresh circuits.
+    ///
+    /// Honest when the pool is empty (after [`TorPool::stop`] or a failed
+    /// start): returns an error instead of silently reporting success — a
+    /// `Ok(())` here MUST mean a real NEWNYM was signaled on at least one
+    /// instance.
     pub async fn new_circuit(&self) -> Result<(), TorError> {
         let mut mgr = self.manager.lock().await;
         let n = mgr.count();
+        if n == 0 {
+            return Err(TorError::Protocol(
+                "no tor instances running — cannot rotate circuits".into(),
+            ));
+        }
         for i in 0..n {
             let instance = &mut mgr.instances_mut()[i];
             let ctrl = instance.connect_control().await?;
@@ -211,6 +241,27 @@ impl TorPool {
         let mut mgr = self.manager.lock().await;
         mgr.stop().await;
     }
+}
+
+// ---------------------------------------------------------------------------
+// External-daemon rotation (unified pool surface)
+// ---------------------------------------------------------------------------
+
+/// Rotate the circuit of a daemon this pool did **not** spawn (system Tor or
+/// any external local instance) by issuing a real `SIGNAL NEWNYM` over its
+/// control port.
+///
+/// This is the single rotation primitive the stdlib `net.TorPool.new_circuit`
+/// facade and `net.tor_new_circuit` delegate to, so .tl callers share one
+/// rotation API with the native pool regardless of which personality they
+/// reached. Authentication uses [`AuthMethod::AutoDetect`] (extended to cover
+/// managed-instance data dirs and `/tmp/tor_data`); when no daemon answers or
+/// authentication fails, an honest error is returned — rotation is never
+/// claimed otherwise.
+pub async fn rotate_external_daemon(control_addr: SocketAddr) -> Result<(), TorError> {
+    let mut ctrl = TorControlPort::connect(control_addr).await?;
+    ctrl.authenticate(AuthMethod::AutoDetect).await?;
+    ctrl.signal_newnym().await
 }
 
 // ---------------------------------------------------------------------------
@@ -254,6 +305,36 @@ mod tests {
         assert!(
             hex.chars().all(|c| c.is_ascii_hexdigit()),
             "expected all hex digits, got: {hex}"
+        );
+    }
+
+    #[test]
+    fn tor_proxy_url_formats_with_and_without_auth() {
+        let no_auth = ProxyConfig {
+            socks5_addr: ([127, 0, 0, 1], 9050).into(),
+            tor_mode: true,
+            auth: None,
+        };
+        assert_eq!(tor_proxy_url(&no_auth), "socks5://127.0.0.1:9050");
+
+        let with_auth = ProxyConfig {
+            socks5_addr: ([127, 0, 0, 1], 9052).into(),
+            tor_mode: true,
+            auth: Some(ProxyAuth {
+                username: "example.com".into(),
+                password: "deadbeefdeadbeef".into(),
+            }),
+        };
+        let url = tor_proxy_url(&with_auth);
+        assert_eq!(
+            url,
+            "socks5://example.com:deadbeefdeadbeef@127.0.0.1:9052"
+        );
+        // The SOCKS username (RFC 1929) must carry the stream/domain id so Tor's
+        // IsolateSOCKSAuth assigns a distinct circuit per domain.
+        assert!(
+            url.starts_with("socks5://example.com:"),
+            "domain id must be the SOCKS username in the proxy URL: {url}"
         );
     }
 }

@@ -35,6 +35,37 @@ pub fn tor_browser_profile() -> StealthProfile {
     }
 }
 
+/// Returns a Tor-privacy `StealthProfile` that is **Chrome-consistent**.
+///
+/// The Tallow browser backend is Chromium (Firefox-family backends need a
+/// Juggler-enabled Firefox that may not be present). A Firefox fingerprint
+/// injected into a Chromium engine is a WAF-visible contradiction (JS says
+/// Firefox, TLS/engine say Chrome). This profile keeps the Tor privacy posture
+/// — no local timezone leak (UTC), canvas/WebGL blocked, hardware concurrency
+/// clamped — but reports a **Chrome** UA / `is_firefox_profile: false` so the
+/// on-wire fingerprint is internally consistent with the Chromium engine.
+pub fn tor_chrome_profile() -> StealthProfile {
+    StealthProfile {
+        user_agent:
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                .to_string(),
+        platform: "Win32".to_string(),
+        vendor: "Google Inc.".to_string(),
+        languages: vec!["en-US".to_string(), "en".to_string()],
+        hardware_concurrency: 2,
+        device_memory: 8.0,
+        max_touch_points: 0,
+        viewport: (1000, 900),
+        device_scale_factor: 1.0,
+        webgl_vendor: String::new(),
+        webgl_renderer: String::new(),
+        timezone: "UTC".to_string(),
+        locale: "en-US".to_string(),
+        canvas_noise_seed: 0,
+        is_firefox_profile: false,
+    }
+}
+
 /// Returns `true` if the proxy URL looks like a Tor SOCKS proxy.
 ///
 /// Checks for `socks5://` or `socks5h://` schemes pointing to localhost
@@ -145,5 +176,27 @@ mod tests {
             p.is_firefox_profile,
             "Tor profile must be flagged as Firefox to skip Chrome-specific evasions"
         );
+    }
+
+    #[test]
+    fn tor_chrome_profile_is_chrome_consistent() {
+        let p = tor_chrome_profile();
+        // Fingerprint normalization: the Chromium engine must NOT claim a
+        // Firefox profile (JS/TLS/engine all Chrome-consistent).
+        assert!(
+            !p.is_firefox_profile,
+            "Tor Chrome profile must be Chrome-flagged (not Firefox) to match the Chromium engine"
+        );
+        assert!(
+            p.user_agent.contains("Chrome/"),
+            "Tor Chrome profile must use a Chrome UA, got: {}",
+            p.user_agent
+        );
+        // But it must still keep the Tor privacy posture (no tz leak, blocked
+        // canvas/WebGL, clamped concurrency, 1000x900).
+        assert_eq!(p.timezone, "UTC", "must stay UTC (no local tz leak)");
+        assert_eq!(p.viewport, (1000, 900));
+        assert_eq!(p.hardware_concurrency, 2);
+        assert!(p.webgl_vendor.is_empty() && p.webgl_renderer.is_empty());
     }
 }

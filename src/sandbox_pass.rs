@@ -13,11 +13,21 @@
 //! This pass performs **compile-time** validation of the allow-list and the
 //! call-graph (E1100/E1101/W1100, E2500/W2500). The **runtime** enforcement —
 //! actually installing a seccomp-BPF / Landlock filter in the process — is the
-//! documented [`install_seccomp_filter`] hook below. Compile-time validation
+//! [`install_seccomp_filter`] hook below. Compile-time validation
 //! guarantees the policy is well-formed; the hook is the point where a codegen
 //! backend turns that policy into a kernel-enforced filter. See
 //! [`SeccompPolicy`] for the policy type and [`install_seccomp_filter`] for
 //! the concrete libseccomp/Landlock calls it would make.
+//!
+//! **Enforcement status — check-time analysis only.** `SandboxPass::check`
+//! validates `@sandbox` / `@sandboxed` policies, but nothing in the compiler
+//! or runtime invokes [`install_seccomp_filter`] automatically: no codegen
+//! backend calls it today, so running a `check`/`build` does **not** install a
+//! kernel filter. Sandboxing is only actually enforced when a runtime that
+//! hosts the compiled unit of work explicitly calls [`install_seccomp_filter`]
+//! (or an equivalent Landlock setup) before executing it. Treat the pass as
+//! policy validation, and the hook as an opt-in enforcement point that a
+//! backend must wire in.
 
 use std::collections::{HashMap, HashSet};
 
@@ -422,10 +432,16 @@ impl<'a> SandboxPass<'a> {
 // ── Runtime sandbox enforcement (G8 §8) ─────────────────────────────────────
 //
 // The compile-time pass above validates the syscall allow-list. The runtime
-// half — actually installing a kernel-enforced filter — is defined here as a
-// documented hook. Installing seccomp/Landlock requires linking `libseccomp`
-// (a deliberate system dependency), so the function is a stub that documents
-// the exact calls it would make; wire it behind a feature flag when linked.
+// half — actually installing a kernel-enforced filter — is implemented below
+// as a real, self-contained seccomp-BPF installer (`install_seccomp_filter`,
+// built on `libc` + `prctl` with no extra system dependency).
+//
+// IMPORTANT: this hook is currently UNWIRED — nothing in the compiler,
+// interpreter, or runtime invokes it (the only callers are its own tests).
+// It is an opt-in enforcement point: a runtime that hosts sandboxed units of
+// work must call `install_seccomp_filter` (in a forked child) before running
+// them. Until a backend wires it in, `@sandbox` / `@sandboxed` enforcement is
+// check-time analysis only.
 
 /// A syscall allow-list policy, mirroring what the compile-time pass validates
 /// on `@sandbox` / `@sandboxed` (allow + `deny_default`). Syscall names are the

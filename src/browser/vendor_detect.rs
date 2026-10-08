@@ -544,18 +544,13 @@ impl VendorDetector {
         }
 
         // ── AWS WAF ─────────────────────────────────────────────────────
-        for key in &["x-amzn-requestid", "x-amz-cf-id"] {
-            if has_header(headers, key) {
-                signals.push((
-                    AntiBotVendor::AwsWaf,
-                    DetectionSignal {
-                        signal_type: SignalType::ResponseHeader,
-                        value: format!("{key} present"),
-                        weight: 0.5, // AWS headers alone are weak signal (many sites use AWS)
-                    },
-                ));
-            }
-        }
+        // NOTE: `x-amzn-requestid` (ALB/ELB) and `x-amz-cf-id` (CloudFront)
+        // are AWS *hosting* headers — they appear on every AWS-hosted site
+        // and are NOT evidence of AWS WAF. Claiming AwsWaf from them would
+        // be a fabricated vendor match, so they are intentionally NOT
+        // treated as WAF signals. Real WAF evidence comes from the
+        // `aws-waf-token` cookie (managed-challenge issuance) and the
+        // awswaf challenge page in detect_body.
 
         // ── Reblaze ─────────────────────────────────────────────────────
         if let Some(server) = header_get(headers, "server") {
@@ -1185,13 +1180,28 @@ mod tests {
     #[test]
     fn detect_aws_waf() {
         let detector = VendorDetector::new();
-        let h = headers(&[
-            ("cookie-names", "aws-waf-token"),
-            ("x-amzn-requestid", "abc"),
-        ]);
+        // Real WAF evidence: the managed-challenge token cookie.
+        let h = headers(&[("cookie-names", "aws-waf-token")]);
         let results = detector.detect_from_headers(&h);
         assert!(!results.is_empty());
         assert_eq!(results[0].vendor, AntiBotVendor::AwsWaf);
+    }
+
+    #[test]
+    fn aws_hosting_headers_do_not_claim_aws_waf() {
+        let detector = VendorDetector::new();
+        // x-amzn-requestid (ALB/ELB) + x-amz-cf-id (CloudFront) prove the site
+        // runs on AWS, not that AWS WAF protects it. Must NOT claim AwsWaf.
+        let h = headers(&[
+            ("x-amzn-requestid", "abc123"),
+            ("x-amz-cf-id", "cf-abc"),
+            ("server", "nginx"),
+        ]);
+        let results = detector.detect_from_headers(&h);
+        assert!(
+            !results.iter().any(|d| d.vendor == AntiBotVendor::AwsWaf),
+            "hosting headers alone must not fabricate an AWS WAF match"
+        );
     }
 
     #[test]

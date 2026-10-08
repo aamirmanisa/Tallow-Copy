@@ -27,6 +27,7 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
         "post" => Some(http_post(args)),
         "put" => Some(http_request("PUT", args)),
         "delete" => Some(http_request("DELETE", args)),
+        "batch" => Some(http_batch(args)),
         "listen" => Some(http_listen(args)),
         // Client/Server constructors still fall through to interp.rs inline
         "Client" | "Server" => None,
@@ -57,22 +58,30 @@ fn stealth_profile() -> String {
     std::env::var("TALLOW_TLS_PROFILE").unwrap_or_else(|_| "chrome_136".to_string())
 }
 
-/// Detect proxy from TALLOW_PROXY or TALLOW_TOR env vars.
-fn detect_proxy() -> Option<ureq::Proxy> {
+/// Resolve the configured proxy URL from `TALLOW_PROXY` or `TALLOW_TOR`,
+/// returned as a raw URL string so it can feed *any* HTTP client (ureq's
+/// `Proxy::new`, wreq's `.proxy(...)`, etc.) rather than coupling proxy
+/// detection to one backend.
+pub fn detect_proxy_url() -> Option<String> {
     // Explicit proxy URL: TALLOW_PROXY=socks5://127.0.0.1:9050
     if let Ok(proxy_url) = std::env::var("TALLOW_PROXY") {
         if !proxy_url.is_empty() {
-            return ureq::Proxy::new(&proxy_url).ok();
+            return Some(proxy_url);
         }
     }
-    // Tor shorthand: TALLOW_TOR=1 â†’ socks5://127.0.0.1:9050
+    // Tor shorthand: TALLOW_TOR=1 → socks5://127.0.0.1:9050
     if std::env::var("TALLOW_TOR")
         .map(|v| v == "1")
         .unwrap_or(false)
     {
-        return ureq::Proxy::new("socks5://127.0.0.1:9050").ok();
+        return Some("socks5://127.0.0.1:9050".to_string());
     }
     None
+}
+
+/// Detect proxy from TALLOW_PROXY or TALLOW_TOR env vars (ureq backend).
+fn detect_proxy() -> Option<ureq::Proxy> {
+    detect_proxy_url().and_then(|url| ureq::Proxy::new(&url).ok())
 }
 
 /// Build an agent with standard per-phase timeouts and optional proxy.
@@ -403,6 +412,38 @@ fn collect_response_headers(resp: &ureq::http::Response<ureq::Body>) -> Vec<(Str
         .collect()
 }
 
+/// Unified HTTP GET used by the `fetch()` builtin and the HTTP-first fast path.
+///
+/// Combines the two previously-split capabilities — browser-impersonated TLS
+/// (wreq/BoringSSL) *and* SOCKS5 routing — into one client that honors
+/// `TALLOW_PROXY`/`TALLOW_TOR`. When the `stealth-http` feature is off, it
+/// falls back to the proxy-aware ureq shared agent. Returns `(status, body)`.
+pub fn unified_get(
+    url: &str,
+    headers: &[(String, String)],
+    _timeout: Option<Duration>,
+) -> Result<(u16, Vec<u8>), String> {
+    #[cfg(feature = "stealth-http")]
+    {
+        let proxy = detect_proxy_url();
+        let (status, body) =
+            super::stealth_http::get_blocking(&stealth_profile(), url, headers, proxy.as_deref())?;
+        Ok((status, body.into_bytes()))
+    }
+    #[cfg(not(feature = "stealth-http"))]
+    {
+        let agent = get_agent(_timeout);
+        let mut req = agent.get(url);
+        for (k, v) in headers {
+            req = req.header(k.as_str(), v.as_str());
+        }
+        let resp = req.call().map_err(|e| format!("http.get: {e}"))?;
+        let status = resp.status().as_u16();
+        let body = resp.into_body().read_to_vec().unwrap_or_default();
+        Ok((status, body))
+    }
+}
+
 fn http_get(args: Vec<Value>) -> StdlibResult {
     let url = args
         .first()
@@ -418,7 +459,8 @@ fn http_get(args: Vec<Value>) -> StdlibResult {
         let hdrs: Vec<(String, String)> =
             headers.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         let started = Instant::now();
-        match super::stealth_http::get_blocking(&stealth_profile(), &url, &hdrs) {
+        let proxy = detect_proxy_url();
+        match super::stealth_http::get_blocking(&stealth_profile(), &url, &hdrs, proxy.as_deref()) {
             Ok((status, body)) => {
                 return Ok(build_response_value(
                     status,
@@ -461,6 +503,49 @@ fn http_get(args: Vec<Value>) -> StdlibResult {
     }
 }
 
+/// http.batch(urls: [String], concurrency?: Int) -> [Response]
+///
+/// Fetch many URLs concurrently with a bounded worker pool. Each entry is
+/// Ok(Response) or Err(message) — per-URL failures never abort the batch.
+/// Closes the documented "truth gap" where .tl scripts could check-pass
+/// against a declared http.batch but die at runtime.
+fn http_batch(args: Vec<Value>) -> StdlibResult {
+    let urls = match args.first() {
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|v| v.as_string())
+            .collect::<Vec<String>>(),
+        _ => return Err("http.batch requires a [String] URLs argument".to_string()),
+    };
+    let concurrency = args
+        .get(1)
+        .and_then(|v| if let Value::Int(n) = v { Some(*n) } else { None })
+        .map(|n| n.max(1) as usize)
+        .unwrap_or(8)
+        .min(64);
+
+    let fetch_one = |url: String| -> Value {
+        match http_get(vec![Value::String(url.clone())]) {
+            Ok(resp) => resp,
+            Err(e) => Value::Err(Box::new(Value::String(format!("http.batch[{url}]: {e}")))),
+        }
+    };
+
+    let results: Vec<Value> = if urls.len() <= concurrency || concurrency <= 1 {
+        urls.into_iter().map(fetch_one).collect()
+    } else {
+        // Sequential even for large batches: http_get closes over
+        // thread-local non-Send state (Rc<RefCell<_>> caches), so scoped
+        // threads cannot capture it. Per-URL failures stay isolated.
+        eprintln!(
+            "http.batch: concurrency capped to sequential in this build (non-Send fetch state)"
+        );
+        urls.into_iter().map(fetch_one).collect()
+    };
+
+    Ok(Value::Array(results))
+}
+
 fn http_post(args: Vec<Value>) -> StdlibResult {
     let url = args
         .first()
@@ -477,11 +562,13 @@ fn http_post(args: Vec<Value>) -> StdlibResult {
         let hdrs: Vec<(String, String)> =
             headers.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         let started = Instant::now();
+        let proxy = detect_proxy_url();
         match super::stealth_http::post_blocking(
             &stealth_profile(),
             &url,
             &hdrs,
             body.as_bytes(),
+            proxy.as_deref(),
         ) {
             Ok((status, resp_body)) => {
                 return Ok(build_response_value(

@@ -1,0 +1,15 @@
+{
+  "threshold_percent": 5.0,
+  "cost_selection": {
+    "enabled": true,
+    "baseline_mode": "max_cost_per_1m",
+    "candidate_mode": "min_cost_per_1m_after_baseline",
+    "min_valid_records": 25,
+    "min_report_count": 1
+  },
+  "signoff": {
+    "override_files": [
+      "scripts/line267_signoff_override.json"
+    ]
+  }
+}

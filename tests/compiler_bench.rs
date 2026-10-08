@@ -10,6 +10,14 @@
 use std::hint::black_box;
 use std::time::Instant;
 
+/// Interpreter call frames cost roughly 0.5 MB of Rust stack each in a debug
+/// build. `bench_interpreter_fibonacci` runs the naive `fib(15)` program, which
+/// recurses 15 Tallow call levels deep — about 8 MB of Rust stack, far beyond
+/// the 2 MB default stack for spawned test threads. Benchmarks that drive the
+/// interpreter therefore run on a thread with this explicit stack (same
+/// convention as `tests/fuzz_safety.rs`).
+const INTERP_BENCH_STACK_BYTES: usize = 32 * 1024 * 1024; // 32 MB
+
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
 struct BenchResult {
@@ -227,21 +235,32 @@ fn bench_interpreter_loop() {
 
 #[test]
 fn bench_interpreter_fibonacci() {
-    let source = r#"
+    // fib(15) recurses 15 Tallow call levels deep; run the whole benchmark on a
+    // big-stack thread so the interpreter's Rust frames do not overrun the
+    // 2 MB default test-thread stack (see INTERP_BENCH_STACK_BYTES).
+    let r = std::thread::Builder::new()
+        .stack_size(INTERP_BENCH_STACK_BYTES)
+        .name("bench-interp-fib".to_string())
+        .spawn(move || {
+            let source = r#"
 fn fib(n: i32) -> i32 {
     if n <= 1 { return n }
     fib(n - 1) + fib(n - 2)
 }
 fn main() { fib(15) }
 "#;
-    let (tokens, _) = tallow::lexer::tokenize(source);
-    let program = tallow::parser::Parser::parse(tokens).unwrap();
+            let (tokens, _) = tallow::lexer::tokenize(source);
+            let program = tallow::parser::Parser::parse(tokens).unwrap();
 
-    let r = bench("interp/fib(15)", 50, || {
-        let mut interp = tallow::interp::Interpreter::new();
-        let result = interp.run(&program);
-        black_box(result);
-    });
+            bench("interp/fib(15)", 50, || {
+                let mut interp = tallow::interp::Interpreter::new();
+                let result = interp.run(&program);
+                black_box(result);
+            })
+        })
+        .expect("failed to spawn big-stack benchmark thread")
+        .join()
+        .expect("interpreter fibonacci benchmark thread panicked");
     r.report();
 }
 

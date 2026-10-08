@@ -30,7 +30,7 @@ pub fn dispatch_method(object: &Value, method: &str, _args: Vec<Value>) -> Optio
 }
 
 /// Detect GraphQL endpoints by scanning common URL patterns and searching page HTML.
-fn graphql_detect(mut args: Vec<Value>) -> StdlibResult {
+fn graphql_detect(args: Vec<Value>) -> StdlibResult {
     let page_url = match args.first() {
         Some(Value::String(s)) => s.clone(),
         Some(other) => {
@@ -214,7 +214,7 @@ fn extract_origin(url: &str) -> Option<String> {
 }
 
 /// Run an introspection query against a GraphQL endpoint.
-fn graphql_introspect(mut args: Vec<Value>) -> StdlibResult {
+fn graphql_introspect(args: Vec<Value>) -> StdlibResult {
     let endpoint_url = match args.first() {
         Some(Value::String(s)) => s.clone(),
         Some(other) => {
@@ -253,7 +253,7 @@ fn graphql_introspect(mut args: Vec<Value>) -> StdlibResult {
 }
 
 /// Execute a GraphQL query against an endpoint.
-fn graphql_query(mut args: Vec<Value>) -> StdlibResult {
+fn graphql_query(args: Vec<Value>) -> StdlibResult {
     if args.len() < 2 {
         return Err(
             "graphql.graphql_query: requires (endpoint_url, query, variables?)".to_string(),

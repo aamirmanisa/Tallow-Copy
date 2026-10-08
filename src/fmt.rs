@@ -101,6 +101,10 @@ impl Formatter {
             self.write(&param.name);
             self.write(": ");
             self.format_type_expr(&param.ty);
+            if let Some(default) = &param.default {
+                self.write(" = ");
+                self.format_expr(default);
+            }
         }
 
         self.write(")");
@@ -251,6 +255,10 @@ impl Formatter {
                 self.write(&p.name);
                 self.write(": ");
                 self.format_type_expr(&p.ty);
+                if let Some(default) = &p.default {
+                    self.write(" = ");
+                    self.format_expr(default);
+                }
             }
             self.write(")");
             if let Some(ref ret) = method.return_type {
@@ -782,6 +790,18 @@ impl Formatter {
             TypeExprKind::ImplTrait(name) => {
                 self.write("impl ");
                 self.write(name);
+            }
+            TypeExprKind::AnonRecord(fields) => {
+                self.write("{");
+                for (i, (field_name, field_ty)) in fields.iter().enumerate() {
+                    if i > 0 {
+                        self.write(", ");
+                    }
+                    self.write(field_name);
+                    self.write(": ");
+                    self.format_type_expr(field_ty);
+                }
+                self.write("}");
             }
             TypeExprKind::DynTrait(name) => {
                 self.write("dyn ");

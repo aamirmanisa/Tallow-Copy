@@ -847,13 +847,15 @@ impl BrowserPool {
     ///
     /// Applies proxy routing if proxies are configured.
     async fn launch_instance(&self, index: usize) -> Result<PooledBrowser, BrowserError> {
-        let mut config = self.config.browser_config.clone();
-
-        // Apply proxy if configured
-        let proxy = self.proxy_for_index(index);
-        if let Some(proxy_url) = &proxy {
-            config.args.push(format!("--proxy-server={proxy_url}"));
-        }
+        // Route egress through `resolve_proxy` (ProxyPool -> static proxies ->
+        // direct) and apply it to `BrowserConfig.proxy` — the field
+        // `BrowserProcess::launch` translates into Chrome's `--proxy-server`
+        // flag (process.rs), matching the repro_proxy pattern of setting
+        // `config.proxy` and never pushing a reserved `--proxy-server` arg
+        // into `config.args`. Per-call `stealth` from the `BrowserPool.create`
+        // egress map rides along on the base `browser_config`.
+        let proxy = self.resolve_proxy(index).await;
+        let config = Self::instance_launch_config(&self.config.browser_config, proxy.as_deref());
 
         // Launch browser process
         let process = BrowserProcess::launch(&config)?;
@@ -876,6 +878,33 @@ impl BrowserPool {
             proxy,
             index,
         })
+    }
+
+    /// Per-instance `BrowserConfig` for a resolved proxy (or `None` = direct).
+    ///
+    /// `proxy` lands in `config.proxy` — the field `BrowserProcess::launch`
+    /// turns into Chrome's `--proxy-server` flag (process.rs) — rather than in
+    /// `config.args`, so the per-pool egress selected by `BrowserPool.create`'s
+    /// egress map (or the `TALLOW_PROXY`/`TALLOW_TOR` fallback) reaches Chrome
+    /// through the validated field. Per-call `stealth` from the map rides along
+    /// on the cloned base config. Exposed `pub(crate)` so tests can assert the
+    /// map -> `config.proxy` plumbing without launching a browser.
+    pub(crate) fn instance_launch_config(base: &BrowserConfig, proxy: Option<&str>) -> BrowserConfig {
+        let mut config = base.clone();
+        if let Some(url) = proxy {
+            config.proxy = Some(url.to_string());
+        }
+        config
+    }
+
+    /// Read-only access to the pool configuration.
+    ///
+    /// In-crate tests use this to assert that the per-call egress map passed
+    /// to `BrowserPool.create` reached `PoolConfig.proxies`/`proxy_pool` and
+    /// `browser_config.stealth` end-to-end.
+    #[cfg(test)]
+    pub(crate) fn config_for_test(&self) -> &PoolConfig {
+        &self.config
     }
 }
 
@@ -1473,5 +1502,101 @@ mod tests {
             .create_isolated_context(Some("socks5://proxy:1080"))
             .await;
         assert!(result.is_err());
+    }
+
+    // -----------------------------------------------------------------------
+    // Roadmap #6: per-call egress/stealth (map -> resolve_proxy ->
+    // BrowserConfig.proxy / stealth plumbing)
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn test_instance_launch_config_proxy_goes_to_config_proxy_not_args() {
+        // The `BrowserPool.create` egress map's proxy must reach
+        // `BrowserConfig.proxy` (the field process.rs turns into Chrome's
+        // `--proxy-server` flag) — repro_proxy style — and never a reserved
+        // `--proxy-server` flag inside `config.args`.
+        let base = BrowserConfig {
+            stealth: true,
+            ..BrowserConfig::default()
+        };
+        let shaped = BrowserPool::instance_launch_config(&base, Some("http://egress:8080"));
+        assert_eq!(shaped.proxy.as_deref(), Some("http://egress:8080"));
+        assert!(
+            !shaped.args.iter().any(|a| a.contains("--proxy-server")),
+            "proxy must ride config.proxy, not args: {:?}",
+            shaped.args
+        );
+        // Stealth from the map's base config is preserved per instance.
+        assert!(shaped.stealth);
+        assert_eq!(shaped.headless, base.headless);
+    }
+
+    #[test]
+    fn test_instance_launch_config_direct_keeps_no_proxy() {
+        let base = BrowserConfig {
+            stealth: false,
+            ..BrowserConfig::default()
+        };
+        let shaped = BrowserPool::instance_launch_config(&base, None);
+        assert_eq!(shaped.proxy, None);
+        assert!(!shaped.stealth);
+    }
+
+    #[tokio::test]
+    async fn test_pool_config_from_egress_map_resolves_to_proxy() {
+        // Mirror exactly what interp.rs "BrowserPool.create" builds from the
+        // optional egress map `{proxy, stealth, tier}`: the URL lands in both
+        // the static `proxies` list and the tiered ProxyPool (Layer 4 wins in
+        // resolve_proxy), while stealth rides on the per-instance config.
+        let mut pp = super::super::proxy::ProxyPool::new();
+        pp.add(super::super::proxy::ProxyEntry::new(
+            "http://egress:8080",
+            super::super::proxy::ProxyTier::Datacenter,
+        ));
+        let config = PoolConfig {
+            browser_config: BrowserConfig {
+                stealth: true,
+                ..BrowserConfig::default()
+            },
+            proxies: vec!["http://egress:8080".to_string()],
+            proxy_pool: Some(Arc::new(std::sync::Mutex::new(pp))),
+            ..PoolConfig::default()
+        };
+        let pool = BrowserPool::new(config).await.unwrap();
+
+        // resolve_proxy (the cascade launch_instance consults) yields the
+        // map's proxy…
+        assert_eq!(
+            pool.resolve_proxy(0).await.as_deref(),
+            Some("http://egress:8080")
+        );
+        // …and launch-time config shaping puts it in config.proxy with the
+        // map's stealth intact.
+        let cfg = pool.config_for_test();
+        assert_eq!(cfg.browser_config.stealth, true);
+        assert_eq!(
+            BrowserPool::instance_launch_config(
+                &cfg.browser_config,
+                pool.resolve_proxy(0).await.as_deref(),
+            )
+            .proxy
+            .as_deref(),
+            Some("http://egress:8080")
+        );
+    }
+
+    #[tokio::test]
+    async fn test_pool_direct_default_resolves_none() {
+        // No egress map, no env: the pool is DIRECT (resolve_proxy -> None),
+        // which is the leak-risk default the create-site warning flags unless
+        // the caller explicitly chose tier:"direct".
+        let config = PoolConfig::default();
+        let pool = BrowserPool::new(config).await.unwrap();
+        assert_eq!(pool.resolve_proxy(0).await, None);
+        let shaped = BrowserPool::instance_launch_config(
+            &pool.config_for_test().browser_config,
+            None,
+        );
+        assert_eq!(shaped.proxy, None);
     }
 }

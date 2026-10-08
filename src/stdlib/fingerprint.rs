@@ -17,6 +17,7 @@ use std::collections::HashMap;
 
 /// A browser fingerprint profile
 #[derive(Debug, Clone)]
+#[allow(dead_code)] // fingerprint fields kept for future profile introspection
 struct Fingerprint {
     user_agent: String,
     platform: String,
@@ -217,7 +218,7 @@ fn random_platform() -> (String, String, String, String) {
         ("Linux x86_64", "Google Inc.", "Linux x86_64", ""),
     ];
     let idx = fast_random() as usize % platforms.len();
-    let (p, v, pa, pv) = platforms[idx];
+    let (p, v, _pa, pv) = platforms[idx];
     (get_ua_for_platform(p), p.to_string(), v.to_string(), pv.to_string())
 }
 

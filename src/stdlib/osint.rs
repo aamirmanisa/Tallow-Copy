@@ -4591,23 +4591,35 @@ OriginAS:       AS15169
 
     #[test]
     fn test_email_intel_method_routing() {
-        let email_intel = email_intel_from(vec![Value::String("test@example.com".into())]).unwrap();
+        // Routing only: this asserts that `check_spf` / `check_dmarc` /
+        // `breach_check` are dispatched (i.e. `dispatch_method` returns `Some`).
+        // The lookups themselves go to the live network (DNS-over-HTTPS and the
+        // HIBP range API); the `*_live` tests cover those and are `#[ignore]`d
+        // for it. Issuing the real request here stalled the whole lib suite for
+        // minutes, because a blackholed or firewalled network makes every
+        // request burn its full connect/read timeout and retries before it
+        // fails — and routing is not what those timeouts test.
+        //
+        // The object therefore deliberately omits both `domain` and `email`:
+        // `extract_email_domain` / `extract_email_address` reject it before any
+        // request is issued, and a rejected lookup is still a *routed* one.
+        let routable_input = Value::Struct {
+            name: "EmailIntel".to_string(),
+            fields: vec![],
+        };
 
-        // check_spf should be routed (will fail due to network, but routing works)
-        let result = dispatch_method(&email_intel, "check_spf", vec![]);
-        assert!(result.is_some(), "check_spf should be routable");
-
-        // check_dmarc should be routed
-        let result = dispatch_method(&email_intel, "check_dmarc", vec![]);
-        assert!(result.is_some(), "check_dmarc should be routable");
-
-        // breach_check should be routed
-        let result = dispatch_method(&email_intel, "breach_check", vec![]);
-        assert!(result.is_some(), "breach_check should be routable");
+        for method in ["check_spf", "check_dmarc", "breach_check"] {
+            assert!(
+                dispatch_method(&routable_input, method, vec![]).is_some(),
+                "{method} should be routable"
+            );
+        }
 
         // Unknown method
-        let result = dispatch_method(&email_intel, "nonexistent", vec![]);
-        assert!(result.is_none(), "unknown method should return None");
+        assert!(
+            dispatch_method(&routable_input, "nonexistent", vec![]).is_none(),
+            "unknown method should return None"
+        );
     }
 
     // ── Breach check structure test (OSINT-05) ──
@@ -4841,6 +4853,35 @@ OriginAS:       AS15169
             let count = fields.iter().find(|(k, _)| k == "count");
             assert!(count.is_some());
             println!("Breach count: {:?}", count.unwrap().1);
+        }
+    }
+
+    #[test]
+    #[ignore = "live network: Cloudflare DNS-over-HTTPS SPF/DMARC lookups"]
+    fn test_email_intel_spf_dmarc_live() {
+        // Covers the real lookup path that `test_email_intel_method_routing`
+        // only routes (that test deliberately issues no request). Needs outbound
+        // HTTPS to cloudflare-dns.com; run with:
+        //   cargo test osint -- --ignored
+        // gmail.com publishes both an SPF record and a DMARC record.
+        let intel = email_intel_from(vec![Value::String("user@gmail.com".into())]).unwrap();
+
+        for (method, expect_prefix) in [("check_spf", "v=spf1"), ("check_dmarc", "v=DMARC1")] {
+            let result = dispatch_method(&intel, method, vec![])
+                .unwrap_or_else(|| panic!("{method} should be routable"));
+            let fields = match result {
+                Ok(Value::Struct { fields, .. }) => fields,
+                other => panic!("{method} should return a struct, got {other:?}"),
+            };
+            let raw = fields
+                .iter()
+                .find(|(k, _)| k == "raw")
+                .map(|(_, v)| v.as_string())
+                .unwrap_or_default();
+            assert!(
+                raw.contains(expect_prefix),
+                "gmail.com should publish a {expect_prefix} record, got {raw:?}"
+            );
         }
     }
 

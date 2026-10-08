@@ -28,14 +28,37 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
         "fallback_service_status" | "browser_fallback_service_status" => {
             Some(fallback_service_status(args))
         }
-        "goto" | "navigate" | "launch" | "new_page" | "new_context" => {
-            Some(browser_nav_stub(function, args))
-        }
+        // Navigation entrypoints: fall through to the interpreter's REAL
+        // builtins where they exist, so this facade never shadows live code:
+        //   - "launch" / "new"  → interp.rs "Browser.launch" | "Browser.new"
+        //     (real Chromium launch via src/browser/)
+        //   - "goto" / "navigate" → interp.rs ("Page","goto") | ("Page","navigate")
+        //     (real CDP navigation on a live Page object)
+        //   - "new_page" → interp.rs ("Browser","new_page")
+        // Only "new_context" has no real interpreter builtin, so it keeps the
+        // contract-level stub below (returning None there would produce a
+        // misleading "unknown function" error for a declared API).
+        "new_context" => Some(browser_nav_stub(function, args)),
+        // Legacy module-level form helpers — REAL page-driving code (label /
+        // button / form locators via evaluate + Input dispatch) for the
+        // `browser.select_option(page, ...)` module-call shape. ROADMAP #7:
+        // Page-method spellings `page.fill/click/select(...)` are handled by
+        // the interpreter's REAL ("Page","fill"/"click"/"select") CDP arms,
+        // which this router never consults — the names below return None here
+        // (=> `page.fill` always reaches the interp arm, never a facade stub).
         "select_option"
         | "fill_labeled"
         | "click_button"
         | "submit_form"
         | "fill_form" => Some(form_automation_dispatch(function, args)),
+        // ROADMAP #9 — module-level Antibot.resolve route. REAL arm: runs the
+        // orchestrator's detect → solve → retry loop on the given Page with
+        // honest per-engine capability flags. The Page-method spelling
+        // `page.resolve_antibot(url)` is handled by the interp.rs arm
+        // (("Page","resolve_antibot")); this module arm exists for the
+        // `browser.resolve_antibot(page, url)` call shape and NEVER shadows
+        // the interp arms (method dispatch does not consult this router).
+        "resolve_antibot" | "antibot_resolve" => Some(page_resolve_antibot(args)),
         _ => None,
     }
 }
@@ -127,6 +150,24 @@ fn surface_manifest(args: Vec<Value>) -> StdlibResult {
                         false,
                         false,
                         "src/stdlib/browser.rs routes manifest, pipe status, and fallback boundary metadata",
+                    ),
+                    surface_entry(
+                        "BrowserPool.create (egress map)",
+                        "egress_control",
+                        "implemented_interp_routed",
+                        "browser_pool_resolve_proxy",
+                        false,
+                        true,
+                        "interp.rs BrowserPool.create accepts an OPTIONAL trailing map {proxy, tor, stealth, tier}; map wins over TALLOW_PROXY/TALLOW_TOR (env stays the fallback), tier:\"direct\" is an explicit direct choice (no env inheritance, no leak warning), stealth rides BrowserConfig.stealth; pool.rs resolve_proxy routes the URL into per-instance BrowserConfig.proxy -> Chrome --proxy-server (instance_launch_config). Non-live tested (browser::pool + interp egress tests).",
+                    ),
+                    surface_entry(
+                        "Page.goto_antibot (egress map)",
+                        "egress_control",
+                        "implemented_interp_routed",
+                        "antibot_relaunch_proxy",
+                        false,
+                        true,
+                        "interp.rs Page.goto_antibot accepts an OPTIONAL second map {proxy, tor, stealth, tier}; explicit proxy joins the orchestrator pool and wins in the relaunch BrowserConfig.proxy (--proxy-server), stealth toggles the relaunch config, tor:true enables Tor fallback + per-domain isolation, tier:\"direct\" disables Tor fallback. Absent map = historical behavior. Live relaunch remains human-gated.",
                     ),
                 ]),
             ),
@@ -374,7 +415,7 @@ fn page_fill_labeled(args: Vec<Value>) -> StdlibResult {
         );
 
         let result = page
-            .evaluate(&js)
+            .evaluate_raw(&js)
             .await
             .map_err(|e| format!("failed to find labeled input: {e}"))?;
 
@@ -434,7 +475,7 @@ fn page_click_button(args: Vec<Value>) -> StdlibResult {
         );
 
         let result = page
-            .evaluate(&js)
+            .evaluate_raw(&js)
             .await
             .map_err(|e| format!("failed to find button: {e}"))?;
 
@@ -486,7 +527,7 @@ fn page_submit_form(args: Vec<Value>) -> StdlibResult {
         );
 
         let result = page
-            .evaluate(&js)
+            .evaluate_raw(&js)
             .await
             .map_err(|e| format!("failed to submit form: {e}"))?;
 
@@ -564,7 +605,7 @@ fn page_fill_form(args: Vec<Value>) -> StdlibResult {
         );
 
         let result = page
-            .evaluate(&combined_js)
+            .evaluate_raw(&combined_js)
             .await
             .map_err(|e| format!("failed to find form fields: {e}"))?;
 
@@ -597,7 +638,7 @@ fn page_fill_form(args: Vec<Value>) -> StdlibResult {
 }})()"#
             );
 
-            let fill_result = page.evaluate(&fill_js).await.map_err(|e| e.to_string())?;
+            let fill_result = page.evaluate_raw(&fill_js).await.map_err(|e| e.to_string())?;
 
             if let Some(object_id) = fill_result
                 .get("result")
@@ -633,7 +674,7 @@ fn page_fill_form(args: Vec<Value>) -> StdlibResult {
 })()"#;
 
             let sub_result = page
-                .evaluate(submit_js)
+                .evaluate_raw(submit_js)
                 .await
                 .map_err(|e| format!("submit failed: {e}"))?;
 
@@ -655,6 +696,92 @@ fn page_fill_form(args: Vec<Value>) -> StdlibResult {
         }
 
         Ok(Value::Ok(Box::new(Value::Nil)))
+    })
+}
+
+/// Convert an orchestrator `ResolveReport` into the .tl-facing struct shape
+/// shared by the module-level `browser.resolve_antibot` arm and (via
+/// `page_resolve_antibot`) callers.
+fn resolve_report_to_value(report: &crate::browser::antibot::ResolveReport) -> Value {
+    let steps: Vec<Value> = report
+        .steps
+        .iter()
+        .map(|s| Value::Struct {
+            name: "AntibotResolveStep".to_string(),
+            fields: vec![
+                ("engine".to_string(), Value::String(s.engine.clone())),
+                ("available".to_string(), Value::Bool(s.available)),
+                ("ran".to_string(), Value::Bool(s.ran)),
+                ("note".to_string(), Value::String(s.note.clone())),
+            ],
+        })
+        .collect();
+    Value::Struct {
+        name: "AntibotResolveReport".to_string(),
+        fields: vec![
+            ("url".to_string(), Value::String(report.url.clone())),
+            ("resolved".to_string(), Value::Bool(report.resolved)),
+            ("final_status".to_string(), Value::Int(report.final_status as i128)),
+            ("attempts".to_string(), Value::Int(report.attempts as i128)),
+            ("body_hint".to_string(), Value::String(report.body_hint.clone())),
+            ("steps".to_string(), Value::Array(steps)),
+        ],
+    }
+}
+
+/// `browser.resolve_antibot(page, url [, opts])` — ROADMAP #9 module-level
+/// route for the real orchestrator resolve loop (detect → solve → retry over
+/// the page's CURRENT egress). `opts` may carry `solver_key` /
+/// `solver_service` to arm the external CAPTCHA solver leg. Returns an
+/// `AntibotResolveReport` struct with honest per-engine capability flags, or
+/// an Err when even the first navigation fails or egress is dishonest.
+fn page_resolve_antibot(args: Vec<Value>) -> StdlibResult {
+    let page = extract_page(&args, 0)?;
+    let url = extract_string(&args, 1, "url")?;
+
+    // Optional third map arg {solver_key, solver_service}.
+    let solver = match args.get(2) {
+        Some(Value::Map(entries)) => {
+            let key = entries.iter().find(|(k, _)| {
+                matches!(k, Value::String(s) if s == "solver_key")
+            });
+            match key {
+                Some((_, Value::String(k))) if !k.is_empty() => {
+                    let service: String = entries
+                        .iter()
+                        .find(|(k, _)| matches!(k, Value::String(s) if s == "solver_service"))
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
+                    let service = if service.is_empty() {
+                        "https://api.2captcha.com".to_string()
+                    } else {
+                        service
+                    };
+                    Some(crate::browser::captcha::CaptchaSolverConfig::new(k, &service))
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+
+    let settings = crate::browser::AntiBotSettings {
+        warmup_enabled: false,
+        cookie_farm_enabled: false,
+        // resolve keeps the page's CURRENT egress — the pool check must not
+        // fail a legitimately direct page; direct is the explicit consent here.
+        allow_direct_egress: true,
+        captcha_solver: solver,
+        ..Default::default()
+    };
+    let mut orchestrator = crate::browser::AntiBotOrchestrator::with_settings(settings);
+
+    let rt = crate::runtime::get_runtime();
+    rt.block_on(async move {
+        match orchestrator.resolve(page, &url).await {
+            Ok(report) => Ok(Value::Ok(Box::new(resolve_report_to_value(&report)))),
+            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+        }
     })
 }
 
@@ -749,5 +876,80 @@ mod tests {
         );
         assert!(bool_field_value(&fields, "rejects_before_launch"));
         assert!(!bool_field_value(&fields, "launches_browser"));
+    }
+
+    #[test]
+    fn page_method_names_never_shadow_real_interp_arms() {
+        // ROADMAP #7 guard: the REAL ("Page","fill")/("Page","click")/
+        // ("Page","select") arms live in interp.rs method dispatch. This
+        // stdlib facade must return None for those names so method calls
+        // always reach the interpreter arms — never a facade stub.
+        for method in ["fill", "fill_field", "fill_input", "click", "click_selector", "select"] {
+            assert!(
+                dispatch(method, vec![]).is_none(),
+                "facade must not shadow the interp Page.{method} arm"
+            );
+        }
+        // The legacy module-level form functions keep their real route.
+        assert!(
+            dispatch("select_option", vec![]).is_some(),
+            "legacy select_option module fn still routed"
+        );
+        assert!(
+            dispatch("fill_labeled", vec![]).is_some(),
+            "legacy fill_labeled module fn still routed"
+        );
+    }
+
+    #[test]
+    fn resolve_antibot_requires_page_and_url() {
+        // ROADMAP #9 module-level route: honest argument validation before any
+        // engine runs (no page = no live browser touch).
+        let err = dispatch("resolve_antibot", vec![])
+            .expect("resolve_antibot is a routed module fn")
+            .expect_err("no args must fail honestly");
+        assert!(err.contains("missing argument 1"), "got: {err}");
+
+        let err = dispatch(
+            "antibot_resolve",
+            vec![Value::Int(7)],
+        )
+        .expect("antibot_resolve alias routed")
+        .expect_err("non-Page first arg must fail honestly");
+        assert!(err.contains("expected Page"), "got: {err}");
+    }
+
+    #[test]
+    fn resolve_report_value_shape_carries_steps() {
+        // The .tl-facing report shape: resolved flag + status + steps array of
+        // {engine, available, ran, note} capability tuples.
+        let mut report = crate::browser::antibot::ResolveReport::new("https://example.test");
+        report.resolved = false;
+        report.final_status = 403;
+        report.attempts = 1;
+        report.body_hint = "verify you are a human".into();
+        report.steps.push(crate::browser::antibot::ResolveStep {
+            engine: "captcha.solve".into(),
+            available: false,
+            ran: false,
+            note: "no solver configured".into(),
+        });
+        let Value::Struct { name, fields } = resolve_report_to_value(&report) else {
+            panic!("expected struct");
+        };
+        assert_eq!(name, "AntibotResolveReport");
+        assert!(!bool_field_value(&fields, "resolved"));
+        assert_eq!(field(&fields, "final_status").as_string(), "403");
+        let Value::Array(steps) = field(&fields, "steps") else {
+            panic!("expected steps array");
+        };
+        assert_eq!(steps.len(), 1);
+        let Value::Struct { name: sname, fields: sfields } = &steps[0] else {
+            panic!("expected step struct");
+        };
+        assert_eq!(sname, "AntibotResolveStep");
+        assert!(!bool_field_value(sfields, "available"));
+        assert!(!bool_field_value(sfields, "ran"));
+        assert_eq!(field(sfields, "engine").as_string(), "captcha.solve");
     }
 }

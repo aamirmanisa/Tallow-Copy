@@ -10,11 +10,20 @@
 //! [`dispatch_hackthecart_method`] from the method-call dispatcher.
 //!
 //! Scope: this is a *surfacing* layer. Constructors are wired for all 44
-//! modules. One or two key methods per module are wired where trivial.
-//! Everything else returns a clear "not yet dispatched" error so callers
-//! get a useful diagnostic instead of "unknown builtin".
+//! modules. The crawl engine is now reachable from scripts: `CrawlQueue`
+//! push/pop operate a real in-process queue, `AdaptiveCrawler.fetch` /
+//! `CrawlPipeline.fetch` run the real HTTP crawl path, `JobQueue`
+//! enqueue/dequeue/ack/nack drive the real in-memory queue, and the
+//! extractors (`SmartExtractor`, `SitemapParser`, `SchemaExtractor`,
+//! `StructuredDataExtractor`, `SelfHealingSelector`, `RecipeParser`,
+//! `UnitNormalizer`) call their real implementations.
+//!
+//! Methods whose inputs are Rust-only types (e.g. `StealthProfile`,
+//! `PriceObservation`) return an honest `Err` explaining why — never a fake
+//! success. Everything else returns a clear "not yet dispatched" error so
+//! callers get a useful diagnostic instead of "unknown builtin".
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use crate::browser;
 use crate::interp::{BrowserHandle, RuntimeError, Value};
@@ -65,6 +74,328 @@ fn obj<T: Send + Sync + 'static>(kind: &str, v: T) -> Value {
 
 fn ok(v: Value) -> Value {
     Value::Ok(Box::new(v))
+}
+
+/// Run a future to completion from the synchronous interpreter thread.
+///
+/// Mirrors `interp::get_browser_runtime`: if this thread is already inside a
+/// tokio runtime, block on its handle; otherwise use a lazily-initialized
+/// current-thread runtime. Only bounded futures are bridged here (the
+/// interpreter is single-threaded per script).
+fn block_on<F: std::future::Future>(fut: F) -> F::Output {
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        handle.block_on(fut)
+    } else {
+        static RT: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+        RT.get_or_init(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("failed to create HackTheCart dispatch tokio runtime")
+        })
+        .block_on(fut)
+    }
+}
+
+/// Marshal a `serde_json` value into a Tallow `Value` (objects become Maps).
+fn json_to_value(v: &serde_json::Value) -> Value {
+    match v {
+        serde_json::Value::Null => Value::Nil,
+        serde_json::Value::Bool(b) => Value::Bool(*b),
+        serde_json::Value::Number(n) => match n.as_i64() {
+            Some(i) => Value::Int(i as i128),
+            None => Value::Float(n.as_f64().unwrap_or(0.0)),
+        },
+        serde_json::Value::String(s) => Value::String(s.clone()),
+        serde_json::Value::Array(items) => {
+            Value::Array(items.iter().map(json_to_value).collect())
+        }
+        serde_json::Value::Object(map) => Value::Map(
+            map.iter()
+                .map(|(k, v)| (Value::String(k.clone()), json_to_value(v)))
+                .collect(),
+        ),
+    }
+}
+
+/// Marshal a `crawl_queue::CrawlJob` into a Tallow Struct.
+fn crawl_job_to_value(job: &browser::crawl_queue::CrawlJob) -> Value {
+    Value::Struct {
+        name: "CrawlJob".to_string(),
+        fields: vec![
+            ("url".to_string(), Value::String(job.url.clone())),
+            ("priority".to_string(), Value::Int(job.priority as i128)),
+            ("retries".to_string(), Value::Int(job.retries as i128)),
+            (
+                "max_retries".to_string(),
+                Value::Int(job.max_retries as i128),
+            ),
+            ("domain".to_string(), Value::String(job.domain.clone())),
+            ("depth".to_string(), Value::Int(job.depth as i128)),
+        ],
+    }
+}
+
+/// Marshal a `CrawlResult` into a Tallow Struct.
+fn crawl_result_to_value(r: &browser::adaptive_crawler::CrawlResult) -> Value {
+    Value::Struct {
+        name: "CrawlResult".to_string(),
+        fields: vec![
+            ("url".to_string(), Value::String(r.url.clone())),
+            ("body".to_string(), Value::String(r.body.clone())),
+            ("status".to_string(), Value::Int(r.status as i128)),
+            ("source".to_string(), Value::String(format!("{:?}", r.source))),
+            (
+                "content_type".to_string(),
+                match &r.content_type {
+                    Some(ct) => Value::String(ct.clone()),
+                    None => Value::Nil,
+                },
+            ),
+            ("unchanged".to_string(), Value::Bool(r.unchanged)),
+        ],
+    }
+}
+
+/// Marshal a `sitemap::SitemapEntry` into a Tallow Struct.
+fn sitemap_entry_to_value(e: &browser::sitemap::SitemapEntry) -> Value {
+    Value::Struct {
+        name: "SitemapEntry".to_string(),
+        fields: vec![
+            ("url".to_string(), Value::String(e.url.clone())),
+            (
+                "lastmod".to_string(),
+                match &e.lastmod {
+                    Some(v) => Value::String(v.clone()),
+                    None => Value::Nil,
+                },
+            ),
+            (
+                "priority".to_string(),
+                match e.priority {
+                    Some(p) => Value::Float(p),
+                    None => Value::Nil,
+                },
+            ),
+            (
+                "changefreq".to_string(),
+                match &e.changefreq {
+                    Some(v) => Value::String(v.clone()),
+                    None => Value::Nil,
+                },
+            ),
+        ],
+    }
+}
+
+/// Marshal an `ai_extract::ProductData` into a Tallow Struct.
+fn ai_product_to_value(p: &browser::ai_extract::ProductData) -> Value {
+    let mut fields: Vec<(String, Value)> = Vec::new();
+    for (k, v) in [
+        ("name", p.name.clone()),
+        ("currency", p.currency.clone()),
+        ("availability", p.availability.clone()),
+        ("image_url", p.image_url.clone()),
+        ("brand", p.brand.clone()),
+        ("sku", p.sku.clone()),
+    ] {
+        fields.push((
+            k.to_string(),
+            match v {
+                Some(s) => Value::String(s),
+                None => Value::Nil,
+            },
+        ));
+    }
+    fields.push((
+        "price".to_string(),
+        p.price.map(Value::Float).unwrap_or(Value::Nil),
+    ));
+    fields.push((
+        "rating".to_string(),
+        p.rating.map(Value::Float).unwrap_or(Value::Nil),
+    ));
+    Value::Struct {
+        name: "ProductData".to_string(),
+        fields,
+    }
+}
+
+/// Marshal a `structured_data::ProductData` into a Tallow Struct.
+fn structured_product_to_value(p: &browser::structured_data::ProductData) -> Value {
+    let mut fields: Vec<(String, Value)> = Vec::new();
+    for (k, v) in [
+        ("name", p.name.clone()),
+        ("price", p.price.clone()),
+        ("currency", p.currency.clone()),
+        ("availability", p.availability.clone()),
+        ("image", p.image.clone()),
+        ("description", p.description.clone()),
+        ("brand", p.brand.clone()),
+        ("sku", p.sku.clone()),
+    ] {
+        fields.push((
+            k.to_string(),
+            match v {
+                Some(s) => Value::String(s),
+                None => Value::Nil,
+            },
+        ));
+    }
+    fields.push((
+        "price_value".to_string(),
+        p.price_value.map(Value::Float).unwrap_or(Value::Nil),
+    ));
+    fields.push((
+        "rating".to_string(),
+        p.rating.map(Value::Float).unwrap_or(Value::Nil),
+    ));
+    fields.push((
+        "review_count".to_string(),
+        p.review_count.map(|c| Value::Int(c as i128)).unwrap_or(Value::Nil),
+    ));
+    Value::Struct {
+        name: "ProductData".to_string(),
+        fields,
+    }
+}
+
+/// Marshal a `smart_extract::ExtractedProduct` into a Tallow Struct.
+fn extracted_product_to_value(p: &browser::smart_extract::ExtractedProduct) -> Value {
+    let mut fields: Vec<(String, Value)> = Vec::new();
+    for (k, v) in [
+        ("name", p.name.clone()),
+        ("brand", p.brand.clone()),
+        ("currency", p.currency.clone()),
+        ("availability", p.availability.clone()),
+        ("sku", p.sku.clone()),
+        ("gtin", p.gtin.clone()),
+        ("mpn", p.mpn.clone()),
+        ("image_url", p.image_url.clone()),
+        ("description", p.description.clone()),
+        ("category", p.category.clone()),
+    ] {
+        fields.push((
+            k.to_string(),
+            match v {
+                Some(s) => Value::String(s),
+                None => Value::Nil,
+            },
+        ));
+    }
+    for (k, v) in [
+        ("price_cents", p.price_cents.map(|c| Value::Int(c as i128))),
+        (
+            "sale_price_cents",
+            p.sale_price_cents.map(|c| Value::Int(c as i128)),
+        ),
+        ("rating", p.rating.map(Value::Float)),
+        ("review_count", p.review_count.map(|c| Value::Int(c as i128))),
+    ] {
+        fields.push((k.to_string(), v.unwrap_or(Value::Nil)));
+    }
+    fields.push((
+        "extraction_method".to_string(),
+        Value::String(format!("{:?}", p.extraction_method)),
+    ));
+    fields.push(("confidence".to_string(), Value::Float(p.confidence)));
+    Value::Struct {
+        name: "ExtractedProduct".to_string(),
+        fields,
+    }
+}
+
+/// Marshal a `recipe_parser::Ingredient` into a Tallow Struct.
+fn ingredient_to_value(i: &browser::recipe_parser::Ingredient) -> Value {
+    Value::Struct {
+        name: "Ingredient".to_string(),
+        fields: vec![
+            ("raw_text".to_string(), Value::String(i.raw_text.clone())),
+            (
+                "quantity".to_string(),
+                i.quantity.map(Value::Float).unwrap_or(Value::Nil),
+            ),
+            (
+                "unit".to_string(),
+                i.unit.clone().map(Value::String).unwrap_or(Value::Nil),
+            ),
+            ("item".to_string(), Value::String(i.item.clone())),
+            (
+                "preparation".to_string(),
+                i.preparation.clone().map(Value::String).unwrap_or(Value::Nil),
+            ),
+            ("optional".to_string(), Value::Bool(i.optional)),
+        ],
+    }
+}
+
+/// Marshal a `self_heal::SelectorCandidate` into a Tallow Struct.
+fn selector_candidate_to_value(c: &browser::self_heal::SelectorCandidate) -> Value {
+    Value::Struct {
+        name: "SelectorCandidate".to_string(),
+        fields: vec![
+            ("selector".to_string(), Value::String(c.selector.clone())),
+            ("confidence".to_string(), Value::Float(c.confidence)),
+            ("reason".to_string(), Value::String(c.reason.clone())),
+            ("sample_text".to_string(), Value::String(c.sample_text.clone())),
+        ],
+    }
+}
+
+/// Marshal a `price_history::PricePoint` into a Tallow Struct.
+fn price_point_to_value(p: &browser::price_history::PricePoint) -> Value {
+    Value::Struct {
+        name: "PricePoint".to_string(),
+        fields: vec![
+            ("timestamp".to_string(), Value::Int(p.timestamp as i128)),
+            ("price_cents".to_string(), Value::Int(p.price_cents as i128)),
+            (
+                "sale_price_cents".to_string(),
+                p.sale_price_cents
+                    .map(|c| Value::Int(c as i128))
+                    .unwrap_or(Value::Nil),
+            ),
+            ("in_stock".to_string(), Value::Bool(p.in_stock)),
+            ("source".to_string(), Value::String(p.source.clone())),
+        ],
+    }
+}
+
+/// Marshal a `job_queue::Job` into a Tallow Struct.
+fn job_to_value(j: &browser::job_queue::Job) -> Value {
+    Value::Struct {
+        name: "Job".to_string(),
+        fields: vec![
+            ("id".to_string(), Value::String(j.id.clone())),
+            (
+                "job_type".to_string(),
+                Value::String(format!("{:?}", j.job_type)),
+            ),
+            ("priority".to_string(), Value::Int(j.priority as i128)),
+            ("payload".to_string(), json_to_value(&j.payload)),
+            ("created_at".to_string(), Value::Int(j.created_at as i128)),
+            ("scheduled_for".to_string(), Value::Int(j.scheduled_for as i128)),
+            ("attempts".to_string(), Value::Int(j.attempts as i128)),
+            ("max_attempts".to_string(), Value::Int(j.max_attempts as i128)),
+            ("backoff_ms".to_string(), Value::Int(j.backoff_ms as i128)),
+        ],
+    }
+}
+
+/// Parse a job-type string into the `job_queue::JobType` enum.
+fn job_type_from_str(s: &str) -> Option<browser::job_queue::JobType> {
+    match s {
+        "ScrapePage" => Some(browser::job_queue::JobType::ScrapePage),
+        "ExtractProduct" => Some(browser::job_queue::JobType::ExtractProduct),
+        "MatchProduct" => Some(browser::job_queue::JobType::MatchProduct),
+        "ValidatePrice" => Some(browser::job_queue::JobType::ValidatePrice),
+        "SendAlert" => Some(browser::job_queue::JobType::SendAlert),
+        "RefreshCookies" => Some(browser::job_queue::JobType::RefreshCookies),
+        "WarmupProfile" => Some(browser::job_queue::JobType::WarmupProfile),
+        "ParseFlyer" => Some(browser::job_queue::JobType::ParseFlyer),
+        "SyncApi" => Some(browser::job_queue::JobType::SyncApi),
+        _ => None,
+    }
 }
 
 /// Static-call dispatch (e.g. `ProductMatcher.new()`).
@@ -119,7 +450,7 @@ pub fn dispatch_hackthecart_static(
         )),
         "PriceHistoryEngine.new" => ok(obj(
             "PriceHistoryEngine",
-            browser::price_history::PriceHistoryEngine::new(),
+            Mutex::new(browser::price_history::PriceHistoryEngine::new()),
         )),
         "ShrinkflationDetector.new" => ok(obj(
             "ShrinkflationDetector",
@@ -151,7 +482,11 @@ pub fn dispatch_hackthecart_static(
         )),
         "CrawlQueue.new" => ok(obj(
             "CrawlQueue",
-            browser::crawl_queue::CrawlQueue::new(),
+            Mutex::new(browser::crawl_queue::CrawlQueue::new()),
+        )),
+        "CrawlPipeline.new" => ok(obj(
+            "CrawlPipeline",
+            Mutex::new(browser::crawl_pipeline::CrawlPipelineBuilder::new().build()),
         )),
         "AntiBotOrchestrator.new" => ok(obj(
             "AntiBotOrchestrator",
@@ -182,7 +517,7 @@ pub fn dispatch_hackthecart_static(
             let target = args.first().map(|v| v.as_string()).unwrap_or_default();
             ok(obj(
                 "CircuitBreaker",
-                browser::circuit_breaker::CircuitBreaker::new(&target),
+                Mutex::new(browser::circuit_breaker::CircuitBreaker::new(&target)),
             ))
         }
         "DeadLetterQueue.new" => {
@@ -273,16 +608,44 @@ pub fn dispatch_hackthecart_static(
             ))
         }
 
-        // ── Stateless type-tag handles (no real state) ────────────────
-        "SmartExtractor.new" => ok(obj("SmartExtractor", ())),
-        "ResourceBlocker.new" => ok(obj("ResourceBlocker", ())),
-        "UnitNormalizer.new" => ok(obj("UnitNormalizer", ())),
-        "RecipeParser.new" => ok(obj("RecipeParser", ())),
-        "SitemapParser.new" => ok(obj("SitemapParser", ())),
-        "FingerprintValidator.new" => ok(obj("FingerprintValidator", ())),
-        "SchemaExtractor.new" => ok(obj("SchemaExtractor", ())),
-        "StructuredDataExtractor.new" => ok(obj("StructuredDataExtractor", ())),
-        "SelfHealingSelector.new" => ok(obj("SelfHealingSelector", ())),
+        // ── Real constructors (previously empty type-tag handles) ─────
+        "SmartExtractor.new" => {
+            // Optional first arg enables the LLM (Ollama) fallback tier.
+            let llm = match args.first() {
+                Some(Value::Bool(b)) => *b,
+                _ => false,
+            };
+            ok(obj(
+                "SmartExtractor",
+                browser::smart_extract::SmartExtractor::with_llm_fallback(llm),
+            ))
+        }
+        "ResourceBlocker.new" => ok(obj(
+            "ResourceBlocker",
+            browser::resource_blocker::ResourceBlocker,
+        )),
+        "UnitNormalizer.new" => ok(obj(
+            "UnitNormalizer",
+            browser::unit_normalizer::UnitNormalizer,
+        )),
+        "RecipeParser.new" => ok(obj(
+            "RecipeParser",
+            browser::recipe_parser::RecipeParser,
+        )),
+        "SitemapParser.new" => ok(obj("SitemapParser", browser::sitemap::SitemapParser)),
+        "FingerprintValidator.new" => ok(obj(
+            "FingerprintValidator",
+            browser::fingerprint_validator::FingerprintValidator,
+        )),
+        "SchemaExtractor.new" => ok(obj("SchemaExtractor", browser::ai_extract::SchemaExtractor)),
+        "StructuredDataExtractor.new" => ok(obj(
+            "StructuredDataExtractor",
+            browser::structured_data::StructuredDataExtractor,
+        )),
+        "SelfHealingSelector.new" => ok(obj(
+            "SelfHealingSelector",
+            browser::self_heal::SelfHealingSelector,
+        )),
 
         // ── Direct-call (associated function) constructors ─────────────
         "Http2Fingerprint.chrome" => ok(obj(
@@ -301,9 +664,10 @@ pub fn dispatch_hackthecart_static(
 /// `BrowserObject` whose `kind` is one of the HackTheCart type tags but the
 /// existing browser dispatch didn't recognize the method.
 ///
-/// Currently returns a clear "not yet dispatched" error for every method
-/// other than a few trivially-stateless examples. Constructors are the
-/// primary deliverable; methods can be filled in incrementally.
+/// Wired methods call the real browser implementations (crawl queue, crawl
+/// engine fetch, job queue, extractors). Methods whose inputs are Rust-only
+/// types return an honest `Err` naming the Rust API to use instead. Anything
+/// else returns a clear "not yet dispatched" error — never a fake success.
 pub fn dispatch_hackthecart_method(
     bh: &BrowserHandle,
     method: &str,
@@ -374,63 +738,430 @@ pub fn dispatch_hackthecart_method(
         }
 
         ("PriceHistoryEngine", "record") => {
-            // Engine.record requires &mut self — Arc-shared handle is read-only.
-            // Stub: accept and return Nil so scripts can call without error.
-            let _ = args;
-            return Some(Ok(Value::Ok(Box::new(Value::Nil))));
+            let eng = bh
+                .handle
+                .downcast_ref::<Mutex<browser::price_history::PriceHistoryEngine>>()?;
+            let product_id = match args.first() {
+                Some(Value::Int(i)) => *i as i64,
+                _ => 0,
+            };
+            let store_id = match args.get(1) {
+                Some(Value::Int(i)) => *i as i64,
+                _ => 0,
+            };
+            let price_cents = match args.get(2) {
+                Some(Value::Int(i)) => *i as i64,
+                _ => 0,
+            };
+            let sale_price_cents = match args.get(3) {
+                Some(Value::Int(i)) => Some(*i as i64),
+                _ => None,
+            };
+            let in_stock = match args.get(4) {
+                Some(Value::Bool(b)) => *b,
+                _ => true,
+            };
+            let source = args
+                .get(5)
+                .map(|v| v.as_string())
+                .unwrap_or_else(|| "interp".to_string());
+            let timestamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            let point = browser::price_history::PricePoint {
+                timestamp,
+                price_cents,
+                sale_price_cents,
+                in_stock,
+                source,
+            };
+            let mut guard = match eng.lock() {
+                Ok(g) => g,
+                Err(_) => {
+                    return Some(Ok(Value::Err(Box::new(Value::String(
+                        "PriceHistoryEngine mutex poisoned".to_string(),
+                    )))))
+                }
+            };
+            guard.record(product_id, store_id, point);
+            return Some(Ok(Value::Bool(true)));
         }
         ("PriceHistoryEngine", "get_history") => {
-            // Engine.get_history requires (product_id, store_id, days);
-            // Stub returns empty array until full marshalling lands.
-            return Some(Ok(Value::Array(vec![])));
-        }
-
-        ("BasketOptimizer", "optimize") => {
-            // Real signature takes typed ingredients/zip — stub the result.
-            let _ = args;
+            let eng = bh
+                .handle
+                .downcast_ref::<Mutex<browser::price_history::PriceHistoryEngine>>()?;
+            let product_id = match args.first() {
+                Some(Value::Int(i)) => *i as i64,
+                _ => 0,
+            };
+            let store_id = match args.get(1) {
+                Some(Value::Int(i)) => *i as i64,
+                _ => 0,
+            };
+            let days = match args.get(2) {
+                Some(Value::Int(i)) => *i as i32,
+                _ => 30,
+            };
+            let guard = match eng.lock() {
+                Ok(g) => g,
+                Err(_) => {
+                    return Some(Ok(Value::Err(Box::new(Value::String(
+                        "PriceHistoryEngine mutex poisoned".to_string(),
+                    )))))
+                }
+            };
+            let history = guard.get_history(product_id, store_id, days);
             return Some(Ok(Value::Struct {
-                name: "OptimizationResult".to_string(),
+                name: "PriceHistory".to_string(),
                 fields: vec![
-                    ("total_cents".to_string(), Value::Int(0)),
-                    ("store".to_string(), Value::String("placeholder".into())),
-                    ("items".to_string(), Value::Array(vec![])),
+                    ("product_id".to_string(), Value::Int(product_id as i128)),
+                    ("store_id".to_string(), Value::Int(store_id as i128)),
+                    (
+                        "points".to_string(),
+                        Value::Array(history.points.iter().map(price_point_to_value).collect()),
+                    ),
                 ],
             }));
         }
 
+        ("BasketOptimizer", "optimize") => {
+            // The real optimize() requires a populated Rust-side ProductDb and
+            // a typed Recipe — neither is constructible from Tallow values.
+            return Some(Err(RuntimeError::Error(
+                "BasketOptimizer.optimize is not callable from Tallow: it requires a populated Rust-side ProductDb and a typed Recipe. Use the Rust API (browser::basket_optimizer) instead.".to_string(),
+            )));
+        }
+
         ("QualityValidator", "validate") => {
-            // Real signature takes a typed observation; stub success.
-            let _ = args;
-            return Some(Ok(Value::Ok(Box::new(Value::Nil))));
+            // The real validate() requires typed PriceObservation +
+            // CanonicalProduct structs, which are Rust-only types.
+            return Some(Err(RuntimeError::Error(
+                "QualityValidator.validate is not callable from Tallow: it requires Rust-side PriceObservation + CanonicalProduct values. Use the Rust API (browser::quality_validator) instead.".to_string(),
+            )));
         }
 
         ("CrawlQueue", "push") => {
-            // CrawlQueue.push needs &mut self; cannot mutate Arc-shared handle.
-            // Stub: report success so scripts can call uniformly.
-            let _ = args;
-            return Some(Ok(Value::Bool(true)));
+            let q = bh
+                .handle
+                .downcast_ref::<Mutex<browser::crawl_queue::CrawlQueue>>()?;
+            let url = args.first().map(|v| v.as_string()).unwrap_or_default();
+            if url.is_empty() {
+                return Some(Ok(Value::Err(Box::new(Value::String(
+                    "CrawlQueue.push requires a URL argument".to_string(),
+                )))));
+            }
+            let priority = match args.get(1) {
+                Some(Value::Int(i)) => (*i).clamp(0, 255) as u8,
+                _ => 0,
+            };
+            let mut guard = match q.lock() {
+                Ok(g) => g,
+                Err(_) => {
+                    return Some(Ok(Value::Err(Box::new(Value::String(
+                        "CrawlQueue mutex poisoned".to_string(),
+                    )))))
+                }
+            };
+            // Real push: returns false when the URL was already queued (dedup).
+            let pushed = guard.push(&url, priority);
+            return Some(Ok(Value::Bool(pushed)));
         }
         ("CrawlQueue", "pop") => {
-            // Same &mut limitation; return Nil (empty queue).
-            return Some(Ok(Value::Nil));
+            let q = bh
+                .handle
+                .downcast_ref::<Mutex<browser::crawl_queue::CrawlQueue>>()?;
+            let mut guard = match q.lock() {
+                Ok(g) => g,
+                Err(_) => {
+                    return Some(Ok(Value::Err(Box::new(Value::String(
+                        "CrawlQueue mutex poisoned".to_string(),
+                    )))))
+                }
+            };
+            return Some(Ok(match guard.pop() {
+                Some(job) => crawl_job_to_value(&job),
+                None => Value::Nil,
+            }));
+        }
+        ("CrawlQueue", "len") => {
+            let q = bh
+                .handle
+                .downcast_ref::<Mutex<browser::crawl_queue::CrawlQueue>>()?;
+            let guard = match q.lock() {
+                Ok(g) => g,
+                Err(_) => {
+                    return Some(Ok(Value::Err(Box::new(Value::String(
+                        "CrawlQueue mutex poisoned".to_string(),
+                    )))))
+                }
+            };
+            return Some(Ok(Value::Int(guard.len() as i128)));
+        }
+        ("CrawlQueue", "is_empty") => {
+            let q = bh
+                .handle
+                .downcast_ref::<Mutex<browser::crawl_queue::CrawlQueue>>()?;
+            let guard = match q.lock() {
+                Ok(g) => g,
+                Err(_) => {
+                    return Some(Ok(Value::Err(Box::new(Value::String(
+                        "CrawlQueue mutex poisoned".to_string(),
+                    )))))
+                }
+            };
+            return Some(Ok(Value::Bool(guard.is_empty())));
         }
 
         ("CircuitBreaker", "allow_request") => {
-            // Verify it's the right kind; CircuitBreaker state mutation requires
-            // &mut self which we cannot obtain through Arc<dyn Any>. Permissive
-            // stub: always allow until a wrapping Mutex is introduced.
-            let _ = bh
+            let cb = bh
                 .handle
-                .downcast_ref::<browser::circuit_breaker::CircuitBreaker>()?;
-            let _ = args;
-            return Some(Ok(Value::Bool(true)));
+                .downcast_ref::<Mutex<browser::circuit_breaker::CircuitBreaker>>()?;
+            let mut guard = match cb.lock() {
+                Ok(g) => g,
+                Err(_) => {
+                    return Some(Ok(Value::Err(Box::new(Value::String(
+                        "CircuitBreaker mutex poisoned".to_string(),
+                    )))))
+                }
+            };
+            // Real breaker state: opens after repeated failures.
+            return Some(Ok(Value::Bool(guard.should_allow())));
         }
-        ("CircuitBreaker", "record_success") | ("CircuitBreaker", "record_failure") => {
-            let _ = bh
+        ("CircuitBreaker", "record_success") => {
+            let cb = bh
                 .handle
-                .downcast_ref::<browser::circuit_breaker::CircuitBreaker>()?;
-            let _ = args;
+                .downcast_ref::<Mutex<browser::circuit_breaker::CircuitBreaker>>()?;
+            let mut guard = match cb.lock() {
+                Ok(g) => g,
+                Err(_) => {
+                    return Some(Ok(Value::Err(Box::new(Value::String(
+                        "CircuitBreaker mutex poisoned".to_string(),
+                    )))))
+                }
+            };
+            guard.on_success();
             return Some(Ok(Value::Nil));
+        }
+        ("CircuitBreaker", "record_failure") => {
+            let cb = bh
+                .handle
+                .downcast_ref::<Mutex<browser::circuit_breaker::CircuitBreaker>>()?;
+            let mut guard = match cb.lock() {
+                Ok(g) => g,
+                Err(_) => {
+                    return Some(Ok(Value::Err(Box::new(Value::String(
+                        "CircuitBreaker mutex poisoned".to_string(),
+                    )))))
+                }
+            };
+            guard.on_failure();
+            return Some(Ok(Value::Nil));
+        }
+        ("CircuitBreaker", "success_rate") => {
+            let cb = bh
+                .handle
+                .downcast_ref::<Mutex<browser::circuit_breaker::CircuitBreaker>>()?;
+            let guard = match cb.lock() {
+                Ok(g) => g,
+                Err(_) => {
+                    return Some(Ok(Value::Err(Box::new(Value::String(
+                        "CircuitBreaker mutex poisoned".to_string(),
+                    )))))
+                }
+            };
+            return Some(Ok(Value::Float(guard.success_rate())));
+        }
+
+        // ── SmartExtractor: real synchronous extraction cascade ────────
+        ("SmartExtractor", "extract") | ("SmartExtractor", "extract_from_html") => {
+            let ex = bh.handle.downcast_ref::<browser::smart_extract::SmartExtractor>()?;
+            let html = args.first().map(|v| v.as_string()).unwrap_or_default();
+            let product = ex.extract_from_html_sync(&html);
+            return Some(Ok(extracted_product_to_value(&product)));
+        }
+
+        // ── SitemapParser: real XML sitemap parsing ────────────────────
+        ("SitemapParser", "parse") => {
+            let _ = bh.handle.downcast_ref::<browser::sitemap::SitemapParser>()?;
+            let xml = args.first().map(|v| v.as_string()).unwrap_or_default();
+            let entries = browser::sitemap::SitemapParser::parse(&xml);
+            return Some(Ok(Value::Array(
+                entries.iter().map(sitemap_entry_to_value).collect(),
+            )));
+        }
+        ("SitemapParser", "fetch_sitemap") => {
+            let _ = bh.handle.downcast_ref::<browser::sitemap::SitemapParser>()?;
+            let url = args.first().map(|v| v.as_string()).unwrap_or_default();
+            return Some(Ok(match browser::sitemap::SitemapParser::fetch_sitemap(&url) {
+                Ok(entries) => Value::Array(entries.iter().map(sitemap_entry_to_value).collect()),
+                Err(e) => Value::Err(Box::new(Value::String(e))),
+            }));
+        }
+
+        // ── SchemaExtractor / StructuredDataExtractor: real rule-based extraction ──
+        ("SchemaExtractor", "extract_product") => {
+            let _ = bh.handle.downcast_ref::<browser::ai_extract::SchemaExtractor>()?;
+            let html = args.first().map(|v| v.as_string()).unwrap_or_default();
+            return Some(Ok(
+                match browser::ai_extract::SchemaExtractor::extract_product(&html) {
+                    Some(p) => ai_product_to_value(&p),
+                    None => Value::Nil,
+                },
+            ));
+        }
+        ("StructuredDataExtractor", "extract_product") => {
+            let _ =
+                bh.handle.downcast_ref::<browser::structured_data::StructuredDataExtractor>()?;
+            let html = args.first().map(|v| v.as_string()).unwrap_or_default();
+            return Some(Ok(
+                match browser::structured_data::StructuredDataExtractor::extract_product(&html) {
+                    Some(p) => structured_product_to_value(&p),
+                    None => Value::Nil,
+                },
+            ));
+        }
+        ("StructuredDataExtractor", "extract_json_ld") => {
+            let _ =
+                bh.handle.downcast_ref::<browser::structured_data::StructuredDataExtractor>()?;
+            let html = args.first().map(|v| v.as_string()).unwrap_or_default();
+            let blocks = browser::structured_data::StructuredDataExtractor::extract_json_ld(&html);
+            return Some(Ok(Value::Array(blocks.iter().map(json_to_value).collect())));
+        }
+
+        // ── RecipeParser / UnitNormalizer / SelfHealingSelector ─────────
+        ("RecipeParser", "parse_ingredient") => {
+            let _ = bh.handle.downcast_ref::<browser::recipe_parser::RecipeParser>()?;
+            let line = args.first().map(|v| v.as_string()).unwrap_or_default();
+            let ing = browser::recipe_parser::RecipeParser::parse_ingredient(&line);
+            return Some(Ok(ingredient_to_value(&ing)));
+        }
+        ("UnitNormalizer", "parse_size") => {
+            let _ = bh.handle.downcast_ref::<browser::unit_normalizer::UnitNormalizer>()?;
+            let size_text = args.first().map(|v| v.as_string()).unwrap_or_default();
+            return Some(Ok(
+                match browser::unit_normalizer::UnitNormalizer::parse_size(&size_text) {
+                    Some((amount, unit)) => Value::Struct {
+                        name: "Size".to_string(),
+                        fields: vec![
+                            ("amount".to_string(), Value::Float(amount)),
+                            ("unit".to_string(), Value::String(unit)),
+                        ],
+                    },
+                    None => Value::Nil,
+                },
+            ));
+        }
+        ("SelfHealingSelector", "heal") => {
+            let _ = bh.handle.downcast_ref::<browser::self_heal::SelfHealingSelector>()?;
+            let html = args.first().map(|v| v.as_string()).unwrap_or_default();
+            let selector = args.get(1).map(|v| v.as_string()).unwrap_or_default();
+            let candidates = browser::self_heal::SelfHealingSelector::heal(&html, &selector);
+            return Some(Ok(Value::Array(
+                candidates.iter().map(selector_candidate_to_value).collect(),
+            )));
+        }
+
+        // ── AdaptiveCrawler / CrawlPipeline: real fetch (HTTP path) ────
+        ("AdaptiveCrawler", "fetch") => {
+            let crawler =
+                bh.handle.downcast_ref::<browser::adaptive_crawler::AdaptiveCrawler>()?;
+            let url = args.first().map(|v| v.as_string()).unwrap_or_default();
+            if url.is_empty() {
+                return Some(Ok(Value::Err(Box::new(Value::String(
+                    "AdaptiveCrawler.fetch requires a URL argument".to_string(),
+                )))));
+            }
+            // No browser Page is constructible from Tallow values — this is
+            // the honest HTTP-only path; JS-rendered pages are not escalated.
+            let result = block_on(crawler.fetch(&url, None));
+            return Some(Ok(match result {
+                Ok(cr) => crawl_result_to_value(&cr),
+                Err(e) => Value::Err(Box::new(Value::String(format!("{e}")))),
+            }));
+        }
+        ("CrawlPipeline", "fetch") => {
+            let pipe =
+                bh.handle.downcast_ref::<Mutex<browser::crawl_pipeline::CrawlPipeline>>()?;
+            let url = args.first().map(|v| v.as_string()).unwrap_or_default();
+            if url.is_empty() {
+                return Some(Ok(Value::Err(Box::new(Value::String(
+                    "CrawlPipeline.fetch requires a URL argument".to_string(),
+                )))));
+            }
+            let mut guard = match pipe.lock() {
+                Ok(g) => g,
+                Err(_) => {
+                    return Some(Ok(Value::Err(Box::new(Value::String(
+                        "CrawlPipeline mutex poisoned".to_string(),
+                    )))))
+                }
+            };
+            // HTTP-only (no Tallow Page object); retries/backoff are governed
+            // by the pipeline's RetryConfig.
+            let result = block_on(guard.fetch(&url, None));
+            return Some(Ok(match result {
+                Ok(cr) => crawl_result_to_value(&cr),
+                Err(e) => Value::Err(Box::new(Value::String(format!("{e}")))),
+            }));
+        }
+
+        // ── JobQueue: real in-memory queue (enqueue/dequeue/ack/nack) ──
+        ("JobQueue", "enqueue") => {
+            let q = bh.handle.downcast_ref::<browser::job_queue::JobQueue>()?;
+            let Some(job_type) = args
+                .first()
+                .map(|v| v.as_string())
+                .and_then(|s| job_type_from_str(&s))
+            else {
+                return Some(Ok(Value::Err(Box::new(Value::String(
+                    "JobQueue.enqueue requires a job type: ScrapePage|ExtractProduct|MatchProduct|ValidatePrice|SendAlert|RefreshCookies|WarmupProfile|ParseFlyer|SyncApi".to_string(),
+                )))));
+            };
+            let payload_str = args.get(1).map(|v| v.as_string()).unwrap_or_default();
+            // Accept a JSON string as structured payload; fall back to a plain string.
+            let payload = serde_json::from_str::<serde_json::Value>(&payload_str)
+                .unwrap_or(serde_json::Value::String(payload_str));
+            let job = browser::job_queue::Job::new(job_type, payload);
+            return Some(Ok(match q.enqueue(job) {
+                Ok(()) => Value::Bool(true),
+                Err(e) => Value::Err(Box::new(Value::String(format!("{e}")))),
+            }));
+        }
+        ("JobQueue", "dequeue") => {
+            let q = bh.handle.downcast_ref::<browser::job_queue::JobQueue>()?;
+            let worker = args
+                .first()
+                .map(|v| v.as_string())
+                .unwrap_or_else(|| "interp".to_string());
+            return Some(Ok(match q.dequeue(&worker) {
+                Some(job) => job_to_value(&job),
+                None => Value::Nil,
+            }));
+        }
+        ("JobQueue", "ack") => {
+            let q = bh.handle.downcast_ref::<browser::job_queue::JobQueue>()?;
+            let id = args.first().map(|v| v.as_string()).unwrap_or_default();
+            return Some(Ok(match q.ack(&id) {
+                Ok(()) => Value::Bool(true),
+                Err(e) => Value::Err(Box::new(Value::String(format!("{e}")))),
+            }));
+        }
+        ("JobQueue", "nack") => {
+            let q = bh.handle.downcast_ref::<browser::job_queue::JobQueue>()?;
+            let id = args.first().map(|v| v.as_string()).unwrap_or_default();
+            let error = args.get(1).map(|v| v.as_string()).unwrap_or_default();
+            return Some(Ok(match q.nack(&id, &error, None) {
+                Ok(()) => Value::Bool(true),
+                Err(e) => Value::Err(Box::new(Value::String(format!("{e}")))),
+            }));
+        }
+
+        // ── Honest errors for methods whose inputs are Rust-only types ──
+        ("FingerprintValidator", "validate") => {
+            return Some(Err(RuntimeError::Error(
+                "FingerprintValidator.validate is not callable from Tallow: it requires a Rust-side StealthProfile. Use the Rust API (browser::fingerprint_validator) instead.".to_string(),
+            )));
         }
 
         _ => {}
@@ -469,6 +1200,7 @@ pub fn dispatch_hackthecart_method(
         "JobQueue",
         "AdaptiveCrawler",
         "CrawlQueue",
+        "CrawlPipeline",
         "SitemapParser",
         "AntiBotOrchestrator",
         "CookieFarm",
@@ -571,5 +1303,135 @@ mod tests {
     #[test]
     fn unknown_name_returns_none() {
         assert!(dispatch_hackthecart_static("NotAThing.new", &[]).is_none());
+    }
+
+    #[test]
+    fn crawl_queue_push_pop_roundtrip() {
+        // Regression: push/pop must operate a REAL in-process queue — a URL
+        // pushed must come back out, and dup pushes must report false.
+        let v = dispatch_hackthecart_static("CrawlQueue.new", &[]).unwrap().unwrap();
+        let bh = unwrap_browser_handle(v);
+
+        let r = dispatch_hackthecart_method(
+            &bh,
+            "push",
+            &[Value::String("https://example.com/p1".into())],
+        )
+        .expect("dispatched")
+        .expect("ok");
+        assert!(matches!(r, Value::Bool(true)), "first push must succeed");
+
+        // Duplicate push → false (dedup), not a silent true.
+        let r = dispatch_hackthecart_method(
+            &bh,
+            "push",
+            &[Value::String("https://example.com/p1".into())],
+        )
+        .expect("dispatched")
+        .expect("ok");
+        assert!(matches!(r, Value::Bool(false)), "duplicate push must report false");
+
+        let r = dispatch_hackthecart_method(&bh, "len", &[])
+            .expect("dispatched")
+            .expect("ok");
+        assert!(matches!(r, Value::Int(1)));
+
+        let r = dispatch_hackthecart_method(&bh, "pop", &[])
+            .expect("dispatched")
+            .expect("ok");
+        match r {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "CrawlJob");
+                assert!(fields.iter().any(|(k, v)| k == "url"
+                    && matches!(v, Value::String(u) if u == "https://example.com/p1")));
+            }
+            other => panic!("expected CrawlJob struct, got {other:?}"),
+        }
+
+        let r = dispatch_hackthecart_method(&bh, "is_empty", &[])
+            .expect("dispatched")
+            .expect("ok");
+        assert!(matches!(r, Value::Bool(true)), "queue drained after pop");
+    }
+
+    #[test]
+    fn job_queue_enqueue_dequeue_roundtrip() {
+        let v = dispatch_hackthecart_static("JobQueue.new", &[Value::Int(100)])
+            .unwrap()
+            .unwrap();
+        let bh = unwrap_browser_handle(v);
+        let r = dispatch_hackthecart_method(
+            &bh,
+            "enqueue",
+            &[
+                Value::String("ScrapePage".into()),
+                Value::String("{\"url\":\"https://example.com/\"}".into()),
+            ],
+        )
+        .expect("dispatched")
+        .expect("ok");
+        assert!(matches!(r, Value::Bool(true)));
+
+        let r = dispatch_hackthecart_method(&bh, "dequeue", &[Value::String("w1".into())])
+            .expect("dispatched")
+            .expect("ok");
+        match r {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "Job");
+                assert!(fields.iter().any(|(k, v)| k == "job_type"
+                    && matches!(v, Value::String(t) if t == "ScrapePage")));
+                assert!(fields.iter().any(|(k, _)| k == "id"));
+            }
+            other => panic!("expected Job struct, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn smart_extractor_extract_is_wired() {
+        // Regression: SmartExtractor must call the real extraction cascade,
+        // not return a type-tag error.
+        let v = dispatch_hackthecart_static("SmartExtractor.new", &[]).unwrap().unwrap();
+        let bh = unwrap_browser_handle(v);
+        let html = r#"<html><head>
+<script type="application/ld+json">
+{"@type":"Product","name":"Echo Dot (5th Gen)","offers":{"price":"49.99","priceCurrency":"USD"}}
+</script></head><body></body></html>"#;
+        let r = dispatch_hackthecart_method(&bh, "extract", &[Value::String(html.into())])
+            .expect("dispatched")
+            .expect("ok");
+        match r {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "ExtractedProduct");
+                assert!(fields.iter().any(|(k, v)| k == "extraction_method"
+                    && matches!(v, Value::String(m) if m == "JsonLd")));
+                assert!(fields.iter().any(|(k, v)| k == "price_cents"
+                    && matches!(v, Value::Int(c) if *c == 4999)));
+            }
+            other => panic!("expected ExtractedProduct struct, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn rust_only_methods_return_honest_errors() {
+        // QualityValidator.validate takes Rust-only types — must error with a
+        // clear message, never fake success.
+        let v = dispatch_hackthecart_static("QualityValidator.new", &[]).unwrap().unwrap();
+        let bh = unwrap_browser_handle(v);
+        let r = dispatch_hackthecart_method(&bh, "validate", &[])
+            .expect("dispatched");
+        assert!(r.is_err(), "validate must be an honest error, not fake success");
+
+        // SitemapParser.parse is stateless and wired — must succeed.
+        let v = dispatch_hackthecart_static("SitemapParser.new", &[]).unwrap().unwrap();
+        let bh = unwrap_browser_handle(v);
+        let xml = r#"<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<url><loc>https://example.com/a</loc></url></urlset>"#;
+        let r = dispatch_hackthecart_method(&bh, "parse", &[Value::String(xml.into())])
+            .expect("dispatched")
+            .expect("ok");
+        match r {
+            Value::Array(items) => assert_eq!(items.len(), 1),
+            other => panic!("expected sitemap entries array, got {other:?}"),
+        }
     }
 }

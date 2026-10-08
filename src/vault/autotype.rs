@@ -472,6 +472,162 @@ pub fn obfuscate_keystrokes(result: &AutoTypeResult) -> Vec<AutoTypeResult> {
     ]
 }
 
+// ── Desktop Input Execution ────────────────────────────────────────────────
+
+/// Check whether the `xdotool` desktop-automation binary is available.
+///
+/// Returns an honest `Err` when the backend is missing (e.g. no X11 tooling
+/// installed, or a Wayland-only session where xdotool cannot inject input).
+pub fn xdotool_available() -> Result<(), String> {
+    match std::process::Command::new("xdotool").arg("--version").output() {
+        Ok(out) if out.status.success() => Ok(()),
+        Ok(_) => Err("autotype requires desktop input backend 'xdotool' — xdotool reported an error (is X11 available?)".into()),
+        Err(e) => Err(format!(
+            "autotype requires desktop input backend 'xdotool' — not available: {e}"
+        )),
+    }
+}
+
+/// Map a keystroke `key` name to an xdotool key sequence.
+///
+/// Accepts the names produced by `process_sequence` (Tab, Enter, Escape,
+/// Ctrl+A, Delete) plus any xdotool key name (e.g. "Return", "ctrl+shift+t").
+fn map_key_name(key: &str) -> String {
+    match key {
+        "Tab" => "Tab".to_string(),
+        "Enter" => "Return".to_string(),
+        "Escape" => "Escape".to_string(),
+        "Delete" => "Delete".to_string(),
+        "Ctrl+A" => "ctrl+a".to_string(),
+        other => other.to_lowercase(),
+    }
+}
+
+/// Execute a keystroke plan on the live desktop via `xdotool`.
+///
+/// This is the REAL input-injection backend: it drives the focused window
+/// through the X11 test extension. It is not a print-only simulator.
+///
+/// Supported keystroke actions:
+///   - `"type"`            → `xdotool type --clearmodifiers --delay 12 <text>`
+///   - `"key"`             → `xdotool key <mapped-name>`
+///   - `"delay"`           → sleep for the given milliseconds
+///   - `"clipboard_paste"` → set the clipboard with xclip/xsel, then
+///                            `xdotool key ctrl+v` (obfuscation streams use
+///                            this action; requires a clipboard tool)
+///
+/// Fails with an honest `Err` when `xdotool` (or xclip/xsel for clipboard
+/// pastes) is unavailable, or when an injection command fails.
+pub fn execute_keystrokes(keystrokes: &[Keystroke]) -> Result<u32, String> {
+    xdotool_available()?;
+
+    let mut executed = 0u32;
+    for ks in keystrokes {
+        match ks.action.as_str() {
+            "type" => {
+                let out = std::process::Command::new("xdotool")
+                    .args(["type", "--clearmodifiers", "--delay", "12", &ks.value])
+                    .output()
+                    .map_err(|e| format!("autotype: xdotool type failed to spawn: {e}"))?;
+                if !out.status.success() {
+                    return Err(format!(
+                        "autotype: xdotool type failed: {}",
+                        String::from_utf8_lossy(&out.stderr).trim()
+                    ));
+                }
+                executed += 1;
+            }
+            "key" => {
+                let key = map_key_name(&ks.value);
+                let out = std::process::Command::new("xdotool")
+                    .args(["key", &key])
+                    .output()
+                    .map_err(|e| format!("autotype: xdotool key failed to spawn: {e}"))?;
+                if !out.status.success() {
+                    return Err(format!(
+                        "autotype: xdotool key '{}' failed: {}",
+                        key,
+                        String::from_utf8_lossy(&out.stderr).trim()
+                    ));
+                }
+                executed += 1;
+            }
+            "delay" => {
+                if let Ok(ms) = ks.value.parse::<u64>() {
+                    std::thread::sleep(std::time::Duration::from_millis(ms));
+                }
+                executed += 1;
+            }
+            "clipboard_paste" => {
+                // Set the clipboard, then paste with Ctrl+V. Requires a
+                // clipboard tool (xclip or xsel); without one this is an
+                // honest error — we never fake a paste.
+                let set_clipboard = |tool: &str, args: &[&str]| -> Result<(), String> {
+                    use std::io::Write;
+                    let mut child = std::process::Command::new(tool)
+                        .args(args)
+                        .stdin(std::process::Stdio::piped())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::piped())
+                        .spawn()
+                        .map_err(|_| format!("autotype: clipboard tool '{tool}' not available"))?;
+                    if let Some(mut stdin) = child.stdin.take() {
+                        let _ = stdin.write_all(ks.value.as_bytes());
+                    }
+                    let out = child
+                        .wait_with_output()
+                        .map_err(|e| format!("autotype: {tool} failed: {e}"))?;
+                    if !out.status.success() {
+                        return Err(format!(
+                            "autotype: {tool} failed: {}",
+                            String::from_utf8_lossy(&out.stderr).trim()
+                        ));
+                    }
+                    Ok(())
+                };
+
+                let clipboard_ok = set_clipboard("xclip", &["-selection", "clipboard"])
+                    .or_else(|_| set_clipboard("xsel", &["--clipboard", "--input"]));
+                if let Err(e) = clipboard_ok {
+                    return Err(format!(
+                        "autotype: clipboard_paste action requires xclip or xsel — {e}"
+                    ));
+                }
+                let out = std::process::Command::new("xdotool")
+                    .args(["key", "ctrl+v"])
+                    .output()
+                    .map_err(|e| format!("autotype: xdotool key ctrl+v failed to spawn: {e}"))?;
+                if !out.status.success() {
+                    return Err(format!(
+                        "autotype: xdotool key ctrl+v failed: {}",
+                        String::from_utf8_lossy(&out.stderr).trim()
+                    ));
+                }
+                executed += 1;
+            }
+            other => {
+                return Err(format!(
+                    "autotype: unsupported keystroke action '{other}' (supported: type, key, delay, clipboard_paste)"
+                ));
+            }
+        }
+    }
+    Ok(executed)
+}
+
+/// Process an auto-type sequence against an entry AND execute it on the live
+/// desktop. This is the real end-to-end executor (replaces print-only fake
+/// execution). Returns the processed result plus the number of keystrokes
+/// actually injected.
+pub fn run_autotype(
+    seq: &AutoTypeSequence,
+    entry: &VaultEntry,
+) -> Result<(AutoTypeResult, u32), String> {
+    let result = process_sequence(seq, entry)?;
+    let executed = execute_keystrokes(&result.keystrokes)?;
+    Ok((result, executed))
+}
+
 // ── Tests ───────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -700,5 +856,42 @@ mod tests {
 
         assert_eq!(result.keystrokes[0].value, "GitHub");
         assert_eq!(result.keystrokes[2].value, "my notes");
+    }
+
+    /// The xdotool backend probe is honest: Ok when the backend exists,
+    /// a descriptive Err naming the missing backend otherwise. Never a
+    /// print-only fake.
+    #[test]
+    fn test_xdotool_available_is_honest() {
+        match xdotool_available() {
+            Ok(()) => {}
+            Err(e) => assert!(
+                e.contains("autotype requires"),
+                "unexpected error shape: {e}"
+            ),
+        }
+    }
+
+    /// Key-name mapping for the xdotool backend.
+    #[test]
+    fn test_map_key_name() {
+        assert_eq!(map_key_name("Tab"), "Tab");
+        assert_eq!(map_key_name("Enter"), "Return");
+        assert_eq!(map_key_name("Escape"), "Escape");
+        assert_eq!(map_key_name("Ctrl+A"), "ctrl+a");
+        assert_eq!(map_key_name("Delete"), "Delete");
+        assert_eq!(map_key_name("ctrl+shift+t"), "ctrl+shift+t");
+    }
+
+    /// Unsupported keystroke actions yield an honest Err before any input is
+    /// injected (never silent, never a fake success).
+    #[test]
+    fn test_execute_rejects_unknown_action() {
+        let ks = vec![Keystroke {
+            action: "paste".into(),
+            value: "x".into(),
+        }];
+        let err = execute_keystrokes(&ks).unwrap_err();
+        assert!(!err.is_empty(), "expected a descriptive error");
     }
 }

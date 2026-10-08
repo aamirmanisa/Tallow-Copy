@@ -10,7 +10,7 @@
 //! - `Agent.navigate_goal(url, goal)` — agentic browsing: navigate to achieve a goal
 
 use super::StdlibResult;
-use crate::interp::{type_name, Value};
+use crate::interp::Value;
 
 fn mcp_tool_definitions() -> Value {
     let tools = vec![

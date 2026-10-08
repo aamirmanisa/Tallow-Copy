@@ -1,0 +1,535 @@
+--- a/scripts/run_tallow_request_plan.py
++++ b/scripts/run_tallow_request_plan.py
+@@ -37,6 +37,7 @@
+ HOP_BY_HOP_HEADERS = {"connection", "host", "content-length", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade"}
+ SENSITIVE_HEADER_NAMES = {"authorization", "cookie", "set-cookie", "proxy-authorization", "x-api-key", "api-key", "apikey", "x-auth-token", "x-csrf-token"}
+ COMPLIANCE_REQUIRED_KEYS = {"source_authority", "purpose", "legal_basis", "pii_policy", "retention_days", "robots_mode"}
++LOCAL_VAULT_PROVIDER_IDS = {"local", "fake"}
+ 
+ 
+ class RunnerError(Exception):
+@@ -79,6 +80,7 @@
+     retry: dict[str, Any] | None
+     artifact_policy: dict[str, Any] | None
+     extraction_schema_ref: Any | None
++    vault_reference: dict[str, Any] | None
+ 
+ 
+ def stable_json(data: Any) -> str:
+@@ -93,6 +95,10 @@
+     return hashlib.sha256(data).hexdigest()
+ 
+ 
++def sha256_text(value: str) -> str:
++    return sha256_bytes(value.encode("utf-8", errors="replace"))
++
++
+ def utc_now() -> datetime:
+     return datetime.now(timezone.utc).replace(microsecond=0)
+ 
+@@ -236,6 +242,59 @@
+     return "{{" in value or "}}" in value or "vault://" in lowered or "secret://" in lowered
+ 
+ 
++def vault_provider_id(auth_ref: str) -> tuple[str, str]:
++    parsed = urllib.parse.urlparse(auth_ref)
++    if parsed.scheme == "vault":
++        return "vault", parsed.netloc or "unknown"
++    if parsed.scheme:
++        return parsed.scheme, parsed.scheme
++    return "inline", "inline"
++
++
++def classify_vault_reference(auth_ref: Any, reasons: list[UnsupportedReason], index: int, target_id: str) -> dict[str, Any] | None:
++    if auth_ref is None:
++        return None
++    if not isinstance(auth_ref, str) or not auth_ref.strip():
++        reasons.append(UnsupportedReason(index, target_id, "auth_ref", "<redacted>", "auth_ref must be a non-empty vault/local/fake reference, not inline secret material", "inline_auth_ref"))
++        return {
++            "index": index,
++            "target_id": target_id,
++            "scheme": "inline",
++            "provider_id": "inline",
++            "reference_hash": sha256_text(str(auth_ref)),
++            "status": "inline_auth_ref_rejected",
++            "resolution_status": "inline_auth_ref_rejected",
++            "secret_material_resolved": False,
++            "secret_material_serialized": False,
++            "auth_ref_serialized": False,
++            "real_vault_contacted": False,
++        }
++
++    scheme, provider_id = vault_provider_id(auth_ref)
++    provider_id = provider_id.lower()
++    if provider_id in LOCAL_VAULT_PROVIDER_IDS and scheme in {"vault", "local", "fake"}:
++        status = "accepted_local_reference"
++    elif scheme == "inline":
++        status = "inline_auth_ref_rejected"
++        reasons.append(UnsupportedReason(index, target_id, "auth_ref", "<redacted>", "auth_ref must be a vault/local/fake reference, not inline secret material", "inline_auth_ref"))
++    else:
++        status = "unsupported_provider_fail_closed"
++        reasons.append(UnsupportedReason(index, target_id, "auth_ref", "<redacted>", "real or unsupported vault providers are fail-closed in the Python runner; configure an approved provider before live credential resolution", "unsupported_vault_provider"))
++    return {
++        "index": index,
++        "target_id": target_id,
++        "scheme": scheme,
++        "provider_id": provider_id,
++        "reference_hash": sha256_text(auth_ref),
++        "status": status,
++        "resolution_status": status,
++        "secret_material_resolved": False,
++        "secret_material_serialized": False,
++        "auth_ref_serialized": False,
++        "real_vault_contacted": False,
++    }
++
++
+ def sanitized_headers(raw_headers: Any, reasons: list[UnsupportedReason], index: int, target_id: str) -> dict[str, str]:
+     headers: dict[str, str] = {}
+     if not isinstance(raw_headers, dict):
+@@ -420,12 +479,12 @@
+         headers = sanitized_headers(request.get("headers", {}), reasons, index, target_id)
+         body_bytes, body_metadata = prepare_body(request, reasons, index, target_id, method)
+         graphql = validate_graphql(request, body_bytes, reasons, index, target_id, method)
+-        if request.get("auth_ref") is not None:
+-            reasons.append(UnsupportedReason(index, target_id, "auth_ref", "<redacted>", "auth_ref resolution is not implemented in phase2 runner", "unsupported_auth_ref"))
++        vault_reference = classify_vault_reference(request.get("auth_ref"), reasons, index, target_id)
+         validate_browser_fallback(request, reasons, index, target_id)
+         artifact_policy = validate_artifact_policy(request, reasons, index, target_id)
+         retry = retry_config(request, reasons, index, target_id)
+         compliance = request.get("compliance") if isinstance(request.get("compliance"), dict) else {}
++
+         prepared.append(
+             PreparedRequest(
+                 index=index,
+@@ -441,6 +500,7 @@
+                 retry=retry,
+                 artifact_policy=artifact_policy,
+                 extraction_schema_ref=request.get("extraction_schema_ref"),
++                vault_reference=vault_reference,
+             )
+         )
+     return prepared, reasons
+@@ -499,7 +559,8 @@
+         "header_names": sorted(prepared.headers),
+         "body": prepared.body_metadata,
+         "graphql": prepared.graphql,
+-        "auth_ref_present": False,
++        "auth_ref_present": prepared.vault_reference is not None,
++        "vault_reference": prepared.vault_reference,
+         "compliance": {
+             "source_authority": prepared.compliance.get("source_authority"),
+             "legal_basis": prepared.compliance.get("legal_basis"),
+@@ -1085,6 +1146,8 @@
+         "content_type": final.get("content_type"),
+         "is_graphql": prepared.graphql is not None,
+         "graphql": prepared.graphql,
++        "auth_ref_present": prepared.vault_reference is not None,
++        "vault_reference": prepared.vault_reference,
+         "error_kind": final.get("error_kind"),
+         "error_message": final.get("error_message"),
+         "retryable": final.get("retryable"),
+@@ -1109,6 +1172,8 @@
+         "content_type": None,
+         "is_graphql": prepared.graphql is not None,
+         "graphql": prepared.graphql,
++        "auth_ref_present": prepared.vault_reference is not None,
++        "vault_reference": prepared.vault_reference,
+         "error_kind": "validation",
+         "error_message": "; ".join(reason.reason for reason in reasons if reason.index == prepared.index),
+         "artifacts": {"response_metadata": None, "response_body": None},
+@@ -1131,6 +1196,8 @@
+         "content_type": None,
+         "is_graphql": prepared.graphql is not None,
+         "graphql": prepared.graphql,
++        "auth_ref_present": prepared.vault_reference is not None,
++        "vault_reference": prepared.vault_reference,
+         "error_kind": "none",
+         "error_message": None,
+         "artifacts": {"response_metadata": None, "response_body": None},
+@@ -1301,9 +1368,12 @@
+     files.append(file_entry(report_path, "metrics", "redacted"))
+     files.append(file_entry(plan_snapshot, "manifest", "redacted", output_dir))
+     files.append(file_entry(output_dir / "requests.jsonl", "normalized_rows", "redacted", output_dir))
++    vault_report_path = output_dir / "vault_resolution_report.json"
++    if vault_report_path.exists():
++        files.append(file_entry(vault_report_path, "manifest", "redacted", output_dir))
+     for row in rows:
+         req_dir = request_dir(output_dir, PreparedRequest(
+-            index=int(row["index"]), target_id=str(row["target_id"]), method=str(row["method"]), original_url=str(row["original_url"]), executed_url=str(row.get("executed_url") or ""), headers={}, body_bytes=None, body_metadata={}, graphql=None, compliance={}, retry=None, artifact_policy=None, extraction_schema_ref=None
++            index=int(row["index"]), target_id=str(row["target_id"]), method=str(row["method"]), original_url=str(row["original_url"]), executed_url=str(row.get("executed_url") or ""), headers={}, body_bytes=None, body_metadata={}, graphql=None, compliance={}, retry=None, artifact_policy=None, extraction_schema_ref=None, vault_reference=None
+         ))
+         request_artifact = req_dir / "request.redacted.json"
+         response_metadata = req_dir / "response.metadata.json"
+@@ -1350,6 +1420,31 @@
+     return dest
+ 
+ 
++def build_vault_resolution_report(prepared: list[PreparedRequest], generated_at: datetime) -> dict[str, Any]:
++    references = [req.vault_reference for req in prepared if req.vault_reference is not None]
++    return {
++        "schema_version": "tallow.vault_resolution_report.v1",
++        "generated_at_utc": iso_utc(generated_at),
++        "resolver": "fake_local_reference_only",
++        "references_total": len(references),
++        "references": references,
++        "no_secret_material_resolved": True,
++        "secret_material_serialized": False,
++        "real_vault_contacted": False,
++        "non_claims": {
++            "no_real_vault_configuration": True,
++            "no_real_secret_material": True,
++            "no_live_secret_resolution": True,
++        },
++    }
++
++
++def write_vault_resolution_report(output_dir: Path, report: dict[str, Any]) -> Path:
++    path = output_dir / "vault_resolution_report.json"
++    path.write_text(stable_json(report), encoding="utf-8")
++    return path
++
++
+ def build_base_report(plan: dict[str, Any], plan_path: Path, plan_raw: bytes, args: argparse.Namespace, output_dir: Path, generated_at: datetime) -> dict[str, Any]:
+     return {
+         "schema_version": RUNNER_SCHEMA,
+@@ -1391,6 +1486,7 @@
+         "output": {
+             "output_dir": display_path(output_dir),
+             "artifact_manifest": None,
++            "vault_resolution_report": None,
+             "extraction": None,
+         },
+         "summary": {
+@@ -1407,6 +1503,21 @@
+         },
+         "gates": [],
+         "unsupported": [],
++        "vault_resolution": {
++            "schema_version": "tallow.vault_resolution_report.v1",
++            "generated_at_utc": iso_utc(generated_at),
++            "resolver": "fake_local_reference_only",
++            "references_total": 0,
++            "references": [],
++            "no_secret_material_resolved": True,
++            "secret_material_serialized": False,
++            "real_vault_contacted": False,
++            "non_claims": {
++                "no_real_vault_configuration": True,
++                "no_real_secret_material": True,
++                "no_live_secret_resolution": True,
++            },
++        },
+         "requests": [],
+     }
+ 
+@@ -1414,6 +1525,14 @@
+ def write_report_with_manifest(report: dict[str, Any], report_path: Path, output_dir: Path, plan_snapshot: Path, generated_at: datetime) -> None:
+     report_path.parent.mkdir(parents=True, exist_ok=True)
+     write_requests_jsonl(output_dir, report.get("requests", []))
++    vault_report = report.get("vault_resolution") if isinstance(report.get("vault_resolution"), dict) else None
++    if vault_report is not None:
++        vault_path = write_vault_resolution_report(output_dir, vault_report)
++        report["output"]["vault_resolution_report"] = {
++            "path": display_path(vault_path),
++            "schema_version": vault_report.get("schema_version"),
++            "sha256": sha256_bytes(vault_path.read_bytes()),
++        }
+     manifest_path = output_dir / "artifact_manifest.json"
+     # Avoid circular checksums: the artifact manifest records the final report
+     # hash, while the report records the manifest path/schema without embedding
+@@ -1463,6 +1582,7 @@
+     report["gates"].append({"name": "plan_shape", "status": "pass", "details": "request plan shape accepted"})
+ 
+     prepared, unsupported = prepare_requests(plan, args.mock_base_url, args.network_scope)
++    report["vault_resolution"] = build_vault_resolution_report(prepared, generated_at)
+     unsupported.extend(validate_extraction_references(prepared))
+     if unsupported:
+         report["unsupported"] = [reason.as_dict() for reason in unsupported]
+--- a/tests/test_phase2_request_plan_runner.py
++++ b/tests/test_phase2_request_plan_runner.py
+@@ -759,6 +759,86 @@
+             self.assertNotIn(api_key, snapshot_text)
+             self.assertIn("<redacted:sha256:", snapshot_text)
+ 
++    def test_real_vault_auth_ref_fails_closed_with_redacted_resolution_report(self) -> None:
++        with tempfile.TemporaryDirectory() as td, LoopbackServer() as server:
++            temp = Path(td)
++            plan_path = temp / "plan.json"
++            report_path = temp / "report.json"
++            output_dir = temp / "run"
++            raw_auth_ref = "vault://aws-sm/prod/phase2-canary-token"
++            write_json(
++                plan_path,
++                base_plan(
++                    [
++                        {
++                            "target_id": "real_vault_ref",
++                            "url": f"{server.base_url}/secret",
++                            "method": "GET",
++                            "auth_ref": raw_auth_ref,
++                        }
++                    ]
++                ),
++            )
++
++            result = self.run_runner("--plan", str(plan_path), "--report-path", str(report_path), "--output-dir", str(output_dir))
++
++            self.assertEqual(result.returncode, 2, result.stderr + result.stdout)
++            self.assertEqual(server.requests, [])
++            report_text = report_path.read_text(encoding="utf-8")
++            self.assertIn("unsupported_vault_provider", report_text)
++            self.assertNotIn(raw_auth_ref, report_text)
++            snapshot_text = (output_dir / "request_plan.v1.json").read_text(encoding="utf-8")
++            self.assertNotIn(raw_auth_ref, snapshot_text)
++            vault_text = (output_dir / "vault_resolution_report.json").read_text(encoding="utf-8")
++            self.assertNotIn(raw_auth_ref, vault_text)
++            vault_report = json.loads(vault_text)
++            self.assertFalse(vault_report["secret_material_serialized"])
++            self.assertFalse(vault_report["real_vault_contacted"])
++            self.assertEqual(vault_report["references_total"], 1)
++            reference = vault_report["references"][0]
++            self.assertEqual(reference["provider_id"], "aws-sm")
++            self.assertEqual(reference["resolution_status"], "unsupported_provider_fail_closed")
++            self.assertEqual(reference["reference_hash"], hashlib.sha256(raw_auth_ref.encode("utf-8")).hexdigest())
++            self.assertFalse(reference["secret_material_serialized"])
++            self.assertFalse(reference["real_vault_contacted"])
++
++    def test_fake_local_vault_auth_ref_dry_run_serializes_only_redacted_metadata(self) -> None:
++        with tempfile.TemporaryDirectory() as td, LoopbackServer() as server:
++            temp = Path(td)
++            plan_path = temp / "plan.json"
++            report_path = temp / "report.json"
++            output_dir = temp / "run"
++            raw_auth_ref = "vault://local/phase2-demo-token"
++            write_json(
++                plan_path,
++                base_plan(
++                    [
++                        {
++                            "target_id": "fake_local_vault_ref",
++                            "url": f"{server.base_url}/status",
++                            "method": "GET",
++                            "auth_ref": raw_auth_ref,
++                        }
++                    ]
++                ),
++            )
++
++            result = self.run_runner("--plan", str(plan_path), "--report-path", str(report_path), "--output-dir", str(output_dir), "--dry-run")
++
++            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
++            self.assertEqual(server.requests, [])
++            for path in (report_path, output_dir / "request_plan.v1.json", output_dir / "vault_resolution_report.json", output_dir / "requests.jsonl"):
++                self.assertNotIn(raw_auth_ref, path.read_text(encoding="utf-8"), str(path))
++            report = json.loads(report_path.read_text(encoding="utf-8"))
++            self.assertTrue(report["passed"])
++            self.assertFalse(report["vault_resolution"]["secret_material_serialized"])
++            self.assertFalse(report["vault_resolution"]["real_vault_contacted"])
++            reference = report["vault_resolution"]["references"][0]
++            self.assertEqual(reference["provider_id"], "local")
++            self.assertEqual(reference["resolution_status"], "accepted_local_reference")
++            self.assertFalse(reference["secret_material_serialized"])
++            self.assertFalse(reference["auth_ref_serialized"])
++
+     def test_live_policy_preflight_passes_without_network_requests(self) -> None:
+         with tempfile.TemporaryDirectory() as td, LoopbackServer() as server:
+             temp = Path(td)
+--- a/scripts/compliance_gate.py
++++ b/scripts/compliance_gate.py
+@@ -33,6 +33,7 @@
+ }
+ SECRETISH_ENV_MARKERS = ("TOKEN", "SECRET", "KEY", "PASSWORD", "CREDENTIAL", "VAULT")
+ SKIP_PATH_MARKERS = (".env", "secret", "secrets", "credential", "credentials", "vault-token")
++LOCAL_VAULT_PROVIDER_IDS = {"local", "fake"}
+ SCAN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+     ("email", re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")),
+     ("phone", re.compile(r"(?<!\d)(?:\+?1[-.\s]?)?(?:\(?\d{3}\)?[-.\s]?){2}\d{4}(?!\d)")),
+@@ -70,6 +71,15 @@
+     return hashlib.sha256(value.encode("utf-8", errors="replace")).hexdigest()
+ 
+ 
++def vault_provider_id(auth_ref: str) -> tuple[str, str]:
++    parsed = urlparse(auth_ref)
++    if parsed.scheme == "vault":
++        return "vault", (parsed.netloc or "unknown").lower()
++    if parsed.scheme:
++        return parsed.scheme, parsed.scheme.lower()
++    return "inline", "inline"
++
++
+ def root_rel(path: Path) -> str:
+     resolved = path.resolve()
+     try:
+@@ -269,24 +279,27 @@
+ 
+         auth_ref = target.get("auth_ref")
+         if isinstance(auth_ref, str) and auth_ref:
+-            parsed = urlparse(auth_ref)
+-            scheme = parsed.scheme or "inline"
+-            status = "accepted_local_reference"
+-            if auth_ref.startswith(("vault://local/", "vault://fake/", "local://", "fake://")):
++            scheme, provider_id = vault_provider_id(auth_ref)
++            if provider_id in LOCAL_VAULT_PROVIDER_IDS and scheme in {"vault", "local", "fake"}:
+                 status = "accepted_local_reference"
+-            elif parsed.scheme:
+-                status = "real_vault_ref_requires_human_gate"
+-                violations.append(violation("human_gate.real_vault_ref", f"{base}.auth_ref", "Real/non-local vault refs require Aamir approval and are not resolved by this gate"))
+-            else:
++            elif scheme == "inline":
+                 status = "inline_auth_ref_rejected"
+                 violations.append(violation("inline_auth_ref", f"{base}.auth_ref", "auth_ref must be a local/fake reference, not inline secret material"))
++            else:
++                status = "unsupported_provider_fail_closed"
++                violations.append(violation("unsupported_vault_provider", f"{base}.auth_ref", "Real/non-local vault refs require an explicitly configured approved provider and are not resolved by this gate"))
+             vault_refs.append(
+                 {
+                     "target_id": target_id,
+                     "scheme": scheme,
++                    "provider_id": provider_id,
+                     "reference_hash": sha256_text(auth_ref),
+                     "status": status,
++                    "resolution_status": status,
+                     "secret_material_resolved": False,
++                    "secret_material_serialized": False,
++                    "auth_ref_serialized": False,
++                    "real_vault_contacted": False,
+                 }
+             )
+ 
+@@ -311,6 +324,7 @@
+         "references_total": len(vault_refs),
+         "references": vault_refs,
+         "no_secret_material_resolved": True,
++        "secret_material_serialized": False,
+         "real_vault_contacted": False,
+         "non_claims": {
+             "no_real_vault_configuration": True,
+@@ -457,6 +471,7 @@
+             "references_total": vault_report["references_total"],
+             "references": vault_report["references"],
+             "no_secret_material_resolved": vault_report["no_secret_material_resolved"],
++            "secret_material_serialized": vault_report["secret_material_serialized"],
+             "real_vault_contacted": vault_report["real_vault_contacted"],
+         },
+         "redaction": {
+--- a/tests/test_phase9_compliance_gate.py
++++ b/tests/test_phase9_compliance_gate.py
+@@ -191,6 +191,41 @@
+             self.assertFalse(report["passed"])
+             self.assertFalse(report["retention"]["destructive_action_performed"])
+ 
++    def test_unsupported_real_vault_ref_fails_closed_without_raw_auth_ref(self) -> None:
++        phase_tmp_root = ROOT / "artifacts" / "phase9" / "tmp-tests"
++        phase_tmp_root.mkdir(parents=True, exist_ok=True)
++        with tempfile.TemporaryDirectory(dir=phase_tmp_root) as td:
++            temp = Path(td)
++            manifest_path = temp / "target-manifest.v2.json"
++            output_dir = temp / "proof"
++            raw_auth_ref = "vault://aws-sm/prod/phase9-canary-token"
++            write_json(manifest_path, target_manifest(auth_ref=raw_auth_ref))
++
++            result = self.run_script(
++                "--target-manifest",
++                str(manifest_path),
++                "--output-dir",
++                str(output_dir),
++            )
++
++            self.assertEqual(result.returncode, 2, result.stderr + result.stdout)
++            report_text = (output_dir / "compliance_audit_report.json").read_text(encoding="utf-8")
++            vault_text = (output_dir / "vault_resolution_report.json").read_text(encoding="utf-8")
++            self.assertIn("unsupported_vault_provider", report_text)
++            self.assertNotIn(raw_auth_ref, report_text)
++            self.assertNotIn(raw_auth_ref, vault_text)
++            report = json.loads(report_text)
++            self.assertFalse(report["passed"])
++            self.assertFalse(report["vault"]["secret_material_serialized"])
++            self.assertFalse(report["vault"]["real_vault_contacted"])
++            reference = report["vault"]["references"][0]
++            self.assertEqual(reference["provider_id"], "aws-sm")
++            self.assertEqual(reference["resolution_status"], "unsupported_provider_fail_closed")
++            self.assertEqual(reference["reference_hash"], hashlib.sha256(raw_auth_ref.encode("utf-8")).hexdigest())
++            self.assertFalse(reference["secret_material_serialized"])
++            self.assertFalse(reference["auth_ref_serialized"])
++            self.assertFalse(reference["real_vault_contacted"])
++
+     def test_redaction_scanner_reports_pii_without_raw_leak(self) -> None:
+         phase_tmp_root = ROOT / "artifacts" / "phase9" / "tmp-tests"
+         phase_tmp_root.mkdir(parents=True, exist_ok=True)
+--- a/schemas/tallow/compliance-gate-report.schema.json
++++ b/schemas/tallow/compliance-gate-report.schema.json
+@@ -133,6 +133,7 @@
+         "references_total",
+         "references",
+         "no_secret_material_resolved",
++        "secret_material_serialized",
+         "real_vault_contacted"
+       ],
+       "properties": {
+@@ -155,6 +156,9 @@
+         "no_secret_material_resolved": {
+           "type": "boolean"
+         },
++        "secret_material_serialized": {
++          "type": "boolean"
++        },
+         "real_vault_contacted": {
+           "type": "boolean"
+         }
+@@ -301,9 +305,14 @@
+       "required": [
+         "target_id",
+         "scheme",
++        "provider_id",
+         "reference_hash",
+         "status",
+-        "secret_material_resolved"
++        "resolution_status",
++        "secret_material_resolved",
++        "secret_material_serialized",
++        "auth_ref_serialized",
++        "real_vault_contacted"
+       ],
+       "properties": {
+         "target_id": {
+@@ -312,14 +321,29 @@
+         "scheme": {
+           "type": "string"
+         },
++        "provider_id": {
++          "type": "string"
++        },
+         "reference_hash": {
+           "type": "string"
+         },
+         "status": {
+           "type": "string"
+         },
++        "resolution_status": {
++          "type": "string"
++        },
+         "secret_material_resolved": {
+           "type": "boolean"
++        },
++        "secret_material_serialized": {
++          "type": "boolean"
++        },
++        "auth_ref_serialized": {
++          "type": "boolean"
++        },
++        "real_vault_contacted": {
++          "type": "boolean"
+         }
+       }
+     },
+--- a/scripts/validate_tallow_contracts.py
++++ b/scripts/validate_tallow_contracts.py
+@@ -283,6 +283,7 @@
+     if isinstance(vault, dict):
+         require(vault.get("resolver") == "fake_local_reference_only", violations, "compliance_gate_report.vault_resolver", f"{path}:vault.resolver", "vault resolver must be fake_local_reference_only")
+         require(vault.get("real_vault_contacted") is False, violations, "compliance_gate_report.real_vault", f"{path}:vault.real_vault_contacted", "real vault must not be contacted by Phase 9 local proof")
++        require(vault.get("secret_material_serialized") is False, violations, "compliance_gate_report.vault_serialized", f"{path}:vault.secret_material_serialized", "secret material must not be serialized by Phase 9 local proof")
+     retention = report.get("retention")
+     require(isinstance(retention, dict), violations, "compliance_gate_report.retention", path, "retention section is required")
+     if isinstance(retention, dict):

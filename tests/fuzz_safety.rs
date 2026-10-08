@@ -6,6 +6,20 @@
 
 use std::panic;
 
+/// Per-call interpreter stack cost.
+///
+/// The interpreter's `exec_block → eval_expr → call_function` cycle allocates
+/// large Rust stack frames in debug builds — measured at roughly **0.5 MB of
+/// Rust stack per Tallow call level** on this toolchain. The interpreter's own
+/// recursion guard is `MAX_CALL_DEPTH = 100` (`src/interp.rs`), so actually
+/// reaching that guard (rather than overrunning the Rust stack first) needs
+/// ~50 MB. That is far beyond the 2 MB default stack for spawned test threads,
+/// so recursion tests must request their own stack explicitly.
+///
+/// 96 MB leaves comfortable headroom above the measured ~50 MB requirement so
+/// the guard — not the Rust stack — is what terminates infinite recursion.
+const INTERP_RECURSION_STACK_BYTES: usize = 96 * 1024 * 1024; // 96 MB
+
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
 /// Run a closure and assert it does not panic.
@@ -460,9 +474,10 @@ fn interpreter_does_not_panic_on_empty_main() {
 fn interpreter_does_not_panic_on_recursive_calls() {
     // The interpreter's exec_block→eval_expr→call_function cycle creates large
     // Rust stack frames in debug builds. Run in a thread with a generous stack
-    // to ensure the interpreter's own MAX_CALL_DEPTH fires before Rust overflows.
+    // (see INTERP_RECURSION_STACK_BYTES) to ensure the interpreter's own
+    // MAX_CALL_DEPTH fires before Rust overflows.
     let handle = std::thread::Builder::new()
-        .stack_size(32 * 1024 * 1024) // 32 MB
+        .stack_size(INTERP_RECURSION_STACK_BYTES)
         .name("recursion-test".to_string())
         .spawn(|| {
             let input = r#"

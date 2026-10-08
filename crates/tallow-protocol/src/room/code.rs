@@ -4,7 +4,7 @@
 //! Room IDs are BLAKE3 hashes of the code phrase for relay routing.
 
 use rand::seq::SliceRandom;
-use rand::thread_rng;
+use rand::rng;
 
 /// Default number of words in a code phrase.
 ///
@@ -20,7 +20,7 @@ pub const DEFAULT_WORD_COUNT: usize = 4;
 /// * `word_count` - Number of words (6 recommended, ~77.5 bits entropy)
 pub fn generate_code_phrase(word_count: usize) -> String {
     let wordlist = &tallow_crypto::kdf::eff_wordlist::EFF_WORDLIST;
-    let mut rng = thread_rng();
+    let mut rng = rng();
 
     let mut words = Vec::with_capacity(word_count);
     for _ in 0..word_count {

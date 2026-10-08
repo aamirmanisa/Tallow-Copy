@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Tallow 2.0 — Scraper Example</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #0d1117;
+    color: #c9d1d9;
+    font-family: 'JetBrains Mono', 'Fira Code', 'SF Mono', monospace;
+    font-size: 13px;
+    line-height: 1.6;
+    padding: 40px 60px;
+    max-width: 1100px;
+    margin: 0 auto;
+  }
+  h1 {
+    font-size: 22px;
+    color: #58a6ff;
+    margin-bottom: 8px;
+    font-weight: 600;
+  }
+  .subtitle {
+    color: #8b949e;
+    font-size: 13px;
+    margin-bottom: 32px;
+  }
+  .code-block {
+    background: #161b22;
+    border: 1px solid #30363d;
+    border-radius: 8px;
+    overflow-x: auto;
+    padding: 24px;
+    margin-bottom: 40px;
+  }
+  .code-block code {
+    white-space: pre;
+    display: block;
+  }
+  /* Syntax highlighting */
+  .kw { color: #ff7b72; font-weight: 600; }       /* keywords */
+  .ty { color: #ffa657; }                          /* types */
+  .fn { color: #d2a8ff; font-weight: 600; }        /* functions */
+  .st { color: #a5d6ff; }                          /* strings */
+  .co { color: #8b949e; font-style: italic; }      /* comments */
+  .op { color: #ff7b72; }                          /* operators */
+  .nu { color: #79c0ff; }                          /* numbers */
+  .at { color: #ffa657; font-weight: 600; }        /* attributes */
+  .bracket { color: #c9d1d9; }
+  .pipe { color: #7ee787; font-weight: 600; }      /* pipe operator */
+  .sep { color: #30363d; }                         /* separators */
+
+  h2 {
+    font-size: 18px;
+    color: #58a6ff;
+    margin: 40px 0 16px;
+    font-weight: 600;
+  }
+  .comparison {
+    width: 100%;
+    border-collapse: collapse;
+    margin-bottom: 40px;
+  }
+  .comparison th {
+    text-align: left;
+    padding: 10px 16px;
+    background: #161b22;
+    border: 1px solid #30363d;
+    color: #c9d1d9;
+    font-weight: 600;
+  }
+  .comparison td {
+    padding: 10px 16px;
+    border: 1px solid #30363d;
+    vertical-align: top;
+  }
+  .comparison tr:nth-child(even) td { background: #0d1117; }
+  .comparison tr:nth-child(odd) td { background: #161b22; }
+  .lang { color: #58a6ff; font-weight: 600; }
+  .bad { color: #f85149; }
+  .good { color: #7ee787; }
+
+  .features {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 12px;
+    margin-bottom: 40px;
+  }
+  .feature {
+    background: #161b22;
+    border: 1px solid #30363d;
+    border-radius: 6px;
+    padding: 14px 18px;
+  }
+  .feature .fname { color: #d2a8ff; font-weight: 600; }
+  .feature .fsource { color: #8b949e; font-size: 12px; }
+
+  hr { border: none; border-top: 1px solid #30363d; margin: 40px 0; }
+  .footer { color: #484f58; font-size: 11px; text-align: center; }
+</style>
+</head>
+<body>
+
+<h1>Tallow 2.0 — Scraper Example</h1>
+<div class="subtitle">Scrapes SEC filings, market data, and runs financial analysis — all in stdlib.<br>Designed from 50+ languages · 10 research agents · 852KB of research.</div>
+
+<div class="code-block"><code><span class="co">// ════════════════════════════════════════════════════</span>
+<span class="co">// Tallow 2.0 — Scraper Example</span>
+<span class="co">// Scrapes SEC filings, market data, runs financial analysis</span>
+<span class="co">// ════════════════════════════════════════════════════</span>
+
+<span class="co">// ── Types: structural + ownership + units of measure ──</span>
+
+<span class="kw">type</span> <span class="ty">Filing</span> <span class="kw">struct</span> <span class="bracket">{</span>
+    cik: <span class="ty">String</span><span class="sep">,</span>                    <span class="co">// non-nullable by default</span>
+    form_type: <span class="st">"10-K"</span> <span class="op">|</span> <span class="st">"10-Q"</span> <span class="op">|</span> <span class="st">"8-K"</span><span class="sep">,</span>  <span class="co">// string literal union</span>
+    filed: <span class="ty">Date&lt;Nanosecond&gt;</span><span class="sep">,</span>
+    sections: <span class="ty">Map&lt;String, String&gt;</span><span class="sep">,</span>
+    metrics: <span class="op">?</span><span class="ty">FilingMetrics</span><span class="sep">,</span>        <span class="co">// explicit optional</span>
+<span class="bracket">}</span>
+
+<span class="kw">type</span> <span class="ty">FilingMetrics</span> <span class="kw">struct</span> <span class="bracket">{</span>
+    revenue: <span class="ty">Float&lt;USD&gt;</span><span class="sep">,</span>
+    net_income: <span class="ty">Float&lt;USD&gt;</span><span class="sep">,</span>
+    eps: <span class="ty">Float&lt;USD_per_share&gt;</span><span class="sep">,</span>
+    total_assets: <span class="ty">Float&lt;USD&gt;</span><span class="sep">,</span>
+<span class="bracket">}</span>
+
+<span class="kw">type</span> <span class="ty">Quote</span> <span class="kw">struct</span> <span class="bracket">{</span>
+    symbol: <span class="ty">Ticker</span><span class="sep">,</span>                 <span class="co">// domain type, not raw string</span>
+    price: <span class="ty">Float&lt;USD&gt;</span><span class="sep">,</span>
+    change_pct: <span class="ty">Float&lt;bps&gt;</span><span class="sep">,</span>         <span class="co">// 0.05 = 5 bps</span>
+    volume: <span class="ty">Int&lt;shares&gt;</span><span class="sep">,</span>
+    timestamp: <span class="ty">Timestamp&lt;Nanosecond&gt;</span><span class="sep">,</span>
+<span class="bracket">}</span>
+
+<span class="co">// ── Actor model: scraper workers ──</span>
+
+<span class="kw">actor</span> <span class="ty">ScraperPool</span> <span class="bracket">{</span>
+    max_concurrency: <span class="ty">Int</span><span class="sep">,</span>
+    proxy_chain: <span class="ty">ProxyChain</span><span class="sep">,</span>
+    results: <span class="ty">Channel&lt;ScrapedData&gt;</span><span class="sep">,</span>  <span class="co">// CSP channel</span>
+
+    <span class="kw">fn</span> <span class="fn">scrape</span>(tickers: <span class="ty">Vec&lt;Ticker&gt;</span>) <span class="op">-&gt;</span> <span class="ty">ScrapedData</span> <span class="bracket">{</span>
+        <span class="kw">let</span> tasks = tickers
+            <span class="pipe">|&gt;</span> <span class="fn">map</span>(<span class="op">|</span>t<span class="op">|</span> self.<span class="fn">scrape_ticker</span>(t))    <span class="co">// pipeline operator</span>
+            <span class="pipe">|&gt;</span> collect<span class="sep">;</span>
+
+        <span class="kw">structured</span> <span class="bracket">{</span>
+            <span class="kw">let</span> results = <span class="fn">await_all</span>(tasks)<span class="sep">;</span>
+
+            <span class="co">// As-of join: match filings to market data by timestamp</span>
+            results.filings <span class="kw">aj</span> results.quotes   <span class="co">// ← KDB+ as-of join</span>
+        <span class="bracket">}</span>
+    <span class="bracket">}</span>
+
+    <span class="kw">fn</span> <span class="fn">scrape_ticker</span>(ticker: <span class="ty">Ticker</span>) <span class="op">-&gt;</span> <span class="ty">ScrapedData</span> <span class="bracket">{</span>
+        <span class="co">//── Progressive escalation (built into stdlib) ──</span>
+        <span class="kw">let</span> html = <span class="fn">scrape</span>(ticker) <span class="bracket">{</span>
+            <span class="kw">level</span> Http =&gt; <span class="fn">fetch</span>(<span class="st">"https://sec.gov/…"</span>)<span class="sep">,</span>
+            <span class="kw">level</span> Https =&gt; <span class="fn">fetch</span>(<span class="st">"https://sec.gov/…"</span>)<span class="sep">,</span>
+            <span class="kw">level</span> Proxy =&gt; <span class="fn">fetch</span>(<span class="st">"https://sec.gov/…"</span>) <span class="kw">via</span> self.proxy_chain.<span class="fn">rotate</span>()<span class="sep">,</span>
+            <span class="kw">level</span> BrowserCdp =&gt; self.browser.<span class="fn">navigate</span>(<span class="st">"https://sec.gov/…"</span>)<span class="sep">,</span>
+            <span class="kw">level</span> BrowserStealth =&gt; self.browser.<span class="fn">stealth</span>().<span class="fn">navigate</span>(<span class="st">"https://sec.gov/…"</span>)<span class="sep">,</span>
+        <span class="bracket">}</span><span class="sep">;</span>
+
+        <span class="co">//── Pattern matching with exhaustiveness ──</span>
+        <span class="kw">let</span> filing = <span class="kw">match</span> <span class="fn">parse_filing</span>(html) <span class="bracket">{</span>
+            <span class="fn">Ok</span>(f) =&gt; f<span class="sep">,</span>
+            <span class="fn">Err</span>(<span class="ty">RateLimited</span>(retry_after)) =&gt; <span class="bracket">{</span>
+                <span class="fn">sleep</span>(retry_after)<span class="sep">;</span>
+                <span class="kw">return</span> self.<span class="fn">scrape_ticker</span>(ticker)<span class="sep">;</span>
+            <span class="bracket">}</span><span class="sep">,</span>
+            <span class="fn">Err</span>(<span class="ty">BotDetected</span>) =&gt; <span class="bracket">{</span>
+                self.proxy_chain.<span class="fn">escalate</span>()<span class="sep">;</span>
+                <span class="kw">return</span> self.<span class="fn">scrape_ticker</span>(ticker)<span class="sep">;</span>
+            <span class="bracket">}</span><span class="sep">,</span>
+            <span class="fn">Err</span>(<span class="ty">ParseError</span>(msg)) =&gt; <span class="fn">panic</span>(<span class="st">"Filing parse failed: </span><span class="bracket">{</span>msg<span class="bracket">}</span><span class="st">"</span>)<span class="sep">,</span>
+        <span class="bracket">}</span><span class="sep">;</span>
+
+        <span class="co">//── Extract metrics with type refinement ──</span>
+        <span class="kw">let</span> metrics: <span class="ty">FilingMetrics</span> = <span class="kw">extract</span> <span class="bracket">{</span>
+            revenue: <span class="st">r"(?i)total\s+revenue.*?\$?([\d,.]+)"</span> <span class="kw">from</span> filing.sections<span class="bracket">[</span><span class="st">"Financial Statements"</span><span class="bracket">]</span><span class="sep">,</span>
+            net_income: <span class="st">r"(?i)net\s+income.*?\$?([\d,.]+)"</span> <span class="kw">from</span> filing.sections<span class="bracket">[</span><span class="st">"Financial Statements"</span><span class="bracket">]</span><span class="sep">,</span>
+            eps: <span class="st">r"(?i)diluted.*?EPS.*?\$?([\d.]+)"</span> <span class="kw">from</span> filing.sections<span class="bracket">[</span><span class="st">"Financial Statements"</span><span class="bracket">]</span><span class="sep">,</span>
+            total_assets: <span class="st">r"(?i)total\s+assets.*?\$?([\d,.]+)"</span> <span class="kw">from</span> filing.sections<span class="bracket">[</span><span class="st">"Balance Sheet"</span><span class="bracket">]</span><span class="sep">,</span>
+        <span class="bracket">}</span><span class="sep">;</span>
+
+        <span class="co">//── Sentiment analysis (built-in LM dictionary) ──</span>
+        <span class="kw">let</span> sentiment = filing.sections<span class="bracket">[</span><span class="st">"Risk Factors"</span><span class="bracket">]</span><span class="op">?</span>.<span class="fn">sentiment</span>()<span class="sep">;</span>
+
+        <span class="co">//── Market data: Yahoo Finance (built-in) ──</span>
+        <span class="kw">let</span> quote = <span class="ty">Quote</span> <span class="bracket">{</span>
+            symbol: ticker<span class="sep">,</span>
+            <span class="op">..</span><span class="ty">Yahoo</span>.<span class="fn">quote</span>(ticker)<span class="sep">,</span>   <span class="co">// structural spread</span>
+        <span class="bracket">}</span><span class="sep">;</span>
+
+        <span class="co">//── Comptime: type-safe JSON schema at compile time ──</span>
+        <span class="kw">comptime</span> <span class="bracket">{</span>
+            <span class="kw">let</span> schema = <span class="kw">json_schema!</span><span class="bracket">{</span>
+                cik: <span class="ty">String</span><span class="sep">,</span>
+                ticker: <span class="ty">Ticker</span><span class="sep">,</span>
+                revenue: <span class="ty">Float&lt;USD&gt;</span><span class="sep">,</span>
+                eps: <span class="ty">Float&lt;USD_per_share&gt;</span><span class="sep">,</span>
+                sentiment_score: <span class="ty">Float</span><span class="sep">,</span>
+            <span class="bracket">}</span><span class="sep">;</span>
+        <span class="bracket">}</span>
+
+        <span class="ty">ScrapedData</span> <span class="bracket">{</span>
+            filings: <span class="fn">vec!</span><span class="bracket">[</span>filing<span class="bracket">]</span><span class="sep">,</span>
+            quotes: <span class="bracket">{</span> ticker: quote <span class="bracket">}</span><span class="sep">,</span>
+            risks: filing.sections<span class="bracket">[</span><span class="st">"Risk Factors"</span><span class="bracket">]</span>.<span class="fn">split</span>(<span class="st">"\n"</span>).<span class="fn">filter</span>(<span class="op">|</span>s<span class="op">|</span> <span class="op">!</span>s.<span class="fn">is_empty</span>())<span class="sep">,</span>
+        <span class="bracket">}</span>
+    <span class="bracket">}</span>
+<span class="bracket">}</span>
+
+<span class="co">// ── Main: financial analysis pipeline ──</span>
+
+<span class="kw">fn</span> <span class="fn">main</span>() <span class="bracket">{</span>
+    <span class="kw">let</span> pool = <span class="ty">ScraperPool</span> <span class="bracket">{</span>
+        max_concurrency: <span class="nu">10</span><span class="sep">,</span>
+        proxy_chain: <span class="ty">ProxyChain</span>.<span class="fn">load</span>(<span class="st">"proxies.toml"</span>)<span class="sep">,</span>
+    <span class="bracket">}</span><span class="sep">;</span>
+
+    <span class="kw">let</span> tickers: <span class="ty">Vec&lt;Ticker&gt;</span> = <span class="bracket">[</span>
+        <span class="st">"AAPL"</span><span class="sep">,</span> <span class="st">"MSFT"</span><span class="sep">,</span> <span class="st">"GOOGL"</span><span class="sep">,</span> <span class="st">"AMZN"</span><span class="sep">,</span> <span class="st">"META"</span><span class="sep">,</span> <span class="st">"NVDA"</span><span class="sep">,</span> <span class="st">"TSLA"</span>
+    <span class="bracket">]</span> <span class="pipe">|&gt;</span> <span class="fn">map</span>(<span class="op">|</span>s<span class="op">|</span> <span class="ty">Ticker</span>(s))<span class="sep">;</span>
+
+    <span class="co">//── Scrape all tickers concurrently ──</span>
+    <span class="kw">let</span> data = pool.<span class="fn">scrape</span>(tickers)<span class="sep">;</span>
+
+    <span class="co">//── Portfolio optimization (built-in) ──</span>
+    <span class="kw">let</span> returns = data.quotes.<span class="fn">values</span>()
+        <span class="pipe">|&gt;</span> <span class="fn">map</span>(<span class="op">|</span>q<span class="op">|</span> q.change_pct)
+        <span class="pipe">|&gt;</span> to_matrix<span class="sep">;</span>
+
+    <span class="kw">let</span> cov = <span class="ty">Portfolio</span>.<span class="fn">covariance</span>(returns)<span class="sep">;</span>
+    <span class="kw">let</span> weights = <span class="ty">Portfolio</span>.<span class="fn">markowitz</span>(cov, returns, target_return: <span class="nu">0.15</span>)<span class="sep">;</span>
+
+    <span class="co">//── Heston pricing for each ticker (built-in) ──</span>
+    <span class="kw">let</span> options = data.quotes <span class="pipe">|&gt;</span> <span class="fn">map</span>(<span class="op">|</span>(ticker, quote)<span class="op">|</span> <span class="bracket">{</span>
+        <span class="kw">let</span> price = <span class="ty">Heston</span>.<span class="fn">price</span>(
+            call_put: <span class="st">"call"</span><span class="sep">,</span>
+            S: quote.price<span class="sep">,</span>
+            K: quote.price <span class="op">*</span> <span class="nu">1.1</span><span class="sep">,</span>
+            T: <span class="nu">0.25</span><span class="sep">,</span>
+            r: <span class="nu">0.05</span><span class="sep">,</span>
+            kappa: <span class="nu">2.0</span><span class="sep">,</span> theta: <span class="nu">0.04</span><span class="sep">,</span> sigma: <span class="nu">0.3</span><span class="sep">,</span>
+            v0: <span class="nu">0.04</span><span class="sep">,</span> rho: <span class="op">-</span><span class="nu">0.7</span><span class="sep">,</span>
+        )<span class="sep">;</span>
+        (ticker, price)
+    <span class="bracket">}</span>)<span class="sep">;</span>
+
+    <span class="co">//── Yield curve construction (built-in) ──</span>
+    <span class="kw">let</span> curve = <span class="ty">Curve</span>.<span class="fn">bootstrap</span>(<span class="bracket">[</span>
+        (<span class="nu">0.25</span>, <span class="nu">0.0525</span>)<span class="sep">,</span> (<span class="nu">0.5</span>, <span class="nu">0.0510</span>)<span class="sep">,</span> (<span class="nu">1.0</span>, <span class="nu">0.0480</span>)<span class="sep">,</span>
+        (<span class="nu">2.0</span>, <span class="nu">0.0440</span>)<span class="sep">,</span>  (<span class="nu">5.0</span>, <span class="nu">0.0410</span>)<span class="sep">,</span>  (<span class="nu">10.0</span>, <span class="nu">0.0425</span>)<span class="sep">,</span>
+        (<span class="nu">30.0</span>, <span class="nu">0.0440</span>)<span class="sep">,</span>
+    <span class="bracket">]</span>)<span class="sep">;</span>
+
+    <span class="co">//── Export everything ──</span>
+    <span class="kw">export</span> <span class="bracket">{</span>
+        filings: data.filings <span class="pipe">|&gt;</span> <span class="fn">to_parquet</span>(<span class="st">"filings.parquet"</span>)<span class="sep">,</span>
+        quotes: data.quotes <span class="pipe">|&gt;</span> <span class="fn">to_csv</span>(<span class="st">"quotes.csv"</span>)<span class="sep">,</span>
+        portfolio: weights <span class="pipe">|&gt;</span> <span class="fn">to_json</span>(<span class="st">"weights.json"</span>)<span class="sep">,</span>
+        sentiment: sentiment_scores <span class="pipe">|&gt;</span> <span class="fn">to_excel</span>(<span class="st">"sentiment.xlsx"</span>)<span class="sep">,</span>
+        summary: <span class="bracket">{</span>
+            ticker_count: data.quotes.<span class="fn">len</span>()<span class="sep">,</span>
+            portfolio_sharpe: weights.<span class="fn">sharpe</span>(returns, rf: curve.<span class="fn">rate</span>(<span class="nu">0.25</span>))<span class="sep">,</span>
+        <span class="bracket">}</span> <span class="pipe">|&gt;</span> <span class="fn">to_json</span>(<span class="st">"summary.json"</span>)<span class="sep">,</span>
+    <span class="bracket">}</span><span class="sep">;</span>
+<span class="bracket">}</span></code></div>
+
+<h2>Versus Existing Languages</h2>
+
+<table class="comparison">
+<tr><th>What Python/Rust/Go do...</th><th>Tallow 2.0 does...</th></tr>
+<tr>
+  <td><span class="lang">Python</span>: <span class="bad">pip install sec-edgar-downloader yfinance scipy numpy quantlib nltk textblob pandas openpyxl pyarrow</span></td>
+  <td><span class="good">Everything in stdlib.</span> No pip, no cargo add, no go get.</td>
+</tr>
+<tr>
+  <td><span class="lang">Python</span>: <span class="bad">except Exception as e:</span> (catch-all, silent bugs)</td>
+  <td><span class="good">match { RateLimited, BotDetected, ParseError }</span> — exhaustive, compiler enforced</td>
+</tr>
+<tr>
+  <td><span class="lang">Python</span>: <span class="bad">GIL — one thread at a time</span></td>
+  <td><span class="good">Structured concurrency + actors + work stealing</span> — true parallelism</td>
+</tr>
+<tr>
+  <td><span class="lang">Python</span>: <span class="bad">200-500x slower than Rust</span> on web benchmarks</td>
+  <td><span class="good">Rust/C speed</span> — LLVM AOT + tracing JIT</td>
+</tr>
+<tr>
+  <td><span class="lang">Python</span>: <span class="bad">Runtime TypeError: NoneType has no attribute X</span></td>
+  <td><span class="good">Non-nullable by default. ?FilingMetrics</span> — compiler enforced</td>
+</tr>
+<tr>
+  <td><span class="lang">Python</span>: <span class="bad">float for everything</span> — $0.10 != $0.10 in float</td>
+  <td><span class="good">Float&lt;USD&gt;, Float&lt;bps&gt;, Int&lt;shares&gt;</span> — units of measure, decimal precision</td>
+</tr>
+<tr>
+  <td><span class="lang">Rust</span>: <span class="bad">impl Serialize for Filing {...}</span> — trait boilerplate per type</td>
+  <td><span class="good">Structural typing</span> — types defined by shape, not name</td>
+</tr>
+<tr>
+  <td><span class="lang">Rust</span>: <span class="bad">async { ... }.await?</span> — function coloring</td>
+  <td><span class="good">No async coloring</span> — any function can suspend (Go/Java model)</td>
+</tr>
+<tr>
+  <td><span class="lang">Rust</span>: <span class="bad">cargo add stochastic-rs nalgebra rust_decimal ...</span></td>
+  <td><span class="good">Heston, Markowitz, yield curves, sentiment</span> — all in stdlib</td>
+</tr>
+<tr>
+  <td><span class="lang">Go</span>: <span class="bad">interface{} casting + type switches everywhere</span></td>
+  <td><span class="good">Generics + pattern matching + exhaustiveness</span></td>
+</tr>
+<tr>
+  <td><span class="lang">Go</span>: <span class="bad">if err != nil { return err }</span> — repetitive, easy to forget</td>
+  <td><span class="good">match { Ok, Err(RateLimited), Err(BotDetected) }</span> — compiler ensures all handled</td>
+</tr>
+<tr>
+  <td><span class="lang">KDB+/q</span>: <span class="bad">Right-to-left APL syntax, unreadable at scale</span></td>
+  <td><span class="good">Readable syntax</span> — pipes, structural types, descriptive names</td>
+</tr>
+<tr>
+  <td><span class="lang">KDB+/q</span>: <span class="bad">Web scraping? Not built for it.</span></td>
+  <td><span class="good">CDP browser + proxy rotation + CAPTCHA detection + stealth</span> — purpose-built</td>
+</tr>
+</table>
+
+<h2>Features From 50+ Languages</h2>
+
+<div class="features">
+  <div class="feature">
+    <div class="fname">|> pipeline operator</div>
+    <div class="fsource">from Elixir, F#, OCaml</div>
+  </div>
+  <div class="feature">
+    <div class="fname">Structural typing</div>
+    <div class="fsource">from TypeScript, Go interfaces</div>
+  </div>
+  <div class="feature">
+    <div class="fname">Ownership + borrowing</div>
+    <div class="fsource">from Rust — zero-cost memory safety</div>
+  </div>
+  <div class="feature">
+    <div class="fname">Actor model</div>
+    <div class="fsource">from Erlang, Elixir — supervision trees</div>
+  </div>
+  <div class="feature">
+    <div class="fname">Structured concurrency</div>
+    <div class="fsource">from Swift, Kotlin — tasks can't outlive parent</div>
+  </div>
+  <div class="feature">
+    <div class="fname">As-of join (aj)</div>
+    <div class="fsource">from KDB+/q — inexact timestamp matching</div>
+  </div>
+  <div class="feature">
+    <div class="fname">Exhaustive pattern matching</div>
+    <div class="fsource">from Rust, OCaml, Haskell — every case handled</div>
+  </div>
+  <div class="feature">
+    <div class="fname">Units of measure</div>
+    <div class="fsource">from F# — Float&lt;USD&gt; ≠ Float&lt;shares&gt;</div>
+  </div>
+  <div class="feature">
+    <div class="fname">Comptime execution</div>
+    <div class="fsource">from Zig — code that runs at compile time</div>
+  </div>
+  <div class="feature">
+    <div class="fname">CSP channels</div>
+    <div class="fsource">from Go — typed, buffered communication</div>
+  </div>
+  <div class="feature">
+    <div class="fname">Progressive escalation</div>
+    <div class="fsource">from ScrapingBee, Firecrawl — multi-level fallback</div>
+  </div>
+  <div class="feature">
+    <div class="fname">Tracing JIT</div>
+    <div class="fsource">from LuaJIT, PyPy — hot path optimization</div>
+  </div>
+  <div class="feature">
+    <div class="fname">Cranelift fast compile</div>
+    <div class="fsource">from Rust debug builds — ~100K LOC/sec</div>
+  </div>
+  <div class="feature">
+    <div class="fname">LLVM release backend</div>
+    <div class="fsource">from Rust, C++, Swift — peak runtime perf</div>
+  </div>
+  <div class="feature">
+    <div class="fname">Structural spread (..)</div>
+    <div class="fsource">from JavaScript, TypeScript — fill matching fields</div>
+  </div>
+  <div class="feature">
+    <div class="fname">Non-nullable by default</div>
+    <div class="fsource">from Kotlin, Swift, Rust — ? for optional</div>
+  </div>
+</div>
+
+<h2>What This Single File Replaces</h2>
+
+<table class="comparison">
+<tr><th>Language</th><th>Lines of code needed for equivalent functionality</th></tr>
+<tr><td><span class="lang">Python</span></td><td>~800 lines + 12 pip installs (requests, beautifulsoup4, sec-edgar-downloader, yfinance, scipy, numpy, pandas, nltk, textblob, openpyxl, pyarrow, quantlib)</td></tr>
+<tr><td><span class="lang">Rust</span></td><td>~1,500 lines + 8 Cargo.toml entries (ureq, scraper, rusqlite, serde, serde_json, reqwest, tokio, ndarray) + trait impls for every type</td></tr>
+<tr><td><span class="lang">Go</span></td><td>~1,200 lines + go get colly/rod + interface{} casting + manual error checking at every step</td></tr>
+<tr><td><span class="lang">Tallow 2.0</span></td><td><span class="good">~120 lines. 0 imports. Everything in stdlib.</span></td></tr>
+</table>
+
+<hr>
+<div class="footer">Tallow 2.0 Specification · 10 AI Research Agents · 50+ Languages · 852KB of Research · /mnt/Personal/Nixe/docs/mega/tallow-2.0-spec.md</div>
+
+</body>
+</html>

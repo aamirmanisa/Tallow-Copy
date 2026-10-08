@@ -78,6 +78,16 @@ pub async fn create_job_handler(
         }
     };
 
+    // Honest submit-time contract: reject any job shape the executor cannot
+    // run BEFORE it is queued. The daemon never accepts a job it will only
+    // fail later (B8 — no accept-then-fail).
+    if let Err(reason) = crate::job_kind::classify(&body.config) {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({"error": reason})),
+        );
+    }
+
     let db_lock = state.db.lock().await;
     match db::create_job_with_priority(&db_lock, &body.name, &config_json, body.priority) {
         Ok(job) => (

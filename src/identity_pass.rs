@@ -1,8 +1,17 @@
-//! Identity pass: SPIFFE-based zero-trust mTLS identity validation.
+//! Identity pass: SPIFFE annotation validation (check-time analysis only).
 //!
-//! Enforces that `@identity("spiffe://trust-domain/path")` annotations carry
-//! valid SPIFFE IDs.  Functions annotated with `@identity` set a thread-local
-//! SPIFFE context so all outbound network calls carry cryptographic identity.
+//! Validates that `@identity("spiffe://trust-domain/path")` annotations carry
+//! well-formed SPIFFE IDs. The pass records each function's SPIFFE ID in its
+//! internal `identity_map` field for downstream consumers.
+//!
+//! **Scope — check-time analysis only.** This pass does **not** install a
+//! runtime SPIFFE identity: it does not set any thread-local SPIFFE context,
+//! does not provision or validate X.509-SVIDs, and does not make outbound
+//! network calls carry cryptographic identity. Actual mTLS identity
+//! enforcement would require a runtime/SPIFFE agent integration (e.g. the
+//! SPIFFE Workload API) that this compiler pass does not provide. The
+//! `identity_map` it builds is available to codegen backends that implement
+//! that integration.
 //!
 //! Error codes:
 //! - E1000: Invalid SPIFFE ID format (must start with `spiffe://`)

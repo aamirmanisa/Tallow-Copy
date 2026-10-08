@@ -12,7 +12,7 @@
 use super::StdlibResult;
 use crate::interp::{type_name, Value};
 
-use std::fs;
+
 
 pub fn read_csv(path: &str, has_headers: bool) -> StdlibResult {
     let mut reader = csv::ReaderBuilder::new()
