@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
@@ -111,6 +111,21 @@ impl Drop for TempCleanup {
         if let Some(path) = self.path.take() {
             let _ = fs::remove_file(path);
         }
+    }
+}
+
+/// Deterministic partial-file path used by `CopyMode::Resume`. Unlike `temp_sibling` it is
+/// stable across runs, so a transfer interrupted by a crash can be continued by the next
+/// one. It is renamed onto the destination on success and deliberately kept on failure.
+fn partial_sibling(dst: &Path) -> PathBuf {
+    let name = dst
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "tallow-copy".to_string());
+    let partial_name = format!(".{}.tallow-partial", name);
+    match dst.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.join(partial_name),
+        _ => PathBuf::from(partial_name),
     }
 }
 
@@ -299,7 +314,7 @@ impl CopyMode {
             CopyMode::Mirror => "copy files and delete destination entries absent from the source",
             CopyMode::Sync => "one-way sync without deletions (same as Copy)",
             CopyMode::Verify => "verify existing destination files instead of copying them",
-            CopyMode::Resume => "NOT IMPLEMENTED - refused by plan()",
+            CopyMode::Resume => "resume each interrupted file from its partial sibling",
             CopyMode::DryRun => "plan only, perform no I/O",
         }
     }
@@ -514,15 +529,9 @@ pub fn plan(job: CopyJob) -> Result<CopyPlan, CopyError> {
         ));
     }
 
-    // `Resume` used to fall through to a plain copy, so a caller asking to resume a partial
-    // transfer silently got a full re-copy. Refuse it explicitly instead.
-    if matches!(job.mode, CopyMode::Resume) {
-        return Err(unsupported(
-            Some(job.destination.clone()),
-            "CopyMode::Resume is not implemented: the engine cannot resume a partial transfer. \
-             Use SkipPolicy::SizeMtime (the default) to avoid re-copying files already in place.",
-        ));
-    }
+    // `CopyMode::Resume` is honoured by the copy path: each file continues from its
+    // deterministic partial sibling (see partial_sibling) when one exists and the
+    // destination is still absent. `plan` itself needs no special case.
 
     let mut actions = Vec::new();
     let source_meta = fs::metadata(&job.source).map_err(|err| {
@@ -628,6 +637,7 @@ where
         plan.job.verify,
         VerifyPolicy::FullHash | VerifyPolicy::ReadAfterWrite
     );
+    let resume = matches!(plan.job.mode, CopyMode::Resume);
 
     for action in &plan.actions {
         if control.is_cancelled() {
@@ -693,6 +703,7 @@ where
                     plan.job.buffer_size_bytes,
                     &plan.job.metadata,
                     verify_enabled,
+                    resume,
                     &mut reuse_buffer,
                     &mut |event| {
                         let bytes_done = aggregate_bytes_done.saturating_add(event.bytes_done);
@@ -1112,6 +1123,7 @@ fn execute_copy_actions_in_parallel<F>(
             plan.job.verify,
             VerifyPolicy::FullHash | VerifyPolicy::ReadAfterWrite
         );
+        let resume = matches!(plan.job.mode, CopyMode::Resume);
         handles.push(thread::spawn(move || {
             // One buffer per worker thread, reused across every file it copies.
             let mut reuse_buffer: Vec<u8> = Vec::new();
@@ -1159,6 +1171,7 @@ fn execute_copy_actions_in_parallel<F>(
                     buffer_size_bytes,
                     &metadata_policy,
                     verify_enabled,
+                    resume,
                     &mut reuse_buffer,
                     &mut |event| {
                         let _ = sender.send(WorkerMessage::Progress(event));
@@ -1555,6 +1568,7 @@ fn copy_file_bounded_with_progress<F>(
     buffer_size_bytes: usize,
     metadata_policy: &MetadataPolicy,
     hash_source: bool,
+    resume: bool,
     buffer: &mut Vec<u8>,
     progress: &mut F,
     control: &CopyControl,
@@ -1583,30 +1597,89 @@ where
             true,
         )
     })?;
-    // Write to a temporary sibling and rename into place. A crash or a full disk must
-    // never leave a half-written destination behind, and the rename can replace a
-    // read-only destination, which `File::create` refuses to do. The guard is declared
-    // before `output` so it outlives the handle and can unlink it on every error path.
-    let tmp_path = temp_sibling(destination);
-    let mut temp_cleanup = TempCleanup::new(tmp_path.clone());
-    let mut output = fs::File::create(&tmp_path).map_err(|err| {
-        io_error(
-            Some(destination.to_path_buf()),
-            format!("cannot create destination: {err}"),
-            true,
-        )
-    })?;
+    let source_len = input.metadata().map(|meta| meta.len()).unwrap_or(u64::MAX);
+
+    // Resume: continue where an interrupted run stopped, but only when the destination is
+    // absent. A finished destination means any partial beside it is stale, and resuming
+    // onto a stale prefix would silently splice two different byte sequences together.
+    let partial_path = partial_sibling(destination);
+    let mut resume_offset = 0_u64;
+    if resume && !destination.exists() {
+        if let Ok(meta) = fs::metadata(&partial_path) {
+            let staged = meta.len();
+            if staged > 0 && staged < source_len {
+                resume_offset = staged;
+            }
+        }
+    }
+    let resuming = resume_offset > 0;
+
+    // Write to a sibling and rename into place: a crash or a full disk must never leave a
+    // half-written destination behind, and the rename can replace a read-only destination,
+    // which `File::create` refuses to do.
+    //
+    // In resume mode the target is the deterministic partial path and it is deliberately
+    // NOT cleaned up on failure - that partial file is the point of a resume, so the next
+    // run continues from it. Other modes keep the transient, uniquely-named temp file and
+    // the guard that unlinks it on every error path.
+    let write_path = if resume {
+        partial_path.clone()
+    } else {
+        temp_sibling(destination)
+    };
+    let mut temp_cleanup = (!resume).then(|| TempCleanup::new(write_path.clone()));
+    let mut output = if resuming {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .open(&write_path)
+            .map_err(|err| {
+                io_error(
+                    Some(destination.to_path_buf()),
+                    format!("cannot open partial file for resume: {err}"),
+                    true,
+                )
+            })?;
+        file.seek(SeekFrom::Start(resume_offset)).map_err(|err| {
+            io_error(
+                Some(destination.to_path_buf()),
+                format!("cannot seek partial file for resume: {err}"),
+                true,
+            )
+        })?;
+        file
+    } else {
+        fs::File::create(&write_path).map_err(|err| {
+            io_error(
+                Some(destination.to_path_buf()),
+                format!("cannot create destination: {err}"),
+                true,
+            )
+        })?
+    };
+
+    if resuming {
+        input.seek(SeekFrom::Start(resume_offset)).map_err(|err| {
+            io_error(
+                Some(source.to_path_buf()),
+                format!("cannot seek source for resume: {err}"),
+                true,
+            )
+        })?;
+    }
+
     // Reuse the caller's buffer across files and size it to the smaller of the
     // configured buffer and this file: a 4 KiB file must not pay a 32 MiB zero-fill,
     // and a large file must not re-allocate one for every file in the tree.
-    let source_len = input.metadata().map(|meta| meta.len()).unwrap_or(u64::MAX);
     let wanted = copy_buffer_size(buffer_size_bytes, source_len);
     if buffer.len() < wanted {
         buffer.resize(wanted, 0_u8);
     }
     let buffer = buffer.as_mut_slice();
     let mut bytes = 0_u64;
-    let mut hasher = hash_source.then(blake3::Hasher::new);
+    // A resumed file is missing its prefix, so hashing only the tail would describe a
+    // different byte sequence than the source. Report no streamed hash and let
+    // verification fall back to a full pair comparison.
+    let mut hasher = (hash_source && !resuming).then(blake3::Hasher::new);
 
     loop {
         if control.is_cancelled() {
@@ -1645,15 +1718,17 @@ where
 
     drop(output);
     drop(input);
-    apply_metadata_policy(source, &tmp_path, metadata_policy)?;
-    replace_file(&tmp_path, destination).map_err(|err| {
+    apply_metadata_policy(source, &write_path, metadata_policy)?;
+    replace_file(&write_path, destination).map_err(|err| {
         io_error(
             Some(destination.to_path_buf()),
             format!("cannot publish destination: {err}"),
             true,
         )
     })?;
-    temp_cleanup.disarm();
+    if let Some(cleanup) = temp_cleanup.as_mut() {
+        cleanup.disarm();
+    }
 
     Ok(CopyOutcome {
         bytes,
@@ -1949,23 +2024,103 @@ mod tests {
     }
 
     #[test]
-    fn resume_mode_is_refused_instead_of_silently_copying() {
+    fn resume_continues_from_a_partial_instead_of_restarting() {
         let tmp = tempfile::tempdir().unwrap();
         let source = tmp.path().join("src.bin");
         let destination = tmp.path().join("dst.bin");
-        fs::write(&source, b"content").unwrap();
+        let content: Vec<u8> = (0..8192u32).map(|i| (i % 251) as u8).collect();
+        fs::write(&source, &content).unwrap();
+
+        // A previous run staged the first 3000 bytes and was interrupted.
+        let partial = tmp.path().join(".dst.bin.tallow-partial");
+        fs::write(&partial, &content[..3000]).unwrap();
 
         let mut job = CopyJob::copy(&source, &destination);
         job.mode = CopyMode::Resume;
+        let plan = plan(job).unwrap();
+        let report = execute(&plan);
 
-        // Previously this planned and executed a full copy, so a request to resume a
-        // partial transfer silently re-transferred everything.
-        let error = plan(job).expect_err("Resume must be refused, not silently copied");
-        assert!(
-            matches!(error.category, CopyErrorCategory::Unsupported),
-            "expected Unsupported, got {error:?}"
+        assert_eq!(report.copied_files, 1, "errors: {:?}", report.errors);
+        assert_eq!(fs::read(&destination).unwrap(), content, "resumed file must be byte-exact");
+        assert_eq!(
+            report.bytes_copied,
+            content.len() as u64 - 3000,
+            "only the missing tail should have been transferred"
         );
-        assert!(!destination.exists());
+        assert!(!partial.exists(), "the partial is consumed by the rename");
+    }
+
+    #[test]
+    fn an_interrupted_resume_keeps_a_partial_that_the_next_run_finishes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("src.bin");
+        let destination = tmp.path().join("dst.bin");
+        let content = vec![7_u8; 4 * 1024 * 1024];
+        fs::write(&source, &content).unwrap();
+
+        // Cancel after the first chunk, i.e. mid-file, like a crash or a ^C would.
+        let mut job = CopyJob::copy(&source, &destination);
+        job.mode = CopyMode::Resume;
+        job.buffer_size_bytes = 64 * 1024;
+        let interrupted_plan = plan(job).unwrap();
+        let control = CopyControl::new();
+        let written = std::cell::Cell::new(0_u64);
+        let report = execute_with_control(&interrupted_plan, &control, |event| {
+            if matches!(event.kind, CopyProgressKind::BytesCopied) {
+                written.set(written.get() + event.bytes_done);
+                if written.get() >= 64 * 1024 {
+                    control.cancel();
+                }
+            }
+        });
+        assert_eq!(report.copied_files, 0, "the first run must be interrupted");
+        assert!(!destination.exists(), "an interrupted run leaves no destination");
+
+        let partial = tmp.path().join(".dst.bin.tallow-partial");
+        let staged = fs::metadata(&partial).map(|meta| meta.len()).unwrap_or(0);
+        assert!(
+            staged > 0 && staged < content.len() as u64,
+            "a resumable partial must survive the interruption, got {staged} bytes"
+        );
+
+        // The next run picks it up and finishes the file.
+        let mut job = CopyJob::copy(&source, &destination);
+        job.mode = CopyMode::Resume;
+        let resume_plan = plan(job).unwrap();
+        let report = execute(&resume_plan);
+
+        assert_eq!(report.copied_files, 1, "errors: {:?}", report.errors);
+        assert_eq!(fs::read(&destination).unwrap(), content, "resumed content must match");
+        assert_eq!(
+            report.bytes_copied,
+            content.len() as u64 - staged,
+            "the second run should transfer only what was missing"
+        );
+    }
+
+    #[test]
+    fn a_stale_partial_is_ignored_when_the_destination_exists() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("src.bin");
+        let destination = tmp.path().join("dst.bin");
+        let content = vec![9_u8; 8192];
+        fs::write(&source, &content).unwrap();
+        fs::write(&destination, b"old content").unwrap();
+        let partial = tmp.path().join(".dst.bin.tallow-partial");
+        fs::write(&partial, &content[..1000]).unwrap();
+
+        let mut job = CopyJob::copy(&source, &destination);
+        job.mode = CopyMode::Resume;
+        let plan = plan(job).unwrap();
+        let report = execute(&plan);
+
+        assert_eq!(report.copied_files, 1, "errors: {:?}", report.errors);
+        assert_eq!(fs::read(&destination).unwrap(), content);
+        assert_eq!(
+            report.bytes_copied,
+            content.len() as u64,
+            "a stale partial must not be spliced onto the destination"
+        );
     }
 
     #[test]
