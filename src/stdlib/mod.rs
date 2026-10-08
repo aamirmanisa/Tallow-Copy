@@ -12,7 +12,6 @@ pub mod browser;
 pub mod algos;
 pub mod compress;
 pub mod copy;
-pub mod copy_engine;
 pub mod crypto;
 #[cfg(feature = "stealth-http")]
 pub mod stealth_http;

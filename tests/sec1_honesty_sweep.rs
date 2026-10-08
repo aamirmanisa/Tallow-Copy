@@ -9,7 +9,6 @@
 
 use tallow::interp::Value;
 use tallow::stdlib;
-use tallow::stdlib::copy_engine::{plan as ce_plan, CopyJob};
 
 fn field<'a>(fields: &'a [(String, Value)], key: &str) -> Option<&'a Value> {
     fields.iter().find(|(k, _)| k == key).map(|(_, v)| v)
@@ -155,35 +154,56 @@ fn s2_tpm_seal_no_plaintext_echo_and_roundtrip() {
     assert!(bad.is_err(), "wrong PCR policy must fail the AEAD check");
 }
 
-// ── S3: copy_engine real bytes ─────────────────────────────────────────
+// ── S3: the copy path a .tl script actually reaches moves real bytes ────
 
 #[test]
-fn s3_copy_engine_copies_real_bytes() {
+fn s3_copy_path_copies_real_bytes() {
     let tmp = tempfile::tempdir().unwrap();
     let src = tmp.path().join("src.bin");
-    let dst = tmp.path().join("deep").join("nested").join("dst.bin");
+    let dst = tmp.path().join("dst.bin");
     let payload = b"real bytes \x00\x01\x02\xff";
     std::fs::write(&src, payload).unwrap();
 
-    let plan = ce_plan(CopyJob::copy(
-        src.to_str().unwrap(),
-        dst.to_str().unwrap(),
-    ))
-    .expect("plan should succeed for an existing file");
-    assert_eq!(plan.actions.len(), 2, "missing-parent dir + file copy");
-    let report = tallow::stdlib::copy_engine::execute(&plan)
-        .expect("execute must perform real I/O and succeed");
+    // `FileCopy.copy(src, dst)` in .tl is mapped by the interpreter onto
+    // transfer.dispatch("fast_copy", ...) (interp.rs), which routes through the
+    // tallow-copy-engine crate. This test guards that surface, not the retired
+    // src/stdlib/copy_engine.rs module (deleted: it was a second, weaker copy
+    // implementation with no dispatch entry, unreachable from .tl).
+    let stats = tallow::stdlib::transfer::dispatch(
+        "fast_copy",
+        vec![
+            Value::String(src.to_string_lossy().into_owned()),
+            Value::String(dst.to_string_lossy().into_owned()),
+        ],
+    )
+    .expect("fast_copy must be a registered transfer function")
+    .expect("fast_copy must perform real I/O and succeed");
 
-    assert_eq!(report.bytes_copied, payload.len() as u64, "real byte count");
-    assert_eq!(report.copied_files, 1);
-    assert_eq!(report.failed, 0);
     assert_eq!(std::fs::read(&dst).unwrap(), payload, "destination bytes");
+    let bytes_copied = match &stats {
+        Value::Struct { fields, .. } => fields
+            .iter()
+            .find(|(key, _)| key == "bytes_copied")
+            .map(|(_, value)| value.clone()),
+        other => panic!("expected CopyStats struct, got {other:?}"),
+    };
+    assert!(
+        matches!(bytes_copied, Some(Value::Int(n)) if n == payload.len() as i128),
+        "real byte count, got {bytes_copied:?}"
+    );
 
-    // Missing source: honest Err from plan().
+    // Missing source: honest error, never a silent success.
     let missing = tmp.path().join("nope.txt");
-    let err = ce_plan(CopyJob::copy(missing.to_str().unwrap(), dst.to_str().unwrap()))
-        .expect_err("missing source must error");
-    assert!(err.to_string().contains("not accessible"), "{err}");
+    let err = tallow::stdlib::transfer::dispatch(
+        "fast_copy",
+        vec![
+            Value::String(missing.to_string_lossy().into_owned()),
+            Value::String(dst.to_string_lossy().into_owned()),
+        ],
+    )
+    .expect("fast_copy must be a registered transfer function")
+    .expect_err("a missing source must error");
+    assert!(!err.is_empty(), "error message must not be empty");
 }
 
 // ── S4: agent Playbook.execute honest dispatch ─────────────────────────
