@@ -324,6 +324,25 @@ fn delta_scan(args: &[Value]) -> StdlibResult {
     Ok(Value::Array(entries))
 }
 
+/// BLAKE3 of a file, streamed in 1 MiB blocks. Reading the whole file into memory
+/// (or skipping the hash entirely for files over a size threshold) meant large files
+/// were either an OOM risk or silently never content-compared.
+fn hash_path_streaming(path: &Path) -> Result<String, String> {
+    let mut file = std::fs::File::open(path)
+        .map_err(|e| format!("transfer.delta_scan: open '{}': {}", path.display(), e))?;
+    let mut hasher = blake3::Hasher::new();
+    let mut buffer = vec![0_u8; 1024 * 1024];
+    loop {
+        let read = std::io::Read::read(&mut file, &mut buffer)
+            .map_err(|e| format!("transfer.delta_scan: read '{}': {}", path.display(), e))?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(hasher.finalize().to_hex().to_string())
+}
+
 fn scan_dir_recursive(dir: &Path, entries: &mut Vec<Value>) -> Result<(), String> {
     let read_dir = std::fs::read_dir(dir)
         .map_err(|e| format!("transfer.delta_scan: cannot read '{}': {}", dir.display(), e))?;
@@ -337,13 +356,7 @@ fn scan_dir_recursive(dir: &Path, entries: &mut Vec<Value>) -> Result<(), String
             scan_dir_recursive(&path, entries)?;
         } else if metadata.is_file() {
             let size = metadata.len();
-            let hash = if size > 1_073_741_824 {
-                "lazy".to_string()
-            } else {
-                let data = std::fs::read(&path)
-                    .map_err(|e| format!("transfer.delta_scan: read error: {}", e))?;
-                blake3::hash(&data).to_hex().to_string()
-            };
+            let hash = hash_path_streaming(&path)?;
             let modified_epoch = metadata.modified().ok()
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|d| d.as_secs()).unwrap_or(0);
@@ -3797,14 +3810,12 @@ fn twoway_scan_dir(root: &std::path::Path) -> Result<Vec<ScannedFile>, String> {
                 .map(|d| d.as_secs() as i64)
                 .unwrap_or(0);
 
-            // Only hash files ≤ 1 GiB inline; larger files use mtime+size as proxy
-            let blake3_hash = if size <= 1_073_741_824 {
-                let data = std::fs::read(abs_path)
-                    .map_err(|e| format!("twoway_scan: read '{}': {}", abs_path.display(), e))?;
-                blake3::hash(&data).to_hex().to_string()
-            } else {
-                format!("large:{size}:{mtime}")
-            };
+            // Every file is hashed from a stream. Reading files whole into memory in a
+            // rayon-parallel walk risked multiple GiB of RAM at once, and the old
+            // "large:{size}:{mtime}" proxy meant a content change that preserved size and
+            // mtime was indistinguishable from no change at all.
+            let blake3_hash = hash_path_streaming(abs_path)
+                .map_err(|e| format!("twoway_scan: {e}"))?;
 
             let rel_path = abs_path
                 .strip_prefix(root)
@@ -5047,6 +5058,21 @@ mod tests {
     #[test] fn test_delta_scan_temp_dir() {
         let d = TempDir::new().unwrap(); wtf(&d, "a.txt", "a"); wtf(&d, "b.txt", "b"); wtf(&d, "sub/c.txt", "c");
         if let Value::Array(e) = delta_scan(&[Value::String(d.path().to_string_lossy().to_string())]).unwrap() { assert_eq!(e.len(), 3); }
+    }
+    #[test] fn test_delta_scan_hashes_content_instead_of_skipping_large_files() {
+        // The old code returned the literal "lazy" instead of a hash for any file over
+        // 1 GiB, so large files were never content-compared. Hashing is now streamed, so
+        // every entry must carry the real BLAKE3 of the file's contents.
+        let d = TempDir::new().unwrap();
+        wtf(&d, "big.bin", "some content");
+        if let Value::Array(entries) = delta_scan(&[Value::String(d.path().to_string_lossy().to_string())]).unwrap() {
+            let entry = entries.iter().find(|value| matches!(value, Value::Struct { fields, .. } if fields.iter().any(|(key, val)| key == "path" && val.as_string().ends_with("big.bin")))).expect("entry for big.bin");
+            if let Value::Struct { fields, .. } = entry {
+                let hash = fields.iter().find(|(key, _)| key == "hash").map(|(_, value)| value.as_string()).unwrap();
+                assert_ne!(hash, "lazy", "files must never be skipped by size");
+                assert_eq!(hash, blake3::hash(b"some content").to_hex().to_string());
+            }
+        }
     }
     #[test] fn test_delta_diff_added() {
         let r = delta_diff(&[Value::Array(vec![]), Value::Array(vec![Value::Struct { name: "FileEntry".into(), fields: vec![("path".into(), Value::String("n.txt".into())), ("size".into(), Value::Int(1)), ("hash".into(), Value::String("h".into())), ("modified_epoch".into(), Value::Int(0))] }])]).unwrap();

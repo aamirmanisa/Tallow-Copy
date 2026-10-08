@@ -90,6 +90,30 @@ fn temp_sibling(dst: &Path) -> PathBuf {
     }
 }
 
+/// Removes a partially written temporary file unless the copy published it, so a
+/// failed or cancelled copy never leaves a stray `.tallow-tmp` sibling behind.
+struct TempCleanup {
+    path: Option<PathBuf>,
+}
+
+impl TempCleanup {
+    fn new(path: PathBuf) -> Self {
+        Self { path: Some(path) }
+    }
+
+    fn disarm(&mut self) {
+        self.path = None;
+    }
+}
+
+impl Drop for TempCleanup {
+    fn drop(&mut self) {
+        if let Some(path) = self.path.take() {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
 /// Move `tmp` onto `dst`, replacing whatever is there.
 fn replace_file(tmp: &Path, dst: &Path) -> std::io::Result<()> {
     if let Err(e) = fs::rename(tmp, dst) {
@@ -1518,7 +1542,13 @@ where
             true,
         )
     })?;
-    let mut output = fs::File::create(destination).map_err(|err| {
+    // Write to a temporary sibling and rename into place. A crash or a full disk must
+    // never leave a half-written destination behind, and the rename can replace a
+    // read-only destination, which `File::create` refuses to do. The guard is declared
+    // before `output` so it outlives the handle and can unlink it on every error path.
+    let tmp_path = temp_sibling(destination);
+    let mut temp_cleanup = TempCleanup::new(tmp_path.clone());
+    let mut output = fs::File::create(&tmp_path).map_err(|err| {
         io_error(
             Some(destination.to_path_buf()),
             format!("cannot create destination: {err}"),
@@ -1574,7 +1604,15 @@ where
 
     drop(output);
     drop(input);
-    apply_metadata_policy(source, destination, metadata_policy)?;
+    apply_metadata_policy(source, &tmp_path, metadata_policy)?;
+    replace_file(&tmp_path, destination).map_err(|err| {
+        io_error(
+            Some(destination.to_path_buf()),
+            format!("cannot publish destination: {err}"),
+            true,
+        )
+    })?;
+    temp_cleanup.disarm();
 
     Ok(CopyOutcome {
         bytes,
@@ -1867,6 +1905,46 @@ mod tests {
             "expected a VerifyMismatch, got {:?}",
             mismatch.errors
         );
+    }
+
+    #[test]
+    fn copy_replaces_a_read_only_destination() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("src.bin");
+        let destination = tmp.path().join("dst.bin");
+        fs::write(&source, b"new content").unwrap();
+        fs::write(&destination, b"old").unwrap();
+        let mut permissions = fs::metadata(&destination).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&destination, permissions).unwrap();
+
+        let plan = plan(CopyJob::copy(&source, &destination)).unwrap();
+        let report = execute(&plan);
+
+        // Before the temp+rename change this failed: File::create on a read-only
+        // destination returns EACCES.
+        assert_eq!(report.copied_files, 1, "errors: {:?}", report.errors);
+        assert_eq!(fs::read(&destination).unwrap(), b"new content");
+    }
+
+    #[test]
+    fn copy_leaves_no_temporary_files_behind() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("src.bin");
+        let destination = tmp.path().join("dst.bin");
+        fs::write(&source, vec![3_u8; 4096]).unwrap();
+
+        let plan = plan(CopyJob::copy(&source, &destination)).unwrap();
+        let report = execute(&plan);
+        assert_eq!(report.copied_files, 1, "errors: {:?}", report.errors);
+
+        let leftovers: Vec<String> = fs::read_dir(tmp.path())
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains("tallow-tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "stray temp files: {leftovers:?}");
     }
 
     #[test]
