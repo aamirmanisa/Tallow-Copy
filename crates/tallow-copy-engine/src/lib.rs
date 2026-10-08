@@ -307,7 +307,8 @@ impl CopyMode {
     ///              the desktop app's Sync mode (DeletePolicy::Never) expects.
     /// - `Verify` — plan verify actions against files that already exist instead of copying.
     /// - `DryRun` — plan only, no I/O in `execute` (also settable via `CopyJob::dry_run`).
-    /// - `Resume` — NOT IMPLEMENTED: `plan` refuses it rather than silently copying.
+    /// - `Resume` — continue each interrupted file from its deterministic partial sibling
+    ///              (".<name>.tallow-partial"); only the missing tail is transferred.
     pub fn description(&self) -> &'static str {
         match self {
             CopyMode::Copy => "copy files, honouring the skip/verify/metadata policies",
