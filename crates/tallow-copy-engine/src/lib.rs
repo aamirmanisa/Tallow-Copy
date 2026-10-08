@@ -555,6 +555,14 @@ where
     let mut report = CopyReport::default();
     let mut files_done = 0_u64;
     let mut aggregate_bytes_done = 0_u64;
+    // One buffer for the whole job, sized per file on first use. Allocating a fresh
+    // zero-filled buffer per file cost up to buffer_size/file_size of pure memset on
+    // trees of small files (a 4 KiB file behind a 32 MiB buffer: 8192x).
+    let mut reuse_buffer: Vec<u8> = Vec::new();
+    let verify_enabled = matches!(
+        plan.job.verify,
+        VerifyPolicy::FullHash | VerifyPolicy::ReadAfterWrite
+    );
 
     for action in &plan.actions {
         if control.is_cancelled() {
@@ -619,13 +627,16 @@ where
                     plan.total_files,
                     plan.job.buffer_size_bytes,
                     &plan.job.metadata,
+                    verify_enabled,
+                    &mut reuse_buffer,
                     &mut |event| {
                         let bytes_done = aggregate_bytes_done.saturating_add(event.bytes_done);
                         progress(with_aggregate(event, bytes_done, plan.total_bytes));
                     },
                     control,
                 ) {
-                    Ok(bytes) => {
+                    Ok(outcome) => {
+                        let bytes = outcome.bytes;
                         report.worker_threads_used = report.worker_threads_used.max(1);
                         report.copied_files += 1;
                         report.bytes_copied += bytes;
@@ -643,11 +654,15 @@ where
                             aggregate_bytes_done,
                             plan.total_bytes,
                         ));
-                        if matches!(
-                            plan.job.verify,
-                            VerifyPolicy::FullHash | VerifyPolicy::ReadAfterWrite
-                        ) {
-                            verify_pair(source, &action.destination, &mut report);
+                        if verify_enabled {
+                            // The source was hashed during the copy itself, so verification
+                            // only has to read the destination back.
+                            verify_from_source_hash(
+                                source,
+                                &action.destination,
+                                outcome.source_hash.as_deref(),
+                                &mut report,
+                            );
                         }
                     }
                     Err(err) => {
@@ -785,12 +800,9 @@ fn should_parallel_copy(plan: &CopyPlan, dry_run: bool) -> bool {
     if dry_run || plan.job.threads <= 1 {
         return false;
     }
-    if matches!(
-        plan.job.verify,
-        VerifyPolicy::FullHash | VerifyPolicy::ReadAfterWrite
-    ) {
-        return false;
-    }
+    // Verification no longer forces the serial path: the source is hashed during the
+    // copy and the read-back happens in the collector, so verify-mode jobs get the
+    // same worker pool as unverified ones.
     plan.actions
         .iter()
         .filter(|action| matches!(action.kind, CopyActionKind::Copy))
@@ -988,7 +1000,7 @@ enum WorkerMessage {
     Progress(CopyProgressEvent),
     Finished {
         action: CopyAction,
-        result: Result<u64, CopyError>,
+        result: Result<CopyOutcome, CopyError>,
     },
 }
 
@@ -1031,7 +1043,13 @@ fn execute_copy_actions_in_parallel<F>(
         let buffer_size_bytes = plan.job.buffer_size_bytes;
         let metadata_policy = plan.job.metadata.clone();
         let control = control.clone();
+        let verify_enabled = matches!(
+            plan.job.verify,
+            VerifyPolicy::FullHash | VerifyPolicy::ReadAfterWrite
+        );
         handles.push(thread::spawn(move || {
+            // One buffer per worker thread, reused across every file it copies.
+            let mut reuse_buffer: Vec<u8> = Vec::new();
             loop {
                 if control.is_cancelled() {
                     break;
@@ -1075,6 +1093,8 @@ fn execute_copy_actions_in_parallel<F>(
                     total_files,
                     buffer_size_bytes,
                     &metadata_policy,
+                    verify_enabled,
+                    &mut reuse_buffer,
                     &mut |event| {
                         let _ = sender.send(WorkerMessage::Progress(event));
                     },
@@ -1114,11 +1134,25 @@ fn execute_copy_actions_in_parallel<F>(
                 progress(event);
             }
             WorkerMessage::Finished { action, result } => match result {
-                Ok(bytes) => {
+                Ok(outcome) => {
+                    let bytes = outcome.bytes;
                     active_copy_bytes.remove(&action.destination);
                     report.copied_files += 1;
                     report.bytes_copied += bytes;
                     *aggregate_bytes_done = (*aggregate_bytes_done).saturating_add(bytes);
+                    if matches!(
+                        plan.job.verify,
+                        VerifyPolicy::FullHash | VerifyPolicy::ReadAfterWrite
+                    ) {
+                        if let Some(source) = action.source.as_deref() {
+                            verify_from_source_hash(
+                                source,
+                                &action.destination,
+                                outcome.source_hash.as_deref(),
+                                &mut *report,
+                            );
+                        }
+                    }
                     *files_done += 1;
                     let active_bytes = active_copy_bytes.values().copied().sum::<u64>();
                     progress(with_aggregate(
@@ -1430,6 +1464,23 @@ fn modified_seconds(metadata: &fs::Metadata) -> Option<u64> {
         .map(|duration| duration.as_secs())
 }
 
+/// Buffer size for copying a file of `source_len` bytes: never below the minimum,
+/// never above the configured size, and never larger than the file itself, so a
+/// small file cannot be charged a large zero-fill.
+fn copy_buffer_size(requested: usize, source_len: u64) -> usize {
+    let floor = MIN_BUFFER_SIZE_BYTES as u64;
+    let ceiling = requested.max(MIN_BUFFER_SIZE_BYTES) as u64;
+    ceiling.min(source_len.max(floor)) as usize
+}
+
+/// Result of copying one file: the bytes moved, plus the source's BLAKE3 hash when
+/// the caller asked for it. The hash is computed in the same pass as the copy, so
+/// verification never has to read the source a second time.
+struct CopyOutcome {
+    bytes: u64,
+    source_hash: Option<String>,
+}
+
 fn copy_file_bounded_with_progress<F>(
     source: &Path,
     destination: &Path,
@@ -1438,9 +1489,11 @@ fn copy_file_bounded_with_progress<F>(
     files_total: u64,
     buffer_size_bytes: usize,
     metadata_policy: &MetadataPolicy,
+    hash_source: bool,
+    buffer: &mut Vec<u8>,
     progress: &mut F,
     control: &CopyControl,
-) -> Result<u64, CopyError>
+) -> Result<CopyOutcome, CopyError>
 where
     F: FnMut(CopyProgressEvent),
 {
@@ -1472,14 +1525,23 @@ where
             true,
         )
     })?;
-    let mut buffer = vec![0_u8; buffer_size_bytes.max(MIN_BUFFER_SIZE_BYTES)];
+    // Reuse the caller's buffer across files and size it to the smaller of the
+    // configured buffer and this file: a 4 KiB file must not pay a 32 MiB zero-fill,
+    // and a large file must not re-allocate one for every file in the tree.
+    let source_len = input.metadata().map(|meta| meta.len()).unwrap_or(u64::MAX);
+    let wanted = copy_buffer_size(buffer_size_bytes, source_len);
+    if buffer.len() < wanted {
+        buffer.resize(wanted, 0_u8);
+    }
+    let buffer = buffer.as_mut_slice();
     let mut bytes = 0_u64;
+    let mut hasher = hash_source.then(blake3::Hasher::new);
 
     loop {
         if control.is_cancelled() {
             return Err(cancelled_error(Some(destination.to_path_buf())));
         }
-        let read = input.read(&mut buffer).map_err(|err| {
+        let read = input.read(buffer).map_err(|err| {
             io_error(
                 Some(source.to_path_buf()),
                 format!("read failed: {err}"),
@@ -1488,6 +1550,9 @@ where
         })?;
         if read == 0 {
             break;
+        }
+        if let Some(active_hasher) = hasher.as_mut() {
+            active_hasher.update(&buffer[..read]);
         }
         output.write_all(&buffer[..read]).map_err(|err| {
             io_error(
@@ -1511,7 +1576,36 @@ where
     drop(input);
     apply_metadata_policy(source, destination, metadata_policy)?;
 
-    Ok(bytes)
+    Ok(CopyOutcome {
+        bytes,
+        source_hash: hasher.map(|active_hasher| active_hasher.finalize().to_hex().to_string()),
+    })
+}
+
+/// Verify a destination against the source hash produced while copying it.
+/// Falls back to a full pair comparison when no streamed hash is available.
+fn verify_from_source_hash(
+    source: &Path,
+    destination: &Path,
+    source_hash: Option<&str>,
+    report: &mut CopyReport,
+) {
+    let Some(expected) = source_hash else {
+        verify_pair(source, destination, report);
+        return;
+    };
+
+    match hash_file(destination) {
+        Ok(actual) if actual == expected => report.verified_files += 1,
+        Ok(actual) => report.errors.push(CopyError {
+            category: CopyErrorCategory::VerifyMismatch,
+            path: Some(destination.to_path_buf()),
+            message: format!("destination hash mismatch: expected {expected}, got {actual}"),
+            retryable: true,
+            recommended_action: "retry_copy".to_string(),
+        }),
+        Err(err) => report.errors.push(err),
+    }
 }
 
 fn apply_metadata_policy(
@@ -1729,5 +1823,79 @@ mod tests {
             "expected multiple copy workers, got {}",
             report.worker_threads_used
         );
+    }
+
+    #[test]
+    fn copy_buffer_is_capped_by_file_size() {
+        // A 4 KiB file behind a 32 MiB job buffer must not allocate 32 MiB.
+        assert_eq!(copy_buffer_size(32 * 1024 * 1024, 4096), 4096);
+        assert_eq!(copy_buffer_size(32 * 1024 * 1024, 0), MIN_BUFFER_SIZE_BYTES);
+        assert_eq!(copy_buffer_size(8, 1024), MIN_BUFFER_SIZE_BYTES);
+        assert_eq!(copy_buffer_size(1024 * 1024, u64::MAX), 1024 * 1024);
+    }
+
+    #[test]
+    fn verification_does_not_need_the_source_once_it_is_hashed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("src.bin");
+        let destination = tmp.path().join("dst.bin");
+        fs::write(&source, vec![7_u8; 8192]).unwrap();
+        let expected = hash_file(&source).unwrap();
+
+        let mut job = CopyJob::copy(&source, &destination);
+        job.verify = VerifyPolicy::FullHash;
+        let plan = plan(job).unwrap();
+        let report = execute(&plan);
+        assert_eq!(report.verified_files, 1, "expected the copy to be verified");
+
+        // The hash produced during the copy is enough. If verification re-read the
+        // source, this would fail: the source no longer exists.
+        fs::remove_file(&source).unwrap();
+        let mut report = CopyReport::default();
+        verify_from_source_hash(&source, &destination, Some(&expected), &mut report);
+        assert_eq!(report.verified_files, 1);
+        assert!(report.errors.is_empty(), "got {:?}", report.errors);
+
+        // A wrong hash must still be caught.
+        let mut mismatch = CopyReport::default();
+        verify_from_source_hash(&source, &destination, Some("00"), &mut mismatch);
+        assert!(
+            matches!(
+                mismatch.errors.first().map(|error| &error.category),
+                Some(CopyErrorCategory::VerifyMismatch)
+            ),
+            "expected a VerifyMismatch, got {:?}",
+            mismatch.errors
+        );
+    }
+
+    #[test]
+    fn verification_and_threads_are_no_longer_mutually_exclusive() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source_root = tmp.path().join("src");
+        let destination_root = tmp.path().join("dst");
+        fs::create_dir_all(&source_root).unwrap();
+        for index in 0..4 {
+            fs::write(
+                source_root.join(format!("file-{index}.bin")),
+                vec![index; 8192],
+            )
+            .unwrap();
+        }
+
+        let mut job = CopyJob::copy(&source_root, &destination_root);
+        job.threads = 2;
+        job.verify = VerifyPolicy::FullHash;
+        let plan = plan(job).unwrap();
+        let report = execute(&plan);
+
+        assert_eq!(report.copied_files, 4);
+        assert_eq!(report.verified_files, 4);
+        assert!(
+            report.worker_threads_used >= 2,
+            "verify mode should still use the worker pool, got {}",
+            report.worker_threads_used
+        );
+        assert!(report.errors.is_empty(), "got {:?}", report.errors);
     }
 }
