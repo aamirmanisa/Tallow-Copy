@@ -86,18 +86,23 @@ cargo test --offline
 
 - Arbitrary Tallow script execution is intentionally not enabled yet.
 - History and review data are in-memory only.
-- Pause/resume checkpointing, Direct I/O (Linux-verified), Windows security descriptors and IOCP (present, unverified),
-  sampled hash verification, and manifest resume are not exposed in the
-  production UI until the native engine implements them.
+- Direct I/O (Linux-verified) and Windows security descriptors and IOCP (present, unverified) are
+  not exposed; both are Windows-only or declined on this platform.
 - Speed claims against Robocopy, FastCopy, or other tools require the benchmark
   harness from the native engine plan. The UI should not make raw throughput
   claims until that data exists.
+- What the UI does expose, since the 2026-10-09 parity work: resume for plain copies, a fail-fast error
+  policy, sampled and full-hash verification, `manifest` verification with a manifest path, the engine's
+  bundling advice, a read-only Verify action, and history persisted beside the logs. Tallow script
+  execution remains deliberately unavailable.
 
 ## Verification Notes
 
-Playwright browsers are cached under `E:\Nixe\tmp\ms-playwright` by default via
-`playwright.config.ts` and `scripts/run-visual-tests.mjs`. If the cache is
-missing, run:
+`scripts/playwright-browsers.mjs` resolves the browser install for `playwright.config.ts` and
+`scripts/run-visual-tests.mjs` by looking for a runnable binary - the vendored `tmp/ms-playwright`
+first, then `~/.cache/ms-playwright` - and leaves `PLAYWRIGHT_BROWSERS_PATH` unset if neither can
+launch, so Playwright reports its own missing-browser error. A bare `npm run test:visual` works; an
+explicit `PLAYWRIGHT_BROWSERS_PATH` is never overridden. If no browser is installed, run:
 
 ```sh
 cd apps/tallow-copy
