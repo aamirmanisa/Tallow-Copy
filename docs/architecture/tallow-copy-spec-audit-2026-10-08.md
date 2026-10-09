@@ -235,10 +235,32 @@ with direct tree copies would change what lands on the NAS (a tar to extract rat
 the convention that lets DSM File Station extract directly), which is a data-layout decision for
 the owner, not a refactor. The inspection half is the half that was safe to take.
 
-**Stage 3 — collapse the CLI onto the same engine.**
-Only after the engine can express what `delta-sync` needs (an incremental/two-way capability the
-engine currently lacks). Until then the CLI keeps its own planner and the architecture doc must
-say so (F1). Doing this in the other order would regress `delta-sync`.
+**Stage 3 — collapse the CLI onto the same engine. — SCOPED 2026-10-08, NOT STARTED.**
+Doing this needs three things the engine does not have, and the order matters because reversing it
+regresses `delta-sync`:
+
+1. **A two-way reconciliation capability.** `delta_scan` / `twoway_scan` / `twoway_compute_plan`
+   in `src/stdlib/transfer.rs` compute added/removed/modified sets on BOTH sides and can apply a
+   delta; the engine's `Mirror` only deletes destination entries that are missing from the source,
+   which is strictly one-directional. The engine must be able to express "changed over there" before
+   the CLI can depend on it.
+2. **Block-level delta, or an explicit decision not to move it.** `transfer.rs` carries block delta
+   via the `fast_rsync` path. The measured position is that block delta is a NETWORK optimisation
+   and is ~100x slower than a plain copy for a local destination, so the honest options are to
+   implement it behind a path-class gate or to leave it in `transfer.rs` and say why - not to
+   silently drop it when the CLI is repointed.
+3. **Flag mapping with no silent losses.** `delta-sync`'s `--block-level`, `--threads`, deletion
+   policy and `--quiet` must map onto engine policies one-for-one; any flag with no engine
+   equivalent has to refuse loudly rather than be ignored, which is the same rule that caught
+   `--vss` and `MetadataPolicy::Security`.
+
+**The duplication that actually hurt is narrower than "move delta-sync".** The costly defect (the
+>1 GiB lazy-hash skip that existed in BOTH the engine and `transfer.rs`) came from duplicated
+SKIP/VERIFY SEMANTICS, not from the two-way planner itself. The cheapest safe slice is therefore to
+have `transfer.rs`'s scan delegate its skip/verify decisions to the engine's policy code, leaving
+the two-way planner where it is - removing the duplicated semantics without relocating a
+reconciler. Do that first, measure nothing regressed, and only then decide whether the planner
+itself should move.
 
 **Stage 4 — `.tl` as the benchmark harness.**
 A `.tl` harness driving the engine (with `process.exec` now correctly argv-spreading after this
