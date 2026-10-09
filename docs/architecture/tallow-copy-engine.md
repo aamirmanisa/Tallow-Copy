@@ -103,6 +103,23 @@ The later optimization phases replace the simple copy executor with streaming
 copy, restart journals, metadata fidelity, sparse handling, and adaptive I/O
 backends without changing the top-level contract.
 
+### Stream count comes from the path class, not from the core count (verified 2026-10-08)
+
+`recommended_threads(source, destination)` returns what the measurements support, and the `.tl`
+binding uses it when a script passes `threads = 0` (its default):
+
+| Path class | Streams | Evidence |
+| --- | --- | --- |
+| Same volume | 1 | The kernel clones (`FICLONE`) or copies the range; extra workers only contend. |
+| SMB/CIFS | 1 | Measured over Wi-Fi: 47.2 / 45.2 / 35.1 / 38.4 MB/s at 1 / 2 / 3 / 4 streams - no scaling, and four streams are slower than one. |
+| Anything else | 2 | A WAN SSH pull measured 13.27 MB/s on one stream, 25.20 MB/s on two (1.90x), 25.16 MB/s on three: the ceiling arrives at two lanes. |
+
+Detection is by filesystem, not by name: same device id means the same volume, and the
+destination's `statfs` magic identifies SMB. BOTH SMB magics are required - the share measured
+here is `vers=3.0`, which reports `fe534d42` (type `smb2`), while the older CIFS value is
+`ff534d42`; checking only the latter classified a live SMB mount as an unknown filesystem. An
+explicit thread count always overrides this.
+
 ### State of those phases (verified 2026-10-08)
 
 | Phase (`docs/plans/2026-05-12-tallow-ultrafast-copy-tool.md`) | State |

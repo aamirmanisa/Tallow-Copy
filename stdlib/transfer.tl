@@ -158,8 +158,10 @@ struct CopyEngineReport {
     errors: []String,
 }
 
-/// Plan a copy job without moving any bytes, and return the plan for inspection
-fn CopyEngine.plan(source: String, destination: String, mode: String = "copy", skip: String = "size_mtime", verify: String = "none", metadata: String = "data_only", links: String = "skip", errors: String = "strict", threads: i64 = 1, dry_run: bool = false) -> CopyEnginePlan {
+/// Plan a copy job without moving any bytes, and return the plan for inspection.
+/// threads = 0 means auto: the engine picks from the measured path class (same volume or an
+/// SMB/CIFS mount gets 1 stream, anything else gets 2).
+fn CopyEngine.plan(source: String, destination: String, mode: String = "copy", skip: String = "size_mtime", verify: String = "none", metadata: String = "data_only", links: String = "skip", errors: String = "strict", threads: i64 = 0, dry_run: bool = false) -> CopyEnginePlan {
     // native: tallow_copy_engine::plan
 }
 
@@ -168,8 +170,8 @@ fn CopyEngine.execute(plan: CopyEnginePlan) -> CopyEngineReport {
     // native: tallow_copy_engine::execute
 }
 
-/// Plan and execute in one call
-fn CopyEngine.copy(source: String, destination: String, mode: String = "copy", skip: String = "size_mtime", verify: String = "none", metadata: String = "data_only", links: String = "skip", errors: String = "strict", threads: i64 = 1, dry_run: bool = false) -> CopyEngineReport {
+/// Plan and execute in one call. threads = 0 means auto (see CopyEngine.plan).
+fn CopyEngine.copy(source: String, destination: String, mode: String = "copy", skip: String = "size_mtime", verify: String = "none", metadata: String = "data_only", links: String = "skip", errors: String = "strict", threads: i64 = 0, dry_run: bool = false) -> CopyEngineReport {
     // native: plan + execute
 }
 

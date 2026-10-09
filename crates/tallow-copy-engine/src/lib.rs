@@ -696,6 +696,107 @@ pub struct CopyProgressEvent {
     pub error: Option<CopyError>,
 }
 
+/// The filesystem relationship between a source and a destination, as far as the measurements
+/// distinguish it. Every variant carries the evidence that produced it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PathClass {
+    /// Same device: the kernel can clone, so extra workers only contend.
+    SameVolume,
+    /// SMB/CIFS. Measured on this workstation over Wi-Fi: 47.2 / 45.2 / 35.1 / 38.4 MB/s for
+    /// 1 / 2 / 3 / 4 concurrent streams - it does not scale, and four streams are SLOWER than
+    /// one. One stream is the right answer here, however many cores are free.
+    Smb,
+    /// Anything else, including other network filesystems. Two lanes is what the measurements
+    /// support: a WAN SSH pull measured 13.27 MB/s on one stream, 25.20 MB/s on two (1.90x) and
+    /// 25.16 MB/s on three, i.e. the ceiling arrives at two and a third lane only divides it.
+    Other,
+}
+
+/// `CIFS_MAGIC_NUMBER` (SMB1) and `SMB2_MAGIC_NUMBER` (SMB2/SMB3) from `linux/magic.h`.
+///
+/// Both are needed: the mount this rule was measured against is `vers=3.0`, which reports
+/// `fe534d42` (type `smb2`), so checking only the CIFS value classified a real SMB share as an
+/// unknown filesystem. Verified against the live mount with `stat -f`, not assumed from the
+/// mount's own `type cifs` label.
+#[cfg(target_os = "linux")]
+const SMB_MAGIC_NUMBERS: [i64; 2] = [0xFF53_4D42, 0xFE53_4D42];
+
+/// The nearest ancestor of `path` that exists, so a destination that has not been created yet
+/// can still be classified by the mount it will land on.
+fn nearest_existing(path: &Path) -> Option<PathBuf> {
+    let mut current = Some(path);
+    while let Some(candidate) = current {
+        if candidate.exists() {
+            return Some(candidate.to_path_buf());
+        }
+        current = candidate.parent();
+    }
+    None
+}
+
+/// Device id of the filesystem holding `path`, looking up the tree when it does not exist yet.
+#[cfg(unix)]
+fn device_of(path: &Path) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt as _;
+    nearest_existing(path)
+        .and_then(|existing| fs::metadata(existing).ok())
+        .map(|meta| meta.dev())
+}
+
+#[cfg(not(unix))]
+fn device_of(_path: &Path) -> Option<u64> {
+    None
+}
+
+/// `statfs` magic of the filesystem holding `path`.
+#[cfg(target_os = "linux")]
+fn filesystem_magic_of(path: &Path) -> Option<i64> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt as _;
+
+    let existing = nearest_existing(path)?;
+    let c_path = CString::new(existing.as_os_str().as_bytes()).ok()?;
+    // SAFETY: `statfs` fills a buffer we own; the path is a valid NUL-terminated C string that
+    // outlives the call.
+    let mut buf: libc::statfs = unsafe { std::mem::zeroed() };
+    let rc = unsafe { libc::statfs(c_path.as_ptr(), &mut buf) };
+    if rc != 0 {
+        return None;
+    }
+    Some(buf.f_type as i64)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn filesystem_magic_of(_path: &Path) -> Option<i64> {
+    None
+}
+
+/// Classify a source/destination pair. Never fails: an unreadable path yields `Other`, which is
+/// the "one or two lanes, decided by the caller" answer rather than an error, because a copy
+/// must not fail over a thread-count hint.
+pub fn classify_paths(source: &Path, destination: &Path) -> PathClass {
+    if let (Some(source_device), Some(destination_device)) =
+        (device_of(source), device_of(destination))
+    {
+        if source_device == destination_device {
+            return PathClass::SameVolume;
+        }
+    }
+    if filesystem_magic_of(destination).is_some_and(|magic| SMB_MAGIC_NUMBERS.contains(&magic)) {
+        return PathClass::Smb;
+    }
+    PathClass::Other
+}
+
+/// Worker threads worth using for this source/destination pair, from the measured behaviour
+/// above. This is a DEFAULT, not a policy: a caller that asked for a specific count keeps it.
+pub fn recommended_threads(source: &Path, destination: &Path) -> usize {
+    match classify_paths(source, destination) {
+        PathClass::SameVolume | PathClass::Smb => 1,
+        PathClass::Other => 2,
+    }
+}
+
 impl CopyJob {
     pub fn copy(source: impl Into<PathBuf>, destination: impl Into<PathBuf>) -> Self {
         Self {
@@ -3378,6 +3479,51 @@ mod tests {
         println!("  buffered loop (fast paths disabled) : {generic:.1} MB/s");
         println!("  kernel fast paths                   : {fast:.1} MB/s");
         println!("  ratio                               : {:.1}x", fast / generic);
+    }
+
+    #[test]
+    fn the_recommended_thread_count_follows_the_measured_path_classes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("src");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("a.bin"), b"x").unwrap();
+
+        // Same directory, same device: one stream, because the kernel does the work and extra
+        // workers only contend.
+        assert_eq!(
+            classify_paths(&source, &tmp.path().join("dst")),
+            PathClass::SameVolume
+        );
+        assert_eq!(recommended_threads(&source, &tmp.path().join("dst")), 1);
+
+        // A different filesystem entirely: two lanes.
+        if Path::new("/dev/shm").is_dir() {
+            let other = Path::new("/dev/shm/does-not-need-to-exist");
+            let class = classify_paths(&source, other);
+            if class == PathClass::Other {
+                assert_eq!(recommended_threads(&source, other), 2);
+            } else {
+                println!("skipped the cross-filesystem case: classified as {class:?}");
+            }
+        }
+
+        // A live SMB mount, if this machine has one: measured no scaling at all, so one stream.
+        let nas = Path::new("/mnt/NAS/aamirmanisa");
+        if nas.is_dir() {
+            assert_eq!(
+                classify_paths(&source, nas),
+                PathClass::Smb,
+                "a CIFS mount must be recognised by its filesystem magic"
+            );
+            assert_eq!(recommended_threads(&source, nas), 1);
+            println!("classified the live CIFS mount as Smb -> 1 stream");
+        } else {
+            println!("no CIFS mount present; the Smb branch was not exercised here");
+        }
+
+        // A hint must never turn a copy into a failure, even for paths that do not exist.
+        let missing = Path::new("/nonexistent-root/nope/deeper");
+        let _ = recommended_threads(missing, missing);
     }
 
     #[test]

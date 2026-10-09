@@ -23,7 +23,7 @@ use std::path::PathBuf;
 use tallow_copy_engine::{
     CopyAction, CopyActionKind, CopyJob, CopyMode, CopyPlan, CopyReport, CopyTimings, ErrorPolicy,
     LinkPolicy, MetadataPolicy, SkipPolicy, VerifyPolicy, execute as engine_execute,
-    plan as engine_plan,
+    plan as engine_plan, recommended_threads as engine_recommended_threads,
 };
 
 /// Routes `CopyEngine.<function>` calls. Registered in `src/stdlib/mod.rs`; both the exact-case
@@ -305,7 +305,9 @@ fn job_from_args(args: &[Value]) -> Result<CopyJob, String> {
     let metadata = parse_metadata(&arg_string(args, 5).unwrap_or_else(|| "data_only".to_string()))?;
     let links = parse_links(&arg_string(args, 6).unwrap_or_else(|| "skip".to_string()))?;
     let errors = parse_errors(&arg_string(args, 7).unwrap_or_else(|| "strict".to_string()))?;
-    let threads = arg_i64(args, 8).unwrap_or(1).max(1) as usize;
+    // 0 means auto: the engine picks a stream count from the measured path class (same volume
+    // or an SMB/CIFS mount -> 1, anything else -> 2). An explicit count is always kept.
+    let threads = arg_i64(args, 8).unwrap_or(0).max(0) as usize;
     let dry_run = arg_bool(args, 9).unwrap_or(false);
 
     let mut job = CopyJob::copy(source, destination);
@@ -315,7 +317,11 @@ fn job_from_args(args: &[Value]) -> Result<CopyJob, String> {
     job.metadata = metadata;
     job.link_policy = links;
     job.error_policy = errors;
-    job.threads = threads;
+    job.threads = if threads == 0 {
+        engine_recommended_threads(&job.source, &job.destination)
+    } else {
+        threads
+    };
     job.dry_run = dry_run;
     Ok(job)
 }
