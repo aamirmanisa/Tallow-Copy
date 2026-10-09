@@ -86,3 +86,35 @@ CLI and scripts all move through one implementation.
 
 None of these is a defect in the engine, the CLI or the scripts: those four surfaces agree with each other
 and are covered by tests (engine 45, integration 39, full library 6349 at `a2f86a0`).
+
+## Status: closed (2026-10-09, same day)
+
+All six gaps below are implemented and committed. The audit above is kept as written, because it is
+the record of what was found; this section is what happened to it.
+
+- **G1 threads** - `0` means derive; `effective_thread_count` is the single owner, used by both the job
+  builder and the plan, so what runs and what the UI shows cannot disagree (`0cf4367`).
+- **G2 audit** - the walk moved into the engine and the standard library now delegates to it (60 lines
+  of duplicated counting removed). The app has a Verify action, a command and a report in Needs review
+  (`beebeb9`).
+- **G3 resume** - mapped to the engine's resume mode for plain copies only, with `supports_resume`
+  true at last (`0cf4367`).
+- **G4 manifest** - the collision is resolved by making `VerifyPolicy::Manifest` do what its name says:
+  a manifest is required, validated before the transfer, and checked once over the finished result.
+  The app can supply a manifest path and advertises the mode; `.tl` gained `manifest_create` and
+  `manifest_check` (`2140368`, `bf8758d`, `1cf866a`).
+- **G5 bundling** - the hint travels on the plan and through the warnings the UI already renders
+  (`0cf4367`).
+- **G6 error policy and history** - a fail-fast switch selects the engine's strict policy, and finished
+  jobs are persisted beside the logs, written by the UI from what it observed so a job that failed
+  halfway cannot be filed as complete (`0cf4367`, `2755dd4`).
+
+Verified at `1cf866a`, and by real runs rather than by reading: engine 52, app 44, tallow integration
+43 across six binaries, frontend build clean, visual suite 4 - all exit 0.
+
+Two acknowledged limits, neither of which is a closed gap pretending otherwise:
+
+- The GUI's Verify button and Manifest path field are verified by types, build and the visual suite's
+  rendered assertions, not by a click-through in a running window - both need a folder/file dialog.
+- `scripts/nixe-manifest.tl` still emits the manifest format itself rather than calling the new
+  binding. Worth consolidating now that the surface exists; outside this audit's scope.
