@@ -55,7 +55,7 @@ at execute time (`validate_policies`), so a hand-built `CopyPlan` cannot bypass 
 | Policy | Values | State (verified 2026-10-08) |
 | --- | --- | --- |
 | Skip | `size_mtime`, `size_mtime_hash`, `hash`, `manifest` | All planned. `manifest` is an **alias of `hash`**: it does a real full-hash comparison, it simply has no manifest backing. |
-| Verify | `none`, `size`, `sampled_hash`, `full_hash`, `read_after_write`, `manifest` | `manifest` is **refused** with `Unsupported` - it does not quietly degrade to a hash. The rest are implemented, and a copy action's `reason` states the verification that will actually run. |
+| Verify | `none`, `size`, `sampled_hash`, `full_hash`, `read_after_write`, `manifest` | All implemented (verified 2026-10-09). `manifest` needs a manifest: the plan requires one, names what is missing, and parses it before the transfer; the finished result is then checked once, and a mismatch is reported as `VerifyMismatch` naming the file. `extra` entries are reported, not errors. It used to be refused - it was made real rather than renamed once the engine shipped a manifest. A copy action's `reason` states the verification that will actually run. |
 | Metadata | `data_only`, `timestamps`, `attributes`, `security`, `owner`, `all` | `security` and `owner` are **refused** with `Unsupported`; the rest are implemented. |
 | Links | `skip`, `preserve`, `follow` | Implemented. `preserve` recreates the link and copies zero bytes; `follow` descends under an ancestor loop guard. |
 | Errors | `best_effort`, `strict` | Implemented. |
