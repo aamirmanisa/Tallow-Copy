@@ -138,10 +138,10 @@ Source (.tl)
 
 | Target | Status |
 |--------|--------|
-| x86-64 Linux | Primary |
-| x86-64 Windows | Primary |
-| ARM64 Linux | Supported |
-| ARM64 macOS (Apple Silicon) | Supported |
+| x86-64 Linux | Primary - the only platform this project is developed, measured and verified on |
+| ARM64 Linux | Supported: builds, no measurements taken here |
+| x86-64 Windows | Best-effort: code paths exist and compile, nothing has ever run them (see the platform note in `docs/architecture/tallow-copy-engine.md`) |
+| ARM64 macOS (Apple Silicon) | Best-effort: same, unverified |
 | WebAssembly (WASI) | Supported |
 | RISC-V | Planned |
 
@@ -886,7 +886,7 @@ tallow test --coverage
 
 | Requirement | Details |
 |------------|---------|
-| **OS** | Windows 10/11 x64 (primary), Linux x64/ARM64, macOS ARM64 |
+| **OS** | Linux x64 (primary, verified), Linux ARM64, Windows x64 and macOS ARM64 best-effort/unverified |
 | **Disk** | 25 MB (binary + stdlib + docs) |
 | **RAM** | 64 MB minimum, 256 MB recommended |
 | **Optional** | LLVM/Clang (for `tallow build`): `winget install LLVM.LLVM` |
