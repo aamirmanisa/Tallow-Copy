@@ -331,25 +331,24 @@ pub enum SkipPolicy {
     SizeMtimeHash,
     /// Read and hash both files unconditionally, ignoring size and mtime.
     Hash,
-    /// NOT IMPLEMENTED: behaves exactly like `Hash` today. It hashes both files instead of
-    /// consulting a stored manifest, so it pays the full read cost without the intended
-    /// manifest lookup.
+    /// NOT IMPLEMENTED: planning treats it like `Hash`, and verification refuses it, so a
+    /// manifest job cannot silently behave like some other policy.
     Manifest,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum VerifyPolicy {
     None,
-    /// Forward-looking: verify file size only (no hash). Not yet wired in verify_pair.
-    #[allow(dead_code)]
+    /// Verify by comparing file lengths only: cheap, and catches truncation, but not
+    /// same-size corruption.
     Size,
-    /// Forward-looking: verify a sampled hash of file chunks. Not yet wired.
-    #[allow(dead_code)]
+    /// Verify by comparing a hash of fixed head/middle/tail windows (see
+    /// `VERIFY_SAMPLE_WINDOW_BYTES`). Weaker than `FullHash`, but independent of file size.
     SampledHash,
     FullHash,
     ReadAfterWrite,
-    /// Forward-looking: verify against a pre-computed file manifest. Not yet wired.
-    #[allow(dead_code)]
+    /// NOT IMPLEMENTED: verification is refused with an `Unsupported` error rather than
+    /// silently behaving like a full hash, which is what it used to do.
     Manifest,
 }
 
@@ -370,11 +369,11 @@ pub enum MetadataPolicy {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum LinkPolicy {
     Skip,
-    /// Forward-looking: preserve symlinks as symlinks. Not yet wired in plan_file/plan_dir.
-    #[allow(dead_code)]
+    /// Recreate symlinks at the destination with the same link target string; no bytes are
+    /// copied. Fails with `Unsupported` on platforms that cannot create symlinks.
     Preserve,
-    /// Forward-looking: follow symlinks to copy the target file. Not yet wired.
-    #[allow(dead_code)]
+    /// Resolve symlinks and copy what they point at: a file's contents, or a directory's
+    /// contents (guarded against links that point back up the tree).
     Follow,
 }
 
@@ -523,7 +522,9 @@ impl CopyJob {
 }
 
 pub fn plan(job: CopyJob) -> Result<CopyPlan, CopyError> {
-    if !job.source.exists() {
+    // Symlink-aware existence check: `Preserve` also copies dangling links, which
+    // `Path::exists` would reject because it follows the link.
+    if fs::symlink_metadata(&job.source).is_err() {
         return Err(invalid_input(
             Some(job.source.clone()),
             "source path does not exist",
@@ -535,6 +536,26 @@ pub fn plan(job: CopyJob) -> Result<CopyPlan, CopyError> {
     // destination is still absent. `plan` itself needs no special case.
 
     let mut actions = Vec::new();
+
+    let source_is_symlink = fs::symlink_metadata(&job.source)
+        .map(|meta| meta.file_type().is_symlink())
+        .unwrap_or(false);
+    if source_is_symlink && matches!(job.link_policy, LinkPolicy::Preserve) {
+        // An explicitly named symlink is recreated rather than dereferenced under
+        // `Preserve`, so nothing about the link target is read.
+        actions.push(CopyAction {
+            kind: CopyActionKind::Copy,
+            source: Some(job.source.clone()),
+            destination: job.destination.clone(),
+            relative_path: PathBuf::new(),
+            bytes: fs::symlink_metadata(&job.source)
+                .map(|meta| meta.len())
+                .unwrap_or(0),
+            reason: "source symlink preserved as symlink".to_string(),
+        });
+        return finish_plan(job, actions);
+    }
+
     let source_meta = fs::metadata(&job.source).map_err(|err| {
         io_error(
             Some(job.source.clone()),
@@ -553,12 +574,14 @@ pub fn plan(job: CopyJob) -> Result<CopyPlan, CopyError> {
             &mut actions,
         )?;
     } else if source_meta.is_dir() {
+        let mut ancestors = Vec::new();
         plan_dir(
             &job,
             &job.source,
             &job.destination,
             Path::new(""),
             &mut actions,
+            &mut ancestors,
         )?;
         if matches!(job.mode, CopyMode::Mirror) {
             plan_mirror_deletes(
@@ -575,6 +598,12 @@ pub fn plan(job: CopyJob) -> Result<CopyPlan, CopyError> {
         ));
     }
 
+    finish_plan(job, actions)
+}
+
+/// Assemble the plan and its counters once every action is known. Split out so the
+/// symlink `Preserve` path can return a plan without duplicating the counting rules.
+fn finish_plan(job: CopyJob, actions: Vec<CopyAction>) -> Result<CopyPlan, CopyError> {
     let total_files = actions
         .iter()
         .filter(|action| matches!(action.kind, CopyActionKind::Copy | CopyActionKind::Verify))
@@ -634,7 +663,11 @@ where
     // zero-filled buffer per file cost up to buffer_size/file_size of pure memset on
     // trees of small files (a 4 KiB file behind a 32 MiB buffer: 8192x).
     let mut reuse_buffer: Vec<u8> = Vec::new();
-    let verify_enabled = matches!(
+    // Any policy other than None asks for verification; Manifest is refused inside
+    // verify_after_copy rather than being silently ignored.
+    let verify_enabled = !matches!(plan.job.verify, VerifyPolicy::None);
+    // Only the whole-file policies can reuse the hash produced during the copy.
+    let hash_source = matches!(
         plan.job.verify,
         VerifyPolicy::FullHash | VerifyPolicy::ReadAfterWrite
     );
@@ -703,7 +736,8 @@ where
                     plan.total_files,
                     plan.job.buffer_size_bytes,
                     &plan.job.metadata,
-                    verify_enabled,
+                    &plan.job.link_policy,
+                    hash_source,
                     resume,
                     &mut reuse_buffer,
                     &mut |event| {
@@ -734,9 +768,10 @@ where
                         if verify_enabled {
                             // The source was hashed during the copy itself, so verification
                             // only has to read the destination back.
-                            verify_from_source_hash(
+                            verify_after_copy(
                                 source,
                                 &action.destination,
+                                &plan.job.verify,
                                 outcome.source_hash.as_deref(),
                                 &mut report,
                             );
@@ -796,7 +831,7 @@ where
                     report.errors.push(error);
                     continue;
                 };
-                verify_pair(source, &action.destination, &mut report);
+                verify_after_copy(source, &action.destination, &plan.job.verify, None, &mut report);
                 files_done += 1;
                 aggregate_bytes_done = aggregate_bytes_done.saturating_add(action.bytes);
                 progress(with_aggregate(
@@ -1003,7 +1038,7 @@ fn process_non_copy_action<F>(
                 report.errors.push(error);
                 return;
             };
-            verify_pair(source, &action.destination, report);
+            verify_after_copy(source, &action.destination, &plan.job.verify, None, report);
             *files_done += 1;
             *aggregate_bytes_done = (*aggregate_bytes_done).saturating_add(action.bytes);
             progress(with_aggregate(
@@ -1112,6 +1147,15 @@ fn execute_copy_actions_in_parallel<F>(
     let (sender, receiver) = mpsc::channel::<WorkerMessage>();
     let mut handles = Vec::with_capacity(worker_count);
 
+    // Computed once, outside the worker loop: the workers need `hash_source`/`resume`, and
+    // the collector needs `verify_enabled` to decide whether to verify a finished file.
+    let verify_enabled = !matches!(plan.job.verify, VerifyPolicy::None);
+    let hash_source = matches!(
+        plan.job.verify,
+        VerifyPolicy::FullHash | VerifyPolicy::ReadAfterWrite
+    );
+    let resume = matches!(plan.job.mode, CopyMode::Resume);
+
     for _ in 0..worker_count {
         let actions = Arc::clone(&copy_actions);
         let next = Arc::clone(&next_action);
@@ -1119,12 +1163,8 @@ fn execute_copy_actions_in_parallel<F>(
         let total_files = plan.total_files;
         let buffer_size_bytes = plan.job.buffer_size_bytes;
         let metadata_policy = plan.job.metadata.clone();
+        let link_policy = plan.job.link_policy.clone();
         let control = control.clone();
-        let verify_enabled = matches!(
-            plan.job.verify,
-            VerifyPolicy::FullHash | VerifyPolicy::ReadAfterWrite
-        );
-        let resume = matches!(plan.job.mode, CopyMode::Resume);
         handles.push(thread::spawn(move || {
             // One buffer per worker thread, reused across every file it copies.
             let mut reuse_buffer: Vec<u8> = Vec::new();
@@ -1171,7 +1211,8 @@ fn execute_copy_actions_in_parallel<F>(
                     total_files,
                     buffer_size_bytes,
                     &metadata_policy,
-                    verify_enabled,
+                    &link_policy,
+                    hash_source,
                     resume,
                     &mut reuse_buffer,
                     &mut |event| {
@@ -1219,14 +1260,12 @@ fn execute_copy_actions_in_parallel<F>(
                     report.copied_files += 1;
                     report.bytes_copied += bytes;
                     *aggregate_bytes_done = (*aggregate_bytes_done).saturating_add(bytes);
-                    if matches!(
-                        plan.job.verify,
-                        VerifyPolicy::FullHash | VerifyPolicy::ReadAfterWrite
-                    ) {
+                    if verify_enabled {
                         if let Some(source) = action.source.as_deref() {
-                            verify_from_source_hash(
+                            verify_after_copy(
                                 source,
                                 &action.destination,
+                                &plan.job.verify,
                                 outcome.source_hash.as_deref(),
                                 &mut *report,
                             );
@@ -1321,7 +1360,21 @@ fn plan_dir(
     destination_dir: &Path,
     relative_dir: &Path,
     actions: &mut Vec<CopyAction>,
+    ancestors: &mut Vec<PathBuf>,
 ) -> Result<(), CopyError> {
+    // Loop guard for `LinkPolicy::Follow`: a symlink pointing back at a directory already on
+    // this traversal chain must not be followed forever.
+    let mut pushed_ancestor = false;
+    if let Ok(canonical) = fs::canonicalize(source_dir) {
+        if ancestors.contains(&canonical) {
+            return Err(unsupported(
+                Some(source_dir.to_path_buf()),
+                "symlink loop detected while following links; select LinkPolicy::Preserve or Skip",
+            ));
+        }
+        ancestors.push(canonical);
+        pushed_ancestor = true;
+    }
     if !destination_dir.exists() {
         actions.push(CopyAction {
             kind: CopyActionKind::Mkdir,
@@ -1350,6 +1403,74 @@ fn plan_dir(
         let source_path = entry.path();
         let relative_path = relative_dir.join(entry.file_name());
         let destination_path = destination_dir.join(entry.file_name());
+        // `DirEntry::file_type` does not traverse symlinks, so a link is visible here as a
+        // link and `LinkPolicy` decides what happens to it.
+        let file_type = entry.file_type().map_err(|err| {
+            io_error(
+                Some(source_path.clone()),
+                format!("cannot stat entry: {err}"),
+                true,
+            )
+        })?;
+
+        if file_type.is_symlink() {
+            let link_bytes = fs::symlink_metadata(&source_path)
+                .map(|meta| meta.len())
+                .unwrap_or(0);
+            match job.link_policy {
+                LinkPolicy::Skip => actions.push(CopyAction {
+                    kind: CopyActionKind::Skip,
+                    source: Some(source_path.clone()),
+                    destination: destination_path,
+                    relative_path,
+                    bytes: link_bytes,
+                    reason: "symlink skipped by link policy".to_string(),
+                }),
+                LinkPolicy::Preserve => actions.push(CopyAction {
+                    kind: CopyActionKind::Copy,
+                    source: Some(source_path.clone()),
+                    destination: destination_path,
+                    relative_path,
+                    bytes: link_bytes,
+                    reason: "symlink preserved as symlink".to_string(),
+                }),
+                LinkPolicy::Follow => {
+                    let target_meta = fs::metadata(&source_path).map_err(|err| {
+                        io_error(
+                            Some(source_path.clone()),
+                            format!("cannot follow symlink: {err}"),
+                            true,
+                        )
+                    })?;
+                    if target_meta.is_dir() {
+                        plan_dir(
+                            job,
+                            &source_path,
+                            &destination_path,
+                            &relative_path,
+                            actions,
+                            ancestors,
+                        )?;
+                    } else if target_meta.is_file() {
+                        plan_file(
+                            job,
+                            &source_path,
+                            &destination_path,
+                            &relative_path,
+                            target_meta,
+                            actions,
+                        )?;
+                    } else {
+                        return Err(unsupported(
+                            Some(source_path.clone()),
+                            "symlink target is not a regular file or directory",
+                        ));
+                    }
+                }
+            }
+            continue;
+        }
+
         let metadata = entry.metadata().map_err(|err| {
             io_error(
                 Some(source_path.clone()),
@@ -1365,6 +1486,7 @@ fn plan_dir(
                 &destination_path,
                 &relative_path,
                 actions,
+                ancestors,
             )?;
         } else if metadata.is_file() {
             plan_file(
@@ -1376,6 +1498,10 @@ fn plan_dir(
                 actions,
             )?;
         }
+    }
+
+    if pushed_ancestor {
+        ancestors.pop();
     }
 
     Ok(())
@@ -1568,6 +1694,7 @@ fn copy_file_bounded_with_progress<F>(
     files_total: u64,
     buffer_size_bytes: usize,
     metadata_policy: &MetadataPolicy,
+    link_policy: &LinkPolicy,
     hash_source: bool,
     resume: bool,
     buffer: &mut Vec<u8>,
@@ -1579,6 +1706,17 @@ where
 {
     if control.is_cancelled() {
         return Err(cancelled_error(Some(destination.to_path_buf())));
+    }
+
+    // `LinkPolicy::Preserve` re-creates the symlink instead of copying the bytes of whatever
+    // it points at. Skip and Follow never plan a symlink as a plain Copy, so this branch is
+    // only reachable for a link that is meant to stay a link.
+    if matches!(link_policy, LinkPolicy::Preserve) && is_symlink(source) {
+        let bytes = copy_symlink_preserving(source, destination, control)?;
+        return Ok(CopyOutcome {
+            bytes,
+            source_hash: None,
+        });
     }
 
     if let Some(parent) = destination.parent() {
@@ -1739,6 +1877,284 @@ where
 
 /// Verify a destination against the source hash produced while copying it.
 /// Falls back to a full pair comparison when no streamed hash is available.
+/// Recreate `source` (a symlink) at `destination` with the same link target string. This is
+/// the `LinkPolicy::Preserve` payload: no file bytes are copied, so it reports 0 bytes.
+fn copy_symlink_preserving(
+    source: &Path,
+    destination: &Path,
+    control: &CopyControl,
+) -> Result<u64, CopyError> {
+    if control.is_cancelled() {
+        return Err(cancelled_error(Some(destination.to_path_buf())));
+    }
+
+    let target = fs::read_link(source).map_err(|err| {
+        io_error(
+            Some(source.to_path_buf()),
+            format!("cannot read symlink target: {err}"),
+            false,
+        )
+    })?;
+
+    if let Some(parent) = destination.parent() {
+        fs::create_dir_all(parent).map_err(|err| {
+            io_error(
+                Some(parent.to_path_buf()),
+                format!("cannot create parent directory: {err}"),
+                true,
+            )
+        })?;
+    }
+
+    if let Ok(existing) = fs::symlink_metadata(destination) {
+        if existing.is_dir() {
+            return Err(io_error(
+                Some(destination.to_path_buf()),
+                "cannot replace an existing directory with a symlink",
+                false,
+            ));
+        }
+        fs::remove_file(destination).map_err(|err| {
+            io_error(
+                Some(destination.to_path_buf()),
+                format!("cannot replace existing destination: {err}"),
+                false,
+            )
+        })?;
+    }
+
+    create_symlink(&target, destination)?;
+    Ok(0)
+}
+
+#[cfg(unix)]
+fn create_symlink(target: &Path, link: &Path) -> Result<(), CopyError> {
+    std::os::unix::fs::symlink(target, link).map_err(|err| {
+        io_error(
+            Some(link.to_path_buf()),
+            format!("cannot create symlink: {err}"),
+            false,
+        )
+    })
+}
+
+#[cfg(not(unix))]
+fn create_symlink(_target: &Path, link: &Path) -> Result<(), CopyError> {
+    Err(unsupported(
+        Some(link.to_path_buf()),
+        "LinkPolicy::Preserve is not supported on this platform; select LinkPolicy::Follow or Skip",
+    ))
+}
+
+fn is_symlink(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .map(|meta| meta.file_type().is_symlink())
+        .unwrap_or(false)
+}
+
+/// Compare a source symlink with a destination symlink by link target string.
+fn verify_symlink_pair(source: &Path, destination: &Path) -> Result<(), CopyError> {
+    let source_target = fs::read_link(source).map_err(|err| {
+        io_error(
+            Some(source.to_path_buf()),
+            format!("cannot read source symlink: {err}"),
+            false,
+        )
+    })?;
+    let destination_target = fs::read_link(destination).map_err(|err| {
+        io_error(
+            Some(destination.to_path_buf()),
+            format!("cannot read destination symlink: {err}"),
+            false,
+        )
+    })?;
+    if source_target == destination_target {
+        Ok(())
+    } else {
+        Err(verify_mismatch(
+            destination,
+            format!(
+                "symlink target mismatch: expected {}, got {}",
+                source_target.display(),
+                destination_target.display()
+            ),
+        ))
+    }
+}
+
+/// Sample window size for [`VerifyPolicy::SampledHash`]: head, middle and tail.
+const VERIFY_SAMPLE_WINDOW_BYTES: u64 = 64 * 1024;
+
+/// Number of sampled windows used by [`VerifyPolicy::SampledHash`].
+const VERIFY_SAMPLE_WINDOW_COUNT: u64 = 3;
+
+/// Applies a verification outcome to the report: a match counts as a verified file, and
+/// anything else is an error. A mismatch never "un-copies" the file.
+fn apply_verify_result(result: Result<(), CopyError>, report: &mut CopyReport) {
+    match result {
+        Ok(()) => report.verified_files += 1,
+        Err(err) => report.errors.push(err),
+    }
+}
+
+/// Perform the verification a copy actually asked for. `FullHash`/`ReadAfterWrite` compare
+/// whole-file hashes and reuse the hash produced while copying when one is available; `Size`
+/// compares lengths; `SampledHash` compares hashes of head/middle/tail windows; `Manifest` is
+/// not implemented and is refused, rather than silently behaving like a full hash.
+fn verify_after_copy(
+    source: &Path,
+    destination: &Path,
+    policy: &VerifyPolicy,
+    streamed_source_hash: Option<&str>,
+    report: &mut CopyReport,
+) {
+    // A preserved symlink is verified as a symlink: the artifact that was copied is the link
+    // itself, so comparing what the link points at would verify the wrong thing.
+    if is_symlink(destination) {
+        apply_verify_result(verify_symlink_pair(source, destination), report);
+        return;
+    }
+
+    match policy {
+        VerifyPolicy::None => {}
+        VerifyPolicy::FullHash | VerifyPolicy::ReadAfterWrite => {
+            verify_from_source_hash(source, destination, streamed_source_hash, report);
+        }
+        VerifyPolicy::Size => apply_verify_result(verify_size(source, destination), report),
+        VerifyPolicy::SampledHash => {
+            apply_verify_result(verify_sampled_hash(source, destination), report);
+        }
+        VerifyPolicy::Manifest => apply_verify_result(
+            Err(unsupported(
+                Some(destination.to_path_buf()),
+                "verify policy Manifest is not implemented in this build (it would silently be a \
+                 full hash); select FullHash, SampledHash or Size",
+            )),
+            report,
+        ),
+    }
+}
+
+fn verify_size(source: &Path, destination: &Path) -> Result<(), CopyError> {
+    let source_len = file_len(source)?;
+    let destination_len = file_len(destination)?;
+    if source_len == destination_len {
+        Ok(())
+    } else {
+        Err(verify_mismatch(
+            destination,
+            format!("size mismatch: expected {source_len} bytes, got {destination_len} bytes"),
+        ))
+    }
+}
+
+fn verify_sampled_hash(source: &Path, destination: &Path) -> Result<(), CopyError> {
+    let source_hash = sampled_hash_file(source)?;
+    let destination_hash = sampled_hash_file(destination)?;
+    if source_hash == destination_hash {
+        Ok(())
+    } else {
+        Err(verify_mismatch(
+            destination,
+            format!("sampled hash mismatch: expected {source_hash}, got {destination_hash}"),
+        ))
+    }
+}
+
+fn verify_mismatch(destination: &Path, message: String) -> CopyError {
+    CopyError {
+        category: CopyErrorCategory::VerifyMismatch,
+        path: Some(destination.to_path_buf()),
+        message,
+        retryable: true,
+        recommended_action: "retry_copy".to_string(),
+    }
+}
+
+fn file_len(path: &Path) -> Result<u64, CopyError> {
+    fs::metadata(path).map(|meta| meta.len()).map_err(|err| {
+        io_error(
+            Some(path.to_path_buf()),
+            format!("cannot stat for size verification: {err}"),
+            true,
+        )
+    })
+}
+
+/// BLAKE3 over the file length plus up to three fixed windows (head, middle, tail) of
+/// [`VERIFY_SAMPLE_WINDOW_BYTES`]. Files that fit inside the sampled region are hashed
+/// completely. This is deliberately weaker than [`hash_file`]: a difference outside the
+/// sampled windows is not detected, which is the trade the caller asked for.
+fn sampled_hash_file(path: &Path) -> Result<String, CopyError> {
+    let mut file = fs::File::open(path).map_err(|err| {
+        io_error(
+            Some(path.to_path_buf()),
+            format!("cannot open for sampled hashing: {err}"),
+            true,
+        )
+    })?;
+    let len = file
+        .metadata()
+        .map_err(|err| {
+            io_error(
+                Some(path.to_path_buf()),
+                format!("cannot stat for sampled hashing: {err}"),
+                true,
+            )
+        })?
+        .len();
+
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"tallow-copy-engine sampled-hash v1");
+    hasher.update(&len.to_le_bytes());
+
+    let window = VERIFY_SAMPLE_WINDOW_BYTES;
+    if len <= window.saturating_mul(VERIFY_SAMPLE_WINDOW_COUNT) {
+        hash_file_region(&mut file, &mut hasher, len, path)?;
+    } else {
+        for offset in [0_u64, (len - window) / 2, len - window] {
+            hasher.update(&offset.to_le_bytes());
+            file.seek(SeekFrom::Start(offset)).map_err(|err| {
+                io_error(
+                    Some(path.to_path_buf()),
+                    format!("sampled hash seek failed: {err}"),
+                    true,
+                )
+            })?;
+            hash_file_region(&mut file, &mut hasher, window, path)?;
+        }
+    }
+
+    Ok(hasher.finalize().to_hex().to_string())
+}
+
+/// Reads exactly `bytes` (or until EOF) from the current position into `hasher`.
+fn hash_file_region(
+    file: &mut fs::File,
+    hasher: &mut blake3::Hasher,
+    bytes: u64,
+    path: &Path,
+) -> Result<(), CopyError> {
+    let mut remaining = bytes;
+    let mut buffer = vec![0_u8; VERIFY_SAMPLE_WINDOW_BYTES as usize];
+    while remaining > 0 {
+        let want = remaining.min(buffer.len() as u64) as usize;
+        let read = file.read(&mut buffer[..want]).map_err(|err| {
+            io_error(
+                Some(path.to_path_buf()),
+                format!("sampled hash read failed: {err}"),
+                true,
+            )
+        })?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+        remaining -= read as u64;
+    }
+    Ok(())
+}
+
 fn verify_from_source_hash(
     source: &Path,
     destination: &Path,
@@ -2021,6 +2437,191 @@ mod tests {
             ),
             "expected a VerifyMismatch, got {:?}",
             mismatch.errors
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn follow_symlinks_copies_what_the_link_points_at() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source_dir = tmp.path().join("src");
+        let destination_dir = tmp.path().join("dst");
+        fs::create_dir_all(source_dir.join("sub")).unwrap();
+        fs::write(source_dir.join("sub/real.bin"), b"real bytes").unwrap();
+        std::os::unix::fs::symlink("sub/real.bin", source_dir.join("link.bin")).unwrap();
+
+        let mut job = CopyJob::copy(&source_dir, &destination_dir);
+        job.link_policy = LinkPolicy::Follow;
+        let plan = plan(job).unwrap();
+        let report = execute(&plan);
+
+        assert!(report.errors.is_empty(), "errors: {:?}", report.errors);
+        let followed = destination_dir.join("link.bin");
+        let meta = fs::symlink_metadata(&followed).unwrap();
+        assert!(
+            meta.file_type().is_file(),
+            "Follow must copy the target's content, not recreate the link"
+        );
+        assert_eq!(fs::read(&followed).unwrap(), b"real bytes");
+        assert_eq!(
+            fs::read(destination_dir.join("sub/real.bin")).unwrap(),
+            b"real bytes"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_are_skipped_and_counted_by_default() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source_dir = tmp.path().join("src");
+        let destination_dir = tmp.path().join("dst");
+        fs::create_dir_all(source_dir.join("sub")).unwrap();
+        fs::write(source_dir.join("sub/real.bin"), b"real bytes").unwrap();
+        std::os::unix::fs::symlink("sub/real.bin", source_dir.join("link.bin")).unwrap();
+
+        let plan = plan(CopyJob::copy(&source_dir, &destination_dir)).unwrap();
+        let report = execute(&plan);
+
+        assert!(!fs::symlink_metadata(destination_dir.join("link.bin")).is_ok());
+        assert_eq!(plan.skipped_files, 1, "the link must be an explicit Skip");
+        assert!(
+            plan.actions.iter().any(|action| {
+                matches!(action.kind, CopyActionKind::Skip)
+                    && action.reason.contains("symlink")
+            }),
+            "a skipped symlink must say why: {:?}",
+            plan.actions
+                .iter()
+                .map(|action| (&action.kind, &action.reason))
+                .collect::<Vec<_>>()
+        );
+        assert!(report.errors.is_empty(), "errors: {:?}", report.errors);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn preserve_recreates_the_symlink_without_copying_target_bytes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source_dir = tmp.path().join("src");
+        let destination_dir = tmp.path().join("dst");
+        fs::create_dir_all(source_dir.join("sub")).unwrap();
+        fs::write(source_dir.join("sub/real.bin"), b"real bytes").unwrap();
+        std::os::unix::fs::symlink("sub/real.bin", source_dir.join("link.bin")).unwrap();
+
+        let mut job = CopyJob::copy(&source_dir, &destination_dir);
+        job.link_policy = LinkPolicy::Preserve;
+        let plan = plan(job).unwrap();
+        let report = execute(&plan);
+
+        assert!(report.errors.is_empty(), "errors: {:?}", report.errors);
+        let copied = destination_dir.join("link.bin");
+        let meta = fs::symlink_metadata(&copied).unwrap();
+        assert!(meta.file_type().is_symlink(), "expected a symlink, got {meta:?}");
+        assert_eq!(fs::read_link(&copied).unwrap(), Path::new("sub/real.bin"));
+        // Only the real file's bytes moved: the link's own entry contributed nothing.
+        assert_eq!(report.bytes_copied, b"real bytes".len() as u64);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_loop_is_reported_rather_than_followed_forever() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source_dir = tmp.path().join("src");
+        fs::create_dir_all(source_dir.join("sub")).unwrap();
+        // sub/up -> .. resolves back to source_dir, so following it would recurse for ever.
+        std::os::unix::fs::symlink("..", source_dir.join("sub/up")).unwrap();
+
+        let mut job = CopyJob::copy(&source_dir, tmp.path().join("dst"));
+        job.link_policy = LinkPolicy::Follow;
+        let error = plan(job).expect_err("a loop must be reported, not followed forever");
+        assert!(error.message.contains("loop"), "{}", error.message);
+    }
+
+    #[test]
+    fn size_verification_accepts_equal_lengths_and_rejects_a_truncated_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("src.bin");
+        let destination = tmp.path().join("dst.bin");
+        fs::write(&source, b"0123456789").unwrap();
+        fs::write(&destination, b"0123456789").unwrap();
+        assert!(verify_size(&source, &destination).is_ok());
+
+        // Same prefix, one byte short: exactly what a size check exists to catch.
+        fs::write(&destination, b"012345678").unwrap();
+        let err = verify_size(&source, &destination).unwrap_err();
+        assert!(matches!(err.category, CopyErrorCategory::VerifyMismatch));
+        assert!(err.message.contains("size mismatch"), "{}", err.message);
+    }
+
+    #[test]
+    fn sampled_hash_detects_same_size_corruption_in_a_sampled_window() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("src.bin");
+        let destination = tmp.path().join("dst.bin");
+        // Longer than the sampled windows, so only head/middle/tail are compared.
+        let mut content: Vec<u8> = (0..1_048_576u32).map(|i| (i % 251) as u8).collect();
+        fs::write(&source, &content).unwrap();
+        fs::write(&destination, &content).unwrap();
+        assert!(verify_sampled_hash(&source, &destination).is_ok());
+
+        // Flip one byte inside the middle window: same length, must still be caught.
+        let middle = content.len() / 2;
+        content[middle] ^= 0xff;
+        fs::write(&destination, &content).unwrap();
+        let err = verify_sampled_hash(&source, &destination).unwrap_err();
+        assert!(matches!(err.category, CopyErrorCategory::VerifyMismatch));
+        assert!(err.message.contains("sampled hash mismatch"), "{}", err.message);
+    }
+
+    #[test]
+    fn a_copy_asking_for_size_or_sampled_verification_really_verifies() {
+        let tmp = tempfile::tempdir().unwrap();
+        for (index, policy) in [VerifyPolicy::Size, VerifyPolicy::SampledHash]
+            .into_iter()
+            .enumerate()
+        {
+            // A fresh tree per policy: reusing one destination would let the skip policy
+            // legitimately skip the second copy and prove nothing.
+            let root = tmp.path().join(format!("run-{index}"));
+            fs::create_dir_all(&root).unwrap();
+            let source = root.join("src.bin");
+            let destination = root.join("dst.bin");
+            fs::write(&source, vec![3_u8; 4096]).unwrap();
+
+            let mut job = CopyJob::copy(&source, &destination);
+            job.verify = policy.clone();
+            let plan = plan(job).unwrap();
+            let report = execute(&plan);
+
+            assert_eq!(report.copied_files, 1, "errors: {:?}", report.errors);
+            assert_eq!(
+                report.verified_files, 1,
+                "policy {policy:?} is offered by the app and must actually verify something"
+            );
+            assert!(report.errors.is_empty(), "errors: {:?}", report.errors);
+        }
+    }
+
+    #[test]
+    fn manifest_verification_is_refused_rather_than_silently_downgraded() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("src.bin");
+        let destination = tmp.path().join("dst.bin");
+        fs::write(&source, b"content").unwrap();
+
+        let mut job = CopyJob::copy(&source, &destination);
+        job.verify = VerifyPolicy::Manifest;
+        let plan = plan(job).unwrap();
+        let report = execute(&plan);
+
+        assert_eq!(report.verified_files, 0, "Manifest must not count as verified");
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|error| matches!(error.category, CopyErrorCategory::Unsupported)),
+            "expected an Unsupported error, got {:?}",
+            report.errors
         );
     }
 
