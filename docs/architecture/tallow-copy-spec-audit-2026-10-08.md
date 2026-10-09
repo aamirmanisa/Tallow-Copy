@@ -220,12 +220,20 @@ a routing error — the dispatch arm in `src/stdlib/mod.rs`, the `__module_<Name
 in `src/interp.rs` (the one that makes `CopyEngine.plan(...)` parse as a namespace method call),
 and the declarations in `stdlib/*.tl`.
 
-**Stage 2 — move orchestration to `.tl`.**
-Port `scripts/nixe-workstation-to-nas.tl` (already Tallow, already dogfooded) from shelling out
-per archive to plan-then-execute against typed reports, so a script can inspect the plan before
-committing to it and report structured errors instead of parsing text. This is where the
-"scripts own policy" claim becomes real: skip/verify/metadata choices become script-level
-decisions with typed effect.
+**Stage 2 — move orchestration to `.tl`. — PARTLY DONE 2026-10-08.**
+`scripts/nixe-workstation-to-nas.tl` gained `NAS_PLAN_ONLY=1`: it builds the engine's plan for
+every top-level entry and reports the engine's own numbers (files, bytes, the small-file split and
+the bundling recommendation) instead of counting members with the shell, then stops without
+creating the destination or building an archive. Verified end to end on a local fixture:
+`dirA files=80 ... small=80 actions=81 bundle=no`, `dirB files=2 bytes=3145729 ... bundle=no`,
+`PLAN ONLY: files=82 bytes=3145809 entries_recommending_bundle=0 (nothing was written)`, with the
+destination directory confirmed absent afterwards. `bundle=no` is correct there and is the rule
+working: the destination was local, where bundling buys nothing.
+
+NOT done, deliberately: the driver still archives one tar per top-level directory. Replacing that
+with direct tree copies would change what lands on the NAS (a tar to extract rather than a tree -
+the convention that lets DSM File Station extract directly), which is a data-layout decision for
+the owner, not a refactor. The inspection half is the half that was safe to take.
 
 **Stage 3 — collapse the CLI onto the same engine.**
 Only after the engine can express what `delta-sync` needs (an incremental/two-way capability the
