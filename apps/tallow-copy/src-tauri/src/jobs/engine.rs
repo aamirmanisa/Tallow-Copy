@@ -1,5 +1,4 @@
 use crate::jobs::store::{default_engine_capabilities, JobStore};
-#[cfg(not(test))]
 use crate::jobs::types::{
     ErrorCategory, JobError, JobPhase, JobProgress, JobState, JobSummary, RecommendedAction,
 };
@@ -11,29 +10,19 @@ use crate::jobs::types::{
     CommandError, DeletePolicy, EngineCapabilities, JobPlan, JobRecord, JobRequest, MetadataMode,
     TransferMode, VerifyMode,
 };
-#[cfg(not(test))]
 use crate::jobs::types::{
     JobFileEvent, JobRuntimeErrorEvent, EVENT_JOB_CANCELLED, EVENT_JOB_COMPLETED, EVENT_JOB_ERROR,
     EVENT_JOB_FILE_FINISHED, EVENT_JOB_FILE_STARTED, EVENT_JOB_PROGRESS, EVENT_JOB_STARTED,
 };
-#[cfg(not(test))]
 use std::collections::HashMap;
 use std::path::Path;
-#[cfg(not(test))]
 use std::sync::{Mutex, OnceLock};
-#[cfg(not(test))]
 use std::thread;
-#[cfg(not(test))]
 use std::time::{Duration, Instant};
 use tallow_copy_engine as native;
-#[cfg(not(test))]
 use tauri::{Emitter, Manager};
 
-#[cfg(not(test))]
 pub type EngineAppHandle = tauri::AppHandle;
-
-#[cfg(test)]
-pub type EngineAppHandle = ();
 
 /// Adapter boundary between Tauri commands and the copy implementation.
 ///
@@ -130,13 +119,11 @@ impl CopyEngine for SimulatedEngine {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NativeTallowEngine;
 
-#[cfg(not(test))]
 fn native_controls() -> &'static Mutex<HashMap<String, native::CopyControl>> {
     static CONTROLS: OnceLock<Mutex<HashMap<String, native::CopyControl>>> = OnceLock::new();
     CONTROLS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-#[cfg(not(test))]
 impl CopyEngine for NativeTallowEngine {
     fn capabilities(&self) -> EngineCapabilities {
         let mut capabilities = default_engine_capabilities();
@@ -404,7 +391,6 @@ fn app_plan_details_from_native(
     (operations, totals, risk_summary)
 }
 
-#[cfg(not(test))]
 fn run_native_execution(
     app: tauri::AppHandle,
     record: JobRecord,
@@ -597,7 +583,6 @@ fn run_native_execution(
     }
 }
 
-#[cfg(not(test))]
 fn progress_from_native_event(
     record: &JobRecord,
     event: &native::CopyProgressEvent,
@@ -625,7 +610,6 @@ fn progress_from_native_event(
     }
 }
 
-#[cfg(not(test))]
 fn active_file_from_native_event(
     event: &native::CopyProgressEvent,
     bytes_copied: u64,
@@ -638,7 +622,6 @@ fn active_file_from_native_event(
     }
 }
 
-#[cfg(not(test))]
 fn operation_kind_from_native_action(
     action_kind: &native::CopyActionKind,
     reason: &str,
@@ -656,7 +639,6 @@ fn operation_kind_from_native_action(
     }
 }
 
-#[cfg(not(test))]
 fn progress_from_report(
     record: &JobRecord,
     report: &native::CopyReport,
@@ -674,7 +656,11 @@ fn progress_from_report(
         backend: record.plan.request.backend_mode.clone(),
         bytes_copied,
         bytes_total,
-        files_copied: report.copied_files + report.verified_files,
+        // NOT `copied + verified`: on a job that copies WITH verification the same files are
+        // counted in both, so the sum double-counted and could exceed the plan total - a two-file
+        // copy with the app's default Size verification reported 4 of 2 files. Verified files are
+        // a subset of copied ones for every mode this app can request.
+        files_copied: report.copied_files,
         files_total: record.plan.totals.files,
         files_skipped: report.skipped_files,
         error_count: report.errors.len() as u64,
@@ -684,7 +670,6 @@ fn progress_from_report(
     }
 }
 
-#[cfg(not(test))]
 fn summary_from_report(
     record: &JobRecord,
     report: &native::CopyReport,
@@ -701,7 +686,11 @@ fn summary_from_report(
         verify_mode: record.plan.request.verify_mode.clone(),
         bytes_copied: report.bytes_copied,
         bytes_total: record.plan.totals.bytes,
-        files_copied: report.copied_files + report.verified_files,
+        // NOT `copied + verified`: on a job that copies WITH verification the same files are
+        // counted in both, so the sum double-counted and could exceed the plan total - a two-file
+        // copy with the app's default Size verification reported 4 of 2 files. Verified files are
+        // a subset of copied ones for every mode this app can request.
+        files_copied: report.copied_files,
         files_skipped: report.skipped_files,
         error_count: report.errors.len() as u64,
         elapsed_seconds: elapsed,
@@ -710,12 +699,10 @@ fn summary_from_report(
     }
 }
 
-#[cfg(not(test))]
 fn command_error_from_copy_error(code: &str, error: &native::CopyError) -> CommandError {
     CommandError::new(code, error.message.clone())
 }
 
-#[cfg(not(test))]
 fn job_error_from_copy_error(error: &native::CopyError) -> JobError {
     JobError {
         path: error.path.as_ref().map(|path| path_to_string(path)),
@@ -740,7 +727,6 @@ fn path_to_string(path: &Path) -> String {
     path.to_string_lossy().to_string()
 }
 
-#[cfg(not(test))]
 fn planned_with_state(mut record: JobRecord, state: JobState) -> JobRecord {
     record.state = state;
     record
@@ -1032,5 +1018,74 @@ mod tests {
             ops_gap.iter().map(|op| op.kind.clone()).collect::<Vec<_>>()
         );
 
+    }
+    #[test]
+    fn the_reports_the_app_shows_do_not_double_count_verified_files() {
+        use crate::jobs::store::JobStore;
+        use crate::jobs::types::JobPhase;
+
+        let scratch = Scratch::new("reports");
+        let src = scratch.join("src");
+        let dst = scratch.join("dst");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("a.txt"), b"alpha").unwrap();
+        fs::write(src.join("b.txt"), vec![1u8; 2048]).unwrap();
+
+        let store = JobStore::default();
+        let req = real_request(&src, &dst); // VerifyMode::Size, the app's declared default
+        let plan = native::plan(native_job_from_request(&req)).unwrap();
+        let (ops, totals, risk) = app_plan_details_from_native(&req, &plan);
+        let planned = store
+            .plan_job_with_details(req.clone(), ops, totals, risk)
+            .expect("plan");
+        let record = store.get_job(&planned.plan_id).expect("stored record");
+
+        let report = native::execute(&plan);
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(report.copied_files, 2);
+        assert_eq!(
+            report.verified_files, 2,
+            "verification covers the same files, which is what made the old sum read 4"
+        );
+
+        let progress = super::progress_from_report(&record, &report, JobPhase::Copying, 0.5);
+        assert_eq!(progress.files_copied, 2);
+        assert_eq!(progress.files_total, 2);
+        assert!(
+            progress.files_copied <= progress.files_total,
+            "progress must never claim more files than the plan holds: {progress:?}"
+        );
+        assert!(progress.bytes_copied <= progress.bytes_total);
+        assert!(progress.rate_bytes_per_second > 0.0);
+        assert_eq!(progress.error_count, 0);
+
+        let summary = super::summary_from_report(&record, &report, 0.5);
+        assert_eq!(summary.files_copied, 2, "the final summary carries the same rule");
+        assert_eq!(summary.bytes_copied, report.bytes_copied);
+        assert_eq!(summary.phase, JobPhase::Completed);
+    }
+
+    #[test]
+    fn an_engine_error_reaches_the_app_categorized() {
+        let scratch = Scratch::new("errors");
+        let src = scratch.join("src");
+        fs::create_dir_all(&src).unwrap();
+        let mut req = real_request(&src, &scratch.join("dst"));
+        req.source = scratch.join("does-not-exist").to_string_lossy().to_string();
+
+        let error = native::plan(native_job_from_request(&req))
+            .expect_err("a missing source must fail to plan");
+
+        let command = super::command_error_from_copy_error("native_plan_failed", &error);
+        assert_eq!(command.code, "native_plan_failed");
+        assert!(!command.message.is_empty());
+
+        let job_error = super::job_error_from_copy_error(&error);
+        assert!(
+            job_error.path.is_some(),
+            "the failing path must reach the UI: {job_error:?}"
+        );
+        assert!(!job_error.message.is_empty());
+        println!("engine error mapped to category {:?}", job_error.category);
     }
 }

@@ -340,3 +340,36 @@ work depends on them today.
 - `TALLOW_SPEC.md`'s grammar and compliance passes (`@legal`, privacy qualifiers) were read for
   integration constraints only; no line-level audit of its claims was performed.
 - No claims are made here about `tallow-search/`, `hackthecart/` or other trees.
+
+## App integration (verified 2026-10-08)
+
+The Tauri app is the engine's only other caller, and its side of the seam was **gated out of test
+builds** (`#[cfg(not(test))]` on `NativeTallowEngine`, its request mapping and its plan
+translation), with `SimulatedEngine` - a stand-in that touches no disk and no engine - covering the
+tests instead. So the integration had never been compiled in a test build, let alone exercised, and
+that is why no app-side verification was possible (together with the missing `icons/icon.png`, which
+broke `tauri::generate_context!` for every cargo command).
+
+Now: every `#[cfg(not(test))]` gate in `jobs/engine.rs` is removed, so the real integration compiles
+and is tested. App crate `cargo test`: **30 passed / 0 failed** (the suite could not run at all
+before). Covered - the mapping table (including Mirror-without-delete-permission degrading to Sync
+rather than Mirror, and the concrete thread count never reaching the engine as `0`, where 0 means
+"derive from the path class"); a real plan + execute through the app's own mapping with the bytes
+checked on disk; the incrementality of a repeat Sync (incremental, because the app's declared default
+metadata mode is `Timestamps`); the `Update`-vs-`Copy` translation; the progress/summary builders;
+and engine-error categorisation.
+
+Found and fixed by that pass: `progress_from_report` and `summary_from_report` computed
+`files_copied = copied_files + verified_files`. On a copy-with-verification job the same files are in
+both counts, so a two-file copy under the app's default Size verification reported **4 of 2 files**
+(measured: `verified_files == copied_files == 2`). Both now use `copied_files`; verified files are a
+subset of copied files for every mode the app can request.
+
+Also confirmed honest: `capabilities()` declares `supports_resume`, `supports_manifest`,
+`supports_security_metadata` and `supports_direct_io` all **false**, matching what the engine does.
+
+Still not covered: the Tauri event plumbing itself (the `emit` calls and the worker thread in
+`run_native_execution`). Driving it needs an `AppHandle<Wry>` - Tauri's mock runtime is a different
+runtime parameter, and making the trait runtime-generic would break its object safety - so it is
+reachable only in a running app, which the icon fix has now at least made possible.
+
