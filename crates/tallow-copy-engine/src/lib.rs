@@ -750,6 +750,80 @@ fn nearest_existing(path: &Path) -> Option<PathBuf> {
     None
 }
 
+/// Collapse `.` and `..` segments lexically, without touching the filesystem.
+///
+/// `..` only pops a real name: it never climbs past the root, and it is kept as-is when the
+/// preceding segment is itself `..` (so `../../x` stays relative rather than silently becoming
+/// wrong). This matters for destinations that do not exist yet, where the filesystem cannot answer.
+fn lexical_clean(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => match out.components().next_back() {
+                Some(Component::Normal(_)) => {
+                    out.pop();
+                }
+                Some(Component::RootDir) | Some(Component::Prefix(_)) => {}
+                _ => out.push(".."),
+            },
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// Resolve a caller-supplied path: absolute, no `.`/`..` segments, symlinked PARENTS resolved.
+///
+/// The FINAL component is deliberately left exactly as given. Whether a symlink is followed,
+/// recreated or skipped is `LinkPolicy`'s decision, and canonicalising the last component here
+/// would make that decision for it - `Preserve` exists precisely to copy a link as a link.
+///
+/// Parents are resolved through `canonicalize`, walking up to the nearest existing ancestor for a
+/// destination that does not exist yet (the same trick `device_of` uses). This is what makes a
+/// destination reached through a symlinked directory plan against the real path, so a copy and a
+/// later comparison agree on which file they mean.
+pub fn normalise_path(path: &Path) -> PathBuf {
+    if path.as_os_str().is_empty() {
+        return PathBuf::new();
+    }
+    let absolute = if path.is_absolute() {
+        lexical_clean(path)
+    } else {
+        match std::env::current_dir() {
+            Ok(cwd) => lexical_clean(&cwd.join(path)),
+            Err(_) => lexical_clean(path),
+        }
+    };
+
+    // No final component to preserve (root, or a bare `..`): nothing to resolve.
+    let (Some(name), Some(parent)) = (absolute.file_name(), absolute.parent()) else {
+        return absolute;
+    };
+
+    let mut candidate = parent.to_path_buf();
+    let mut missing: Vec<std::ffi::OsString> = Vec::new();
+    loop {
+        match candidate.canonicalize() {
+            Ok(mut resolved) => {
+                for part in missing.iter().rev() {
+                    resolved.push(part);
+                }
+                resolved.push(name);
+                return resolved;
+            }
+            Err(_) => match (candidate.file_name(), candidate.parent()) {
+                (Some(part), Some(up)) if up != candidate => {
+                    missing.push(part.to_os_string());
+                    candidate = up.to_path_buf();
+                }
+                _ => return absolute,
+            },
+        }
+    }
+}
+
 /// Device id of the filesystem holding `path`, looking up the tree when it does not exist yet.
 #[cfg(unix)]
 fn device_of(path: &Path) -> Option<u64> {
@@ -962,8 +1036,15 @@ pub fn destination_matches(
     destination_matches_inner(source, &source_meta, destination, &destination_meta, skip)
 }
 
-pub fn plan(job: CopyJob) -> Result<CopyPlan, CopyError> {
+pub fn plan(mut job: CopyJob) -> Result<CopyPlan, CopyError> {
     let started = std::time::Instant::now();
+    // Pipeline step 1: normalise. Callers hand over relative paths, `.`/`..` segments, trailing
+    // slashes or paths under a symlinked parent; the plan, the report and the resume journal are
+    // all built from these paths, so they are resolved once here instead of being left for every
+    // caller (and every future caller) to get right. See `normalise_path` for what is and is not
+    // resolved. Nothing existing is touched: this is lexical work plus a parent lookup.
+    job.source = normalise_path(&job.source);
+    job.destination = normalise_path(&job.destination);
     validate_policies(&job)?;
     // Symlink-aware existence check: `Preserve` also copies dangling links, which
     // `Path::exists` would reject because it follows the link.
@@ -3617,6 +3698,100 @@ mod tests {
         // A hint must never turn a copy into a failure, even for paths that do not exist.
         let missing = Path::new("/nonexistent-root/nope/deeper");
         let _ = recommended_threads(missing, missing);
+    }
+
+    #[test]
+    fn paths_are_normalised_before_planning() {
+        use std::path::Component;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::create_dir_all(root.join("sub")).unwrap();
+        fs::write(root.join("sub/file.txt"), b"x").unwrap();
+
+        // A source with `.` and `..` inside it, a destination with a trailing slash.
+        let messy_source = root.join("sub/./../sub/file.txt");
+        let messy_destination = root.join("out/");
+        let planned = plan(CopyJob::copy(&messy_source, &messy_destination)).unwrap();
+
+        assert!(planned.job.source.is_absolute(), "{:?}", planned.job.source);
+        assert!(
+            !planned
+                .job
+                .source
+                .components()
+                .any(|c| matches!(c, Component::CurDir | Component::ParentDir)),
+            "no `.`/`..` left in the planned source: {:?}",
+            planned.job.source
+        );
+        assert_eq!(planned.job.source, normalise_path(&root.join("sub/file.txt")));
+        assert_eq!(planned.job.destination, normalise_path(&root.join("out")));
+        assert!(
+            !planned.job.destination.to_string_lossy().ends_with('/'),
+            "trailing slash should be gone: {:?}",
+            planned.job.destination
+        );
+
+        // A relative path is made absolute against the working directory, and `..` pops the
+        // segment before it (`relative/..` cancels `relative`, not `some`).
+        let cwd = std::env::current_dir().unwrap();
+        assert_eq!(
+            normalise_path(Path::new("some/relative/../otherwise/path")),
+            normalise_path(&cwd.join("some/otherwise/path"))
+        );
+        assert_eq!(
+            normalise_path(Path::new("../x")),
+            normalise_path(&cwd.join("../x"))
+        );
+        // `..` never climbs past the root.
+        assert_eq!(normalise_path(Path::new("/../x")), PathBuf::from("/x"));
+        // The normaliser is idempotent, which is what lets callers run it first without harm.
+        let once = normalise_path(&messy_source);
+        assert_eq!(normalise_path(&once), once);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_parents_are_resolved_but_the_final_component_is_left_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let real = root.join("real");
+        fs::create_dir_all(&real).unwrap();
+        fs::write(real.join("payload.txt"), b"payload").unwrap();
+
+        // A symlinked DIRECTORY: a destination reached through it resolves to the real path, so a
+        // copy and any later comparison agree on which file they mean.
+        let link_dir = root.join("linkdir");
+        std::os::unix::fs::symlink(&real, &link_dir).unwrap();
+        let through_link = plan(CopyJob::copy(
+            real.join("payload.txt"),
+            link_dir.join("nested/copy.txt"),
+        ))
+        .unwrap();
+        assert_eq!(
+            through_link.job.destination,
+            normalise_path(&real.canonicalize().unwrap().join("nested/copy.txt")),
+            "a symlinked parent must be resolved: {:?}",
+            through_link.job.destination
+        );
+        assert!(
+            !through_link.job.destination.starts_with(&link_dir),
+            "the link name should not survive in the planned path: {:?}",
+            through_link.job.destination
+        );
+
+        // A symlink as the FINAL component is NOT resolved: LinkPolicy owns that decision, and
+        // `Preserve` exists to copy a link as a link rather than as its target.
+        let final_link = root.join("dlink");
+        std::os::unix::fs::symlink(&real, &final_link).unwrap();
+        let keep_link =
+            plan(CopyJob::copy(real.join("payload.txt"), final_link.clone())).unwrap();
+        assert_eq!(
+            keep_link.job.destination.file_name().unwrap(),
+            "dlink",
+            "the final component must be kept as given: {:?}",
+            keep_link.job.destination
+        );
     }
 
     #[test]
