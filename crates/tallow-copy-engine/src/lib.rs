@@ -331,8 +331,9 @@ pub enum SkipPolicy {
     SizeMtimeHash,
     /// Read and hash both files unconditionally, ignoring size and mtime.
     Hash,
-    /// NOT IMPLEMENTED: planning treats it like `Hash`, and verification refuses it, so a
-    /// manifest job cannot silently behave like some other policy.
+    /// NOT IMPLEMENTED: planning treats it like `Hash`. Unlike the verify-side `Manifest`
+    /// this is not refused, because it still does real work - a full hash comparison - which
+    /// is stronger than the manifest lookup it claims; it is only the mechanism that differs.
     Manifest,
 }
 
@@ -357,11 +358,11 @@ pub enum MetadataPolicy {
     DataOnly,
     Timestamps,
     Attributes,
-    /// Forward-looking: preserve extended security attributes (SELinux, ACLs). Not yet wired.
-    #[allow(dead_code)]
+    /// NOT IMPLEMENTED: refused by `plan()` and `execute()` with an `Unsupported` error
+    /// instead of silently copying data without the security context.
     Security,
-    /// Forward-looking: preserve file ownership (uid/gid). Not yet wired.
-    #[allow(dead_code)]
+    /// NOT IMPLEMENTED: refused by `plan()` and `execute()` with an `Unsupported` error
+    /// instead of silently dropping ownership.
     Owner,
     All,
 }
@@ -521,7 +522,42 @@ impl CopyJob {
     }
 }
 
+/// Reject policy combinations this build cannot honour. Everything selectable through the
+/// API - including whatever the desktop app maps onto it - either does something real or
+/// fails loudly here, instead of being accepted and quietly ignored. Called from `plan()` and
+/// from `execute()`, so a hand-built `CopyPlan` cannot bypass it.
+fn validate_policies(job: &CopyJob) -> Result<(), CopyError> {
+    match &job.metadata {
+        MetadataPolicy::Security => {
+            return Err(unsupported(
+                Some(job.source.clone()),
+                "metadata policy Security (SELinux contexts / POSIX ACLs) is not implemented in \
+                 this build; select DataOnly, Timestamps, Attributes or All",
+            ));
+        }
+        MetadataPolicy::Owner => {
+            return Err(unsupported(
+                Some(job.source.clone()),
+                "metadata policy Owner (uid/gid preservation) is not implemented in this build; \
+                 select DataOnly, Timestamps, Attributes or All",
+            ));
+        }
+        _ => {}
+    }
+
+    if matches!(job.verify, VerifyPolicy::Manifest) {
+        return Err(unsupported(
+            Some(job.source.clone()),
+            "verify policy Manifest is not implemented in this build; select FullHash, \
+             SampledHash or Size",
+        ));
+    }
+
+    Ok(())
+}
+
 pub fn plan(job: CopyJob) -> Result<CopyPlan, CopyError> {
+    validate_policies(&job)?;
     // Symlink-aware existence check: `Preserve` also copies dangling links, which
     // `Path::exists` would reject because it follows the link.
     if fs::symlink_metadata(&job.source).is_err() {
@@ -651,6 +687,15 @@ pub fn execute_with_control<F>(
 where
     F: FnMut(CopyProgressEvent),
 {
+    // Checked before any work: an embedder holding a CopyPlan directly (or an app version
+    // that predates validation) must not be able to run a policy this build cannot honour.
+    if let Err(error) = validate_policies(&plan.job) {
+        return CopyReport {
+            errors: vec![error],
+            ..CopyReport::default()
+        };
+    }
+
     let dry_run = plan.job.dry_run || matches!(plan.job.mode, CopyMode::DryRun);
     if should_parallel_copy(plan, dry_run) {
         return execute_parallel_copy(plan, control, progress);
@@ -2024,6 +2069,8 @@ fn verify_after_copy(
         VerifyPolicy::SampledHash => {
             apply_verify_result(verify_sampled_hash(source, destination), report);
         }
+        // Unreachable through plan()/execute(), which refuse Manifest up front; kept so a
+        // future caller reaching verification directly still cannot get a silent downgrade.
         VerifyPolicy::Manifest => apply_verify_result(
             Err(unsupported(
                 Some(destination.to_path_buf()),
@@ -2574,6 +2621,60 @@ mod tests {
     }
 
     #[test]
+    fn sizemtimehash_is_the_variant_that_does_not_trust_mtime() {
+        // The pending semantics decision, recorded as a test: SizeMtimeHash keeps hashing both
+        // files on the matching path. It has to - if it trusted size+mtime alone it would be
+        // exactly SizeMtime and the variant would have no reason to exist. The cost is real
+        // and documented: it reads both files in full on files that are already in sync.
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("src.bin");
+        let destination = tmp.path().join("dst.bin");
+        fs::write(&source, b"AAAA").unwrap();
+        fs::write(&destination, b"BBBB").unwrap(); // same length, different bytes
+        let mtime = fs::metadata(&source).unwrap().modified().unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&destination)
+            .unwrap()
+            .set_modified(mtime)
+            .unwrap();
+
+        // Same size, same mtime, different content: SizeMtime trusts the metadata and skips.
+        let mut trusting = CopyJob::copy(&source, &destination);
+        trusting.skip = SkipPolicy::SizeMtime;
+        let trusting_plan = plan(trusting).unwrap();
+        assert!(
+            trusting_plan
+                .actions
+                .iter()
+                .all(|action| matches!(action.kind, CopyActionKind::Skip)),
+            "SizeMtime is the cheap variant: {:?}",
+            trusting_plan
+                .actions
+                .iter()
+                .map(|action| (&action.kind, &action.reason))
+                .collect::<Vec<_>>()
+        );
+
+        // SizeMtimeHash reads the bytes and catches the impostor.
+        let mut thorough = CopyJob::copy(&source, &destination);
+        thorough.skip = SkipPolicy::SizeMtimeHash;
+        let thorough_plan = plan(thorough).unwrap();
+        assert!(
+            thorough_plan
+                .actions
+                .iter()
+                .any(|action| matches!(action.kind, CopyActionKind::Copy)),
+            "SizeMtimeHash must catch a same-size, same-mtime impostor: {:?}",
+            thorough_plan
+                .actions
+                .iter()
+                .map(|action| (&action.kind, &action.reason))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
     fn an_unchanged_destination_is_verified_not_skipped_when_a_policy_asks_for_it() {
         let tmp = tempfile::tempdir().unwrap();
         let source = tmp.path().join("src.bin");
@@ -2640,7 +2741,7 @@ mod tests {
     }
 
     #[test]
-    fn manifest_verification_is_refused_rather_than_silently_downgraded() {
+    fn manifest_verification_is_refused_before_anything_is_copied() {
         let tmp = tempfile::tempdir().unwrap();
         let source = tmp.path().join("src.bin");
         let destination = tmp.path().join("dst.bin");
@@ -2648,18 +2749,11 @@ mod tests {
 
         let mut job = CopyJob::copy(&source, &destination);
         job.verify = VerifyPolicy::Manifest;
-        let plan = plan(job).unwrap();
-        let report = execute(&plan);
 
-        assert_eq!(report.verified_files, 0, "Manifest must not count as verified");
-        assert!(
-            report
-                .errors
-                .iter()
-                .any(|error| matches!(error.category, CopyErrorCategory::Unsupported)),
-            "expected an Unsupported error, got {:?}",
-            report.errors
-        );
+        let error = plan(job).expect_err("Manifest must be refused, not downgraded");
+        assert!(matches!(error.category, CopyErrorCategory::Unsupported));
+        assert!(error.message.contains("Manifest"), "{}", error.message);
+        assert!(!destination.exists(), "a refused plan must copy nothing");
     }
 
     #[test]
