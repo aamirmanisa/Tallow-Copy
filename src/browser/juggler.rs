@@ -16,8 +16,14 @@
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, Read, Write};
+// The Juggler transport hands the child two file descriptors (fd 3 / fd 4) via `dup2` in
+// `pre_exec`, then wraps the socket ends in `OwnedFd`. None of that exists on Windows, where the
+// equivalent transport needs named pipes, so the imports and `launch` below are Unix-only.
+#[cfg(unix)]
 use std::os::fd::OwnedFd;
+#[cfg(unix)]
 use std::os::unix::io::{AsRawFd, RawFd};
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -47,6 +53,7 @@ impl JugglerClient {
     ///
     /// Returns the child process (for lifecycle/cleanup) and a connected client.
     /// Blocks until Firefox signals readiness (`Juggler listening to the pipe`).
+    #[cfg(unix)]
     pub fn launch(config: &BrowserConfig) -> Result<(Child, Self), BrowserError> {
         // Two unix socket pairs: commands (we write → firefox fd 3) and
         // responses (firefox fd 4 → we read).
@@ -149,6 +156,20 @@ impl JugglerClient {
                 events,
                 timeout: config.timeout,
             },
+        ))
+    }
+
+    /// Windows has no file-descriptor inheritance, so the fd-3/fd-4 pipe transport the Juggler
+    /// protocol requires (`-juggler-pipe`) cannot be set up here. Return a clear reason rather than
+    /// letting the module fail to compile: everything else in this client is portable, so only
+    /// launching is missing, and callers propagate this as an ordinary error.
+    #[cfg(not(unix))]
+    pub fn launch(_config: &BrowserConfig) -> Result<(Child, Self), BrowserError> {
+        Err(BrowserError::ConnectionFailed(
+            "the Juggler browser transport passes file descriptors 3 and 4 to the browser process, \
+             which needs Unix fd inheritance; on Windows this requires a named-pipe transport that \
+             is not implemented"
+                .to_string(),
         ))
     }
 
