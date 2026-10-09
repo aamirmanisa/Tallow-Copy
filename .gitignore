@@ -33,3 +33,6 @@ crates/*/target/
 *.pem
 *.key
 credentials.json
+
+# personal Claude Code settings - machine-local paths, must not be published
+.claude/settings.local.json
