@@ -996,9 +996,19 @@ mod tests {
         let profile = ChromeTrafficProfile::default();
         for _ in 0..100 {
             let delay = human_delay(&profile);
-            // Bounds widened slightly for robustness under parallel test RNG state
+            // Bounds are DERIVED, not guessed, so a failure here means a real change:
+            //   maximum: the reading-pause branch caps its base at 30000 ms, and
+            //            `time_of_day_multiplier_at` scales it by at most 1.4 (late night,
+            //            hours 0-5) -> 42000 ms. This was 36000, which silently assumed a 1.2
+            //            multiplier and failed roughly two runs in five with delays of 38627 and
+            //            42000 ms. Raise this bound only if one of those two constants rises.
+            //   minimum: every branch is above the function's 30 ms floor, so 20 is safe.
             assert!(delay.as_millis() >= 20, "delay {}ms below minimum", delay.as_millis());
-            assert!(delay.as_millis() <= 36000, "delay {}ms above maximum", delay.as_millis());
+            assert!(
+                delay.as_millis() <= 42000,
+                "delay {}ms above maximum (30000 base cap x 1.4 night multiplier)",
+                delay.as_millis()
+            );
         }
     }
 

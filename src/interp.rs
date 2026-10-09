@@ -764,6 +764,8 @@ pub struct Interpreter {
     /// MLS group state for this interpreter. Held here, not in a process-global registry, so
     /// two interpreters cannot see or clobber each other's groups.
     mls_groups: HashMap<String, MlsGroupState>,
+    /// MixChannel state for this interpreter; see `MixChannelState`.
+    mix_channels: HashMap<String, MixChannelState>,
     /// Function definitions (name → AST node).
     functions: HashMap<String, FnDecl>,
     /// Methods registered from impl blocks (type::method → AST node).
@@ -828,6 +830,7 @@ impl Interpreter {
         Self {
             deferred_stack: Vec::new(),
             mls_groups: HashMap::new(),
+            mix_channels: HashMap::new(),
             functions: HashMap::new(),
             methods: HashMap::new(),
             constants: HashMap::new(),
@@ -7788,7 +7791,7 @@ impl Interpreter {
             | "MlsGroup.encrypt"
             | "MlsGroup.decrypt"
             | "MlsGroup.epoch" => {
-                return call_pec_sentinel(&mut self.mls_groups, name, positional);
+                return call_pec_sentinel(&mut self.mix_channels, &mut self.mls_groups, name, positional);
             }
             // ── End Phase 45+46 sentinels ──
 
@@ -26672,11 +26675,10 @@ fn call_quantum_safe_sentinel(name: &str, positional: Vec<Value>) -> Result<Valu
 // ── Phase 46: Privacy-Enhancing Computation sentinels ──
 // ══════════════════════════════════════════════════════════════════════════════
 
-/// Global MixChannel registry (emulated mix network — real Tor/Sphinx requires dedicated crates).
-static MIX_CHANNELS: std::sync::LazyLock<
-    std::sync::Mutex<std::collections::HashMap<String, MixChannelState>>,
-> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
-
+/// MixChannel state for one interpreter (emulated mix network - real Tor/Sphinx needs dedicated
+/// crates). Held on the `Interpreter` for the same reason the MLS groups below are: a
+/// process-global registry lets two interpreters in one process see - and clobber - each other's
+/// channels, and it is what forced the MixChannel tests to clear shared state to stay independent.
 struct MixChannelState {
     hops: i32,
     messages: Vec<(String, String)>, // (encrypted, plaintext)
@@ -26693,6 +26695,7 @@ struct MlsGroupState {
 
 #[inline(never)]
 fn call_pec_sentinel(
+    channels: &mut std::collections::HashMap<String, MixChannelState>,
     mls: &mut std::collections::HashMap<String, MlsGroupState>,
     name: &str,
     positional: Vec<Value>,
@@ -26717,17 +26720,14 @@ fn call_pec_sentinel(
                 .unwrap_or_default()
                 .as_secs();
 
-            // Register in global state
-            MIX_CHANNELS
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(
-                    channel_id.clone(),
-                    MixChannelState {
-                        hops,
-                        messages: Vec::new(),
-                    },
-                );
+            // Register on this interpreter
+            channels.insert(
+                channel_id.clone(),
+                MixChannelState {
+                    hops,
+                    messages: Vec::new(),
+                },
+            );
 
             Ok(Value::Struct {
                 name: "MixChannel".to_string(),
@@ -26762,12 +26762,7 @@ fn call_pec_sentinel(
             };
 
             // Layered encryption emulation using BLAKE3 (real onion routing requires Tor/Sphinx packet format)
-            let hops = MIX_CHANNELS
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get(&channel_id)
-                .map(|s| s.hops)
-                .unwrap_or(3);
+            let hops = channels.get(&channel_id).map(|s| s.hops).unwrap_or(3);
 
             let mut encrypted = message.clone();
             for i in 0..hops {
@@ -26779,10 +26774,8 @@ fn call_pec_sentinel(
             }
 
             // Store for later receive
-            if let Ok(mut channels) = MIX_CHANNELS.lock() {
-                if let Some(state) = channels.get_mut(&channel_id) {
-                    state.messages.push((encrypted.clone(), message));
-                }
+            if let Some(state) = channels.get_mut(&channel_id) {
+                state.messages.push((encrypted.clone(), message));
             }
 
             Ok(Value::String(encrypted))
@@ -26811,9 +26804,7 @@ fn call_pec_sentinel(
             };
 
             // Look up plaintext from stored messages (real mix network would require multi-hop decryption)
-            let plaintext = MIX_CHANNELS
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
+            let plaintext = channels
                 .get(&channel_id)
                 .and_then(|state| {
                     state
@@ -50917,11 +50908,40 @@ fn main() {
     // ── Phase 46: Privacy-Enhancing Computation tests ───────────────────
 
     #[test]
+    #[test]
+    fn mix_channel_state_is_per_interpreter() {
+        // Channels used to live in a process-global registry, so every interpreter in the process
+        // shared them and the tests had to clear that global to stay independent. They live on the
+        // Interpreter now, like the MLS groups next door.
+        let source = r#"
+fn main() {
+    let ch = MixChannel.create(3)
+    print(ch.hops)
+    let encrypted = MixChannel.send(ch, "per-interpreter")
+    print(encrypted.len() > 0)
+}
+"#;
+        let (_, first) = run(source);
+        assert_eq!(first, vec!["3", "true"]);
+
+        let mut second = Interpreter::new();
+        assert!(
+            second.mix_channels.is_empty(),
+            "a fresh interpreter must start with no mix channels"
+        );
+        let (tokens, _) = lexer::tokenize(source);
+        let program = Parser::parse(tokens).unwrap();
+        second.run(&program).unwrap();
+        assert_eq!(
+            second.output,
+            vec!["3", "true"],
+            "the second interpreter sees its own channel, not the first's"
+        );
+        assert_eq!(second.mix_channels.len(), 1);
+    }
+
+    #[test]
     fn test_mix_channel_send_receive() {
-        MIX_CHANNELS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
         let src = r#"
 fn main() {
     let ch = MixChannel.create(3)
@@ -50941,10 +50961,6 @@ fn main() {
 
     #[test]
     fn test_mix_channel_encrypted_differs_from_plain() {
-        MIX_CHANNELS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
         let src = r#"
 fn main() {
     let ch = MixChannel.create(5)
