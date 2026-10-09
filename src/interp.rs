@@ -50803,8 +50803,15 @@ fn main() {
         assert_eq!(output[4], "true");
     }
 
+    /// `MLS_GROUPS` is process-global state that these tests clear, so two of them running at
+    /// once can wipe the registry between another test's create and its next lookup - the
+    /// flake has nothing to do with the code under test. This lock serialises the MLS tests
+    /// among themselves; the rest of the suite still runs in parallel.
+    static MLS_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn test_mls_group_create_add_encrypt_decrypt() {
+        let _mls_guard = MLS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         MLS_GROUPS.lock().unwrap_or_else(|e| e.into_inner()).clear();
         let src = r#"
 fn main() {
@@ -50836,6 +50843,7 @@ fn main() {
 
     #[test]
     fn test_mls_group_epoch() {
+        let _mls_guard = MLS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         MLS_GROUPS.lock().unwrap_or_else(|e| e.into_inner()).clear();
         let src = r#"
 fn main() {
@@ -50858,6 +50866,7 @@ fn main() {
 
     #[test]
     fn test_mls_group_remove_member() {
+        let _mls_guard = MLS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         MLS_GROUPS.lock().unwrap_or_else(|e| e.into_inner()).clear();
         let src = r#"
 fn main() {
@@ -50877,6 +50886,7 @@ fn main() {
 
     #[test]
     fn test_mls_group_key_changes_on_membership() {
+        let _mls_guard = MLS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         MLS_GROUPS.lock().unwrap_or_else(|e| e.into_inner()).clear();
         let src = r#"
 fn main() {
