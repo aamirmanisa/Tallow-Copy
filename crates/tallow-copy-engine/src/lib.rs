@@ -1540,11 +1540,11 @@ fn plan_file(
             &destination_meta,
             &job.skip,
         )? {
+            // Any verify policy other than None asks for verification of a destination that
+            // looks unchanged, and so does CopyMode::Verify. Listing the policies inline here
+            // is how Size and SampledHash came to plan a Skip instead of a Verify.
             if matches!(job.mode, CopyMode::Verify)
-                || matches!(
-                    job.verify,
-                    VerifyPolicy::FullHash | VerifyPolicy::ReadAfterWrite | VerifyPolicy::Manifest
-                )
+                || !matches!(job.verify, VerifyPolicy::None)
             {
                 CopyAction {
                     kind: CopyActionKind::Verify,
@@ -2571,6 +2571,43 @@ mod tests {
         let err = verify_sampled_hash(&source, &destination).unwrap_err();
         assert!(matches!(err.category, CopyErrorCategory::VerifyMismatch));
         assert!(err.message.contains("sampled hash mismatch"), "{}", err.message);
+    }
+
+    #[test]
+    fn an_unchanged_destination_is_verified_not_skipped_when_a_policy_asks_for_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("src.bin");
+        let destination = tmp.path().join("dst.bin");
+        fs::write(&source, b"identical").unwrap();
+        fs::write(&destination, b"identical").unwrap();
+
+        // Size is the desktop app's default verify mode: an unchanged destination must be
+        // verified, not skipped, or the app's default promise is quietly empty.
+        for policy in [VerifyPolicy::Size, VerifyPolicy::SampledHash] {
+            let mut job = CopyJob::copy(&source, &destination);
+            job.verify = policy.clone();
+            let plan = plan(job).unwrap();
+            assert!(
+                plan.actions
+                    .iter()
+                    .any(|action| matches!(action.kind, CopyActionKind::Verify)),
+                "policy {policy:?} must plan a Verify action, got {:?}",
+                plan.actions.iter().map(|a| &a.kind).collect::<Vec<_>>()
+            );
+            let report = execute(&plan);
+            assert_eq!(report.verified_files, 1, "policy {policy:?} must verify the file");
+            assert!(report.errors.is_empty(), "errors: {:?}", report.errors);
+        }
+
+        // With no policy and Copy mode, the unchanged file is still just a Skip.
+        let plan = plan(CopyJob::copy(&source, &destination)).unwrap();
+        assert!(
+            plan.actions
+                .iter()
+                .all(|action| !matches!(action.kind, CopyActionKind::Verify)),
+            "no policy asked for verification: {:?}",
+            plan.actions.iter().map(|a| &a.kind).collect::<Vec<_>>()
+        );
     }
 
     #[test]
