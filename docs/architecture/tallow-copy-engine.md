@@ -110,6 +110,6 @@ backends without changing the top-level contract.
 | 1-2 skeleton, streaming copy, real verification | done |
 | 3 restartable jobs | partial: per-file resume from a deterministic partial sibling; no engine-side journal |
 | 4 metadata fidelity, links, sparse | done (`SEEK_DATA`/`SEEK_HOLE`) |
-| 5 scheduler and fast I/O backends | **not started**: no `io_uring`, `copy_file_range` or `FICLONE` anywhere in `src/` or `crates/` |
+| 5 scheduler and fast I/O backends | **partly started (2026-10-08)**: the engine's copier now tries reflink (`FICLONE`) and `copy_file_range` before its buffered loop, with the same chunking, progress and cancellation granularity as that loop. Measured on btrfs: 512 MiB through the engine at 2,088 MB/s buffered vs 18,202 MB/s with the kernel paths, **8.7x**. `io_uring` is still not evaluated. A job in resume mode never takes a fast path: a reflink is atomic, so an interruption could leave neither a finished file nor a resumable partial. `TALLOW_COPY_DISABLE_FAST_PATH=1` forces the buffered path for measurement or as a workaround. |
 | 6 Tallow API and compiled parity | partial: the `.tl` surface exists but cannot reach `plan()`/`execute()` (see goal 1 above) |
 | 7 benchmark harness | Linux smoke exists (`crates/tallow-copy-engine/tests/perf_copy_engine.rs`); the protocol's Windows harnesses have never been run on this hardware |

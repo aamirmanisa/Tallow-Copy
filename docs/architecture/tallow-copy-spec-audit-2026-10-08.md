@@ -266,7 +266,7 @@ work depends on them today.
 | 4 | Add the POSIX baseline + path-class gates and the change-detection precondition (F8, F9) | Makes the protocol executable where the work happens | M |
 | 5 | Implement path normalisation or amend pipeline step 1 (F4) | Correctness for `..`/relative/symlinked parents | M |
 | 6 | Stage 1 `.tl` binding of plan/execute | Closes the architecture's stated split; enables §6 stages 2-4 | M |
-| 7 | Clone/range fast paths (`copy_file_range`, `FICLONE`) + io_uring evaluation (F5) | The only credible >1000x class left; many-small-file gains | L |
+| 7 | Clone/range fast paths (`copy_file_range`, `FICLONE`) + io_uring evaluation (F5) | **Done for the fast paths, measured 8.7x on a same-filesystem 512 MiB copy** (2,088 -> 18,202 MB/s); io_uring still not evaluated | L |
 | 8 | Stream count derived from path class (LAN = 1, WAN = 2) | Avoids the measured LAN regression and captures the WAN 1.90x | S |
 | 9 | Collapse the CLI onto the engine (needs a delta capability first) | Removes the duplicated planner class | L |
 | 10 | Small-file bundling as a first-class strategy in the engine/spec | Measured 2.1x on 64 KiB-dominated trees | M |

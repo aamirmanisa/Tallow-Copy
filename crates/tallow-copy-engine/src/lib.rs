@@ -32,17 +32,179 @@ pub const MIN_BUFFER_SIZE_BYTES: usize = 4096;
 ///
 /// The temporary is created in the same directory, so the rename stays on one filesystem and
 /// cannot fail with `EXDEV`.
+/// `FICLONE` from `linux/fs.h`: ask the filesystem to share the source's extents with the
+/// destination instead of moving bytes. Same-filesystem, same-filesystem-type only.
+#[cfg(target_os = "linux")]
+const FICLONE: libc::c_ulong = 0x4004_9409;
+
+/// Kernel paths tried per file, in order. Anything they refuse falls through to the buffered
+/// loop unchanged, so these are pure upside - but that also means a machine where they never
+/// engage looks identical from the outside, which is why the disable knob exists.
+///
+/// Set `TALLOW_COPY_DISABLE_FAST_PATH` to any non-empty value to force the generic path. It
+/// exists so the two can be measured against each other in one binary (see
+/// `bench_fast_paths_against_the_generic_loop`), and so a filesystem that misbehaves can be
+/// worked around without a rebuild.
+fn fast_paths_disabled() -> bool {
+    std::env::var_os("TALLOW_COPY_DISABLE_FAST_PATH").is_some_and(|value| !value.is_empty())
+}
+
+/// A copy_file_range failure that means "this filesystem cannot do it" rather than "this copy
+/// just failed". The first is a fallback; the second must surface.
+#[cfg(target_os = "linux")]
+fn is_unsupported_errno(err: &std::io::Error) -> bool {
+    matches!(
+        err.raw_os_error(),
+        Some(libc::EOPNOTSUPP) | Some(libc::EXDEV) | Some(libc::EINVAL) | Some(libc::ENOSYS)
+            | Some(libc::EPERM) | Some(libc::ENOTTY) | Some(libc::EBADF)
+    )
+}
+
+/// Reflink `source` onto `destination`. Both must already be open; the destination must be
+/// empty (a clone replaces the file's contents wholesale, which is why resume never takes
+/// this path). `Ok(false)` means the filesystem does not support reflinks - not an error.
+#[cfg(target_os = "linux")]
+fn try_reflink(source: &fs::File, destination: &fs::File) -> std::io::Result<bool> {
+    use std::os::unix::io::AsRawFd as _;
+    // SAFETY: plain ioctl on two fds we own; FICLONE takes the source fd as its argument and
+    // returns -1 with errno set when the filesystem refuses.
+    let rc = unsafe { libc::ioctl(destination.as_raw_fd(), FICLONE, source.as_raw_fd()) };
+    if rc == 0 {
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// Move up to `len` bytes from `offset` in `source` to `destination` using the kernel's
+/// `copy_file_range`. Returns `Ok(Some(bytes))` only when it finished the whole range;
+/// `Ok(None)` when the filesystem does not support it; `Err` when it broke part-way (the
+/// caller then redoes the file generically, because a half-copied destination must never be
+/// published).
+///
+/// Chunked at `chunk` - the SAME size the buffered loop would use - so that progress
+/// reporting and cancellation keep the granularity the caller already expects: a caller that
+/// cancels after N bytes must be able to stop the copy at N bytes, and `on_chunk` is where it
+/// gets the chance (return false from it to stop).
+#[cfg(target_os = "linux")]
+fn try_copy_file_range<A: FnMut(u64) -> bool>(
+    source: &fs::File,
+    destination: &fs::File,
+    offset: u64,
+    len: u64,
+    chunk: u64,
+    mut on_chunk: A,
+) -> std::io::Result<Option<u64>> {
+    use std::os::unix::io::AsRawFd as _;
+
+    let chunk = chunk.max(4096);
+    let mut off_in = offset as libc::loff_t;
+    let mut off_out = offset as libc::loff_t;
+    let mut remaining = len;
+    let mut moved = 0_u64;
+
+    while remaining > 0 {
+        let want = remaining.min(chunk);
+        // SAFETY: plain syscall on fds we own, with offsets we hold mutably for its duration.
+        let copied = unsafe {
+            libc::copy_file_range(
+                source.as_raw_fd(),
+                &mut off_in,
+                destination.as_raw_fd(),
+                &mut off_out,
+                want as libc::size_t,
+                0,
+            )
+        };
+        if copied < 0 {
+            let err = std::io::Error::last_os_error();
+            if moved == 0 && is_unsupported_errno(&err) {
+                return Ok(None);
+            }
+            return Err(err);
+        }
+        if copied == 0 {
+            break;
+        }
+        let copied = copied as u64;
+        moved += copied;
+        remaining = remaining.saturating_sub(copied);
+        // Progress after every chunk, so a cancelling callback stops this copy the same way it
+        // stops the buffered loop.
+        if !on_chunk(copied) {
+            return Ok(None);
+        }
+    }
+
+    Ok(Some(moved))
+}
+
+/// Try reflink, then copy_file_range, then give up so the caller uses the buffered loop.
+/// Returns the number of bytes the kernel moved, or `None` when neither path applied.
+///
+/// `resumable` is the job's REQUEST for resumability (resume mode), not whether this file
+/// happens to have a partial yet. A resumable job is sent straight to the buffered loop because
+/// a reflink is atomic: it either produces the whole file or nothing, so an interruption during
+/// one can leave neither a finished destination nor a resumable partial. Jobs that want
+/// partials keep the path that can produce them.
+#[cfg(target_os = "linux")]
+fn attempt_kernel_copy<A: FnMut(u64) -> bool>(
+    source: &fs::File,
+    destination: &fs::File,
+    offset: u64,
+    len: u64,
+    resumable: bool,
+    chunk: u64,
+    mut on_chunk: A,
+) -> Option<u64> {
+    if fast_paths_disabled() || len == 0 || resumable {
+        return None;
+    }
+    // A clone re-creates the whole file, so it can only serve a fresh destination.
+    if offset == 0 && matches!(try_reflink(source, destination), Ok(true)) {
+        on_chunk(len);
+        return Some(len);
+    }
+    match try_copy_file_range(source, destination, offset, len, chunk, &mut on_chunk) {
+        Ok(Some(moved)) if moved == len => Some(moved),
+        // Partial or unsupported: the caller redoes it generically.
+        _ => None,
+    }
+}
+
 pub fn copy_file(src: &Path, dst: &Path) -> std::io::Result<u64> {
     let meta = fs::metadata(src)?;
-    // Default to the kernel path: on Linux `fs::copy` uses copy_file_range, which both
-    // preserves holes AND reflinks on btrfs/XFS (1 GiB in ~5 ms). Never pre-empt it with a
-    // hand-rolled sparse copy — that was measured hundreds of times slower for no gain.
+    // Kernel paths first, in order of how much work they remove:
+    //   1. reflink (FICLONE) shares extents: metadata work instead of a byte copy.
+    //   2. `fs::copy`, which on Linux uses copy_file_range and preserves holes.
+    // `std::fs::copy` never issues FICLONE - an earlier comment here claimed it reflinked on
+    // btrfs, and that was simply wrong; the reflink has to be asked for explicitly.
+    // Never pre-empt either with a hand-rolled sparse copy: that was measured hundreds of
+    // times slower for no gain (the sparse redo below stays as a correctness guard).
     let tmp = temp_sibling(dst);
-    let written = match fs::copy(src, &tmp) {
-        Ok(n) => n,
-        Err(e) => {
-            let _ = fs::remove_file(&tmp);
-            return Err(e);
+    #[cfg(target_os = "linux")]
+    let cloned = {
+        let mut done = false;
+        if !fast_paths_disabled() {
+            if let (Ok(source_file), Ok(dest_file)) = (fs::File::open(src), fs::File::create(&tmp)) {
+                done = matches!(try_reflink(&source_file, &dest_file), Ok(true));
+            }
+        }
+        done
+    };
+    #[cfg(not(target_os = "linux"))]
+    let cloned = false;
+
+    // A reflink already produced the file: the bytes are shared with the source, and the
+    // reported count is the file length.
+    let written = if cloned {
+        meta.len()
+    } else {
+        match fs::copy(src, &tmp) {
+            Ok(n) => n,
+            Err(e) => {
+                let _ = fs::remove_file(&tmp);
+                return Err(e);
+            }
         }
     };
     preserve_mtime(&meta, &tmp);
@@ -1927,19 +2089,66 @@ where
 
     // Reuse the caller's buffer across files and size it to the smaller of the
     // configured buffer and this file: a 4 KiB file must not pay a 32 MiB zero-fill,
-    // and a large file must not re-allocate one for every file in the tree.
+    // and a large file must not re-allocate one for every file in the tree. It is sized
+    // BEFORE the fast path because the fast path chunks at the same size, so progress and
+    // cancellation keep the granularity the buffered loop would have given them.
     let wanted = copy_buffer_size(buffer_size_bytes, source_len);
     if buffer.len() < wanted {
         buffer.resize(wanted, 0_u8);
     }
     let buffer = buffer.as_mut_slice();
+    // Kernel fast paths, before any buffered work: reflink shares extents, copy_file_range
+    // moves the bytes inside the kernel. Both are opportunistic - a refusal falls through to
+    // the loop below with no change in behaviour - and both are skipped when the source length
+    // is unknown, since they need to know how much to move.
     let mut bytes = 0_u64;
+    #[cfg(target_os = "linux")]
+    let kernel_copied = {
+        let mut copied = false;
+        let remaining = if source_len == u64::MAX {
+            0
+        } else {
+            source_len.saturating_sub(resume_offset)
+        };
+        if remaining > 0 {
+            let mut moved_total = 0_u64;
+            let mut report_chunk = |chunk_bytes: u64| -> bool {
+                moved_total += chunk_bytes;
+                progress(progress_event(
+                    CopyProgressKind::BytesCopied,
+                    action,
+                    moved_total,
+                    files_done,
+                    files_total,
+                    None,
+                ));
+                !control.is_cancelled()
+            };
+            if let Some(moved) = attempt_kernel_copy(
+                &input,
+                &output,
+                resume_offset,
+                remaining,
+                resume,
+                wanted as u64,
+                &mut report_chunk,
+            ) {
+                bytes = moved;
+                copied = true;
+            }
+        }
+        copied
+    };
+    #[cfg(not(target_os = "linux"))]
+    let kernel_copied = false;
+
     // A resumed file is missing its prefix, so hashing only the tail would describe a
     // different byte sequence than the source. Report no streamed hash and let
-    // verification fall back to a full pair comparison.
-    let mut hasher = (hash_source && !resuming).then(blake3::Hasher::new);
+    // verification fall back to a full pair comparison. A kernel copy reads nothing, so there
+    // is no streamed hash to collect either - it is computed in its own pass below.
+    let mut hasher = (hash_source && !resuming && !kernel_copied).then(blake3::Hasher::new);
 
-    loop {
+    while !kernel_copied {
         if control.is_cancelled() {
             return Err(cancelled_error(Some(destination.to_path_buf())));
         }
@@ -1988,9 +2197,21 @@ where
         cleanup.disarm();
     }
 
+    // A kernel copy never read the bytes, so the streamed hash the caller asked for has to be
+    // computed in its own pass. That pass costs one read of the source; both fast paths are
+    // still far ahead of read+write, and the alternative would be to report no hash and make
+    // verification re-read both files.
+    let kernel_hash = if kernel_copied && hash_source && !resuming {
+        hash_file(source).ok()
+    } else {
+        None
+    };
+
     Ok(CopyOutcome {
         bytes,
-        source_hash: hasher.map(|active_hasher| active_hasher.finalize().to_hex().to_string()),
+        source_hash: hasher
+            .map(|active_hasher| active_hasher.finalize().to_hex().to_string())
+            .or(kernel_hash),
     })
 }
 
@@ -3036,6 +3257,127 @@ mod tests {
             content.len() as u64,
             "a stale partial must not be spliced onto the destination"
         );
+    }
+
+    #[test]
+    fn the_reflink_helper_answers_without_ever_failing_a_copy() {
+        // On a filesystem that supports reflinks this returns true; on one that does not it
+        // returns false. What it must never do is error, because a filesystem without reflink
+        // is a fallback, not a copy failure.
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("src.bin");
+        let destination = tmp.path().join("dst.bin");
+        fs::write(&source, vec![3u8; 64 * 1024]).unwrap();
+        let source_file = fs::File::open(&source).unwrap();
+        let destination_file = fs::File::create(&destination).unwrap();
+
+        let cloned = try_reflink(&source_file, &destination_file).expect("must not error");
+        drop(destination_file);
+        if cloned {
+            assert_eq!(fs::read(&destination).unwrap(), fs::read(&source).unwrap());
+        }
+        println!("reflink supported on this filesystem: {cloned}");
+    }
+
+    #[test]
+    fn the_range_copy_helper_moves_exactly_the_bytes_it_claims() {
+        // Covers both the whole-file case and the resume case (a nonzero offset), and the
+        // partial-request case: whatever it reports as moved must be on disk verbatim.
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("src.bin");
+        let destination = tmp.path().join("dst.bin");
+        let content: Vec<u8> = (0..=(256 * 1024)).map(|n| (n % 251) as u8).collect();
+        fs::write(&source, &content).unwrap();
+        let source_file = fs::File::open(&source).unwrap();
+
+        // A tail copy: the shape a resume uses. The destination already holds the prefix, and
+        // both offsets advance together - writing at an offset into an EMPTY file would punch a
+        // hole and make the file longer than the range requested.
+        let offset = 1024_u64;
+        let len = content.len() as u64 - offset;
+        fs::write(&destination, &content[..offset as usize]).unwrap();
+        let destination_file = fs::OpenOptions::new().write(true).open(&destination).unwrap();
+        let moved = try_copy_file_range(
+            &source_file,
+            &destination_file,
+            offset,
+            len,
+            64 * 1024,
+            |_chunk| true,
+        )
+        .expect("must not error");
+        drop(destination_file);
+        match moved {
+            Some(moved) => {
+                assert_eq!(moved, len, "must move the whole requested range");
+                assert_eq!(
+                    fs::read(&destination).unwrap(),
+                    content,
+                    "prefix plus transferred tail must be the whole file"
+                );
+            }
+            None => println!("copy_file_range unsupported on this filesystem; generic path used"),
+        }
+    }
+
+    /// Real A/B on this machine's filesystem, through the ENGINE's own copier rather than
+    /// through `copy_file`: `copy_file`'s generic branch is `std::fs::copy`, which already does a
+    /// kernel-side copy_file_range on Linux, so comparing those two measures kernel-vs-kernel and
+    /// shows nothing. This compares what the planner/executor actually does with and without the
+    /// fast paths: a user-space buffered loop versus the kernel.
+    #[test]
+    #[ignore = "writes 512 MiB twice; run with --ignored --nocapture"]
+    fn bench_fast_paths_against_the_generic_loop() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source_root = tmp.path().join("source");
+        let destination_root = tmp.path().join("destination");
+        fs::create_dir_all(&source_root).unwrap();
+        let source = source_root.join("bench.bin");
+        let block = vec![0x5au8; 8 * 1024 * 1024];
+        {
+            let mut file = fs::File::create(&source).unwrap();
+            for _ in 0..64 {
+                std::io::Write::write_all(&mut file, &block).unwrap();
+            }
+        }
+        let size = fs::metadata(&source).unwrap().len();
+
+        let mut measure = |fast: bool| -> f64 {
+            // SAFETY: single-threaded benchmark; the variable is set before the copy and the
+            // process exits shortly after, so nothing else can observe a torn environment.
+            unsafe {
+                if fast {
+                    std::env::remove_var("TALLOW_COPY_DISABLE_FAST_PATH");
+                } else {
+                    std::env::set_var("TALLOW_COPY_DISABLE_FAST_PATH", "1");
+                }
+            }
+            let destination = destination_root.join(if fast { "fast.bin" } else { "generic.bin" });
+            let mut job = CopyJob::copy(&source, &destination);
+            job.threads = 1;
+            job.verify = VerifyPolicy::None;
+            let plan = plan(job).expect("plan");
+            let started = std::time::Instant::now();
+            let report = execute(&plan);
+            let elapsed = started.elapsed().as_secs_f64();
+            assert_eq!(report.copied_files, 1, "errors: {:?}", report.errors);
+            assert_eq!(report.bytes_copied, size);
+            assert_eq!(
+                fs::metadata(&destination).unwrap().len(),
+                size,
+                "the destination must be the full file either way"
+            );
+            let _ = fs::remove_file(&destination);
+            (size as f64 / (1024.0 * 1024.0)) / elapsed
+        };
+
+        let generic = measure(false);
+        let fast = measure(true);
+        unsafe { std::env::remove_var("TALLOW_COPY_DISABLE_FAST_PATH") };
+        println!("512 MiB through the engine copier on {}", tmp.path().display());
+        println!("  buffered loop (fast paths disabled) : {generic:.1} MB/s");
+        println!("  kernel fast paths                   : {fast:.1} MB/s");
+        println!("  ratio                               : {:.1}x", fast / generic);
     }
 
     #[test]
