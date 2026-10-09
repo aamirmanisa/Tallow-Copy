@@ -325,7 +325,7 @@ work depends on them today.
 | 4 | Add the POSIX baseline + path-class gates and the change-detection precondition (F8, F9) | Makes the protocol executable where the work happens | M |
 | 5 | Implement path normalisation or amend pipeline step 1 (F4) | **Done (2026-10-08)**: `normalise_path` runs inside `plan()` - absolute, `.`/`..` collapsed lexically, trailing slashes gone, symlinked PARENTS resolved via canonicalize (nearest existing ancestor for a not-yet-existing destination), final component left to `LinkPolicy`. Verified by two engine tests and a real CLI copy through `./inner/../inner` into `out/./nested/../flat/`. | M |
 | 6 | Stage 1 `.tl` binding of plan/execute | Closes the architecture's stated split; enables §6 stages 2-4 | M |
-| 7 | Clone/range fast paths (`copy_file_range`, `FICLONE`) + io_uring evaluation (F5) | **Done for the fast paths, measured 8.7x on a same-filesystem 512 MiB copy** (2,088 -> 18,202 MB/s); io_uring still not evaluated | L |
+| 7 | Clone/range fast paths (`copy_file_range`, `FICLONE`) + io_uring evaluation (F5) | **Done for the fast paths, measured 8.7x on a same-filesystem 512 MiB copy** (2,088 -> 18,202 MB/s); io_uring now measured and declined - see the io_uring evaluation section: the loop plateaus at 256 KiB-1 MiB and does not improve with threads, so syscall cost is not the bottleneck; io_uring still not evaluated | L |
 | 8 | Stream count derived from path class (LAN = 1, WAN = 2) | **Done (2026-10-08)**: `recommended_threads` + `threads = 0` = auto in the `.tl` binding; SMB detected by both magics after a live mount corrected the first attempt | S |
 | 9 | Collapse the CLI onto the engine (needs a delta capability first) | **Done for the copy path (2026-10-08).** `tallow copy` directories now plan/execute through the engine (policies pinned to the old behaviour and baseline-verified); `delta-sync`'s per-file copies were ALREADY engine-backed via `copy_file_with_fallback`, and its stream count now comes from the engine's measured rule with `-j 0` (default 8 left alone: changing it is the owner's call). The two-way PLANNER stays in `transfer.rs` deliberately - reconciliation against remembered state is a different capability from copying, and the harmful part (duplicated skip/verify semantics) is now single-owner. | L |
 | 10 | Small-file bundling as a first-class strategy in the engine/spec | **Done engine-side (2026-10-08)**: `CopyPlan::bundling_hint()` + the three fields on the `.tl` plan record, keyed to the destination path class; verified against the live SMB mount (80 small files -> recommended). The archiving itself stays with the caller, since a tar changes what lands on the far side | M |
@@ -383,3 +383,38 @@ What is still unverified is only the app's *window*: real rendering, real user i
 glue in `execute` that wraps the handle and spawns the thread. The icon fix is what made running the
 app possible at all if that is ever wanted.
 
+## io_uring evaluation (2026-10-08)
+**Verdict: not justified for the engine's data path on the measured evidence.** The project's own
+research already set that bar - `apps/tallow-copy/docs/research/agent-09-implementation-stack-and-tallow-rust-integration.md`
+says "do not make io_uring an MVP dependency", "optimize with large buffers, batching, platform copy
+APIs, and worker scheduling **before** io_uring", and "consider io_uring backend on Linux only if
+benchmarks justify".
+
+Method: `crates/tallow-copy-engine/tests/io_uring_evaluation.rs` (ignored by default; dataset outside
+the repository per `docs/benchmarks/copy-benchmark-protocol.md`). Two runs of the same 512 MiB dataset
+on btrfs/nvme - the buffered loop with `TALLOW_COPY_DISABLE_FAST_PATH=1`, then the same dataset with
+fast paths enabled as the ceiling - because that loop is exactly what an async backend would replace.
+
+| case | MiB/s |
+| --- | --- |
+| buffered, 1 thread, 64 KiB / 256 KiB / 1 MiB / 4 MiB / 16 MiB buffers | 2681 / 3765 / 3631 / 2612 / 2008 |
+| buffered, 1 MiB buffer, 1 / 2 / 4 threads | 3556 / 3531 / 3556 |
+| kernel fast path, 1 MiB, 1 thread | 20480 |
+| small files (2000 x 32 KiB), buffered, 1 / 4 / 8 threads | 440 / 801 / 868 |
+| small files, fast path | 590 |
+
+Reading it: the loop **plateaus at 256 KiB-1 MiB and degrades with larger buffers**, and adding threads
+does not raise the ~3.5 GiB/s plateau - so per-operation syscall cost is not the limit, and that is the
+only cost io_uring removes. The kernel fast path is **5.6x faster** precisely because it never enters
+userspace at all. The operational targets are the NAS (47 MB/s measured) and the Hetzner link
+(25 MB/s), one to two orders of magnitude below the loop's plateau, so their bottleneck is the network
+and no syscall interface changes that. The one place concurrency clearly pays is many small files
+(440 -> 868 MiB/s at 8 threads) - already available through `threads`, and it is concurrency, not
+asynchronous I/O, that buys it.
+
+Honest limits: one machine (btrfs on nvme), one run each, and the numbers carry noise - a repeated
+1-thread row read 356 MiB/s instead of 3556, a transient writeback stall that the following run
+absorbed. So this is "not justified here", not a universal claim. Tallow's own io_uring runtime
+(`src/runtime/io_uring_runtime.rs`, feature `io-uring-backend`) is not reusable by the engine in any
+case: the engine crate is standalone and publishable, so it must not depend on the `tallow` crate;
+io_uring there would mean a new optional dependency in the engine itself.
