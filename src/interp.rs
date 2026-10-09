@@ -763,6 +763,9 @@ pub enum ImportSource {
 pub struct Interpreter {
     /// Stack of deferred blocks per function call frame (LIFO within each frame).
     pub deferred_stack: Vec<Vec<Block>>,
+    /// MLS group state for this interpreter. Held here, not in a process-global registry, so
+    /// two interpreters cannot see or clobber each other's groups.
+    mls_groups: HashMap<String, MlsGroupState>,
     /// Function definitions (name → AST node).
     functions: HashMap<String, FnDecl>,
     /// Methods registered from impl blocks (type::method → AST node).
@@ -826,6 +829,7 @@ impl Interpreter {
     pub fn new() -> Self {
         Self {
             deferred_stack: Vec::new(),
+            mls_groups: HashMap::new(),
             functions: HashMap::new(),
             methods: HashMap::new(),
             constants: HashMap::new(),
@@ -7771,7 +7775,7 @@ impl Interpreter {
             | "MlsGroup.encrypt"
             | "MlsGroup.decrypt"
             | "MlsGroup.epoch" => {
-                return call_pec_sentinel(name, positional);
+                return call_pec_sentinel(&mut self.mls_groups, name, positional);
             }
             // ── End Phase 45+46 sentinels ──
 
@@ -26534,11 +26538,9 @@ struct MixChannelState {
     messages: Vec<(String, String)>, // (encrypted, plaintext)
 }
 
-/// Global MLS group registry.
-static MLS_GROUPS: std::sync::LazyLock<
-    std::sync::Mutex<std::collections::HashMap<String, MlsGroupState>>,
-> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
-
+/// Per-interpreter MLS group state. It lives on the `Interpreter` instead of in a
+/// process-global registry: two interpreters in one process must not see - or clobber - each
+/// other's groups, and that is also what makes the MLS tests independent of each other.
 struct MlsGroupState {
     epoch: i32,
     members: Vec<String>,
@@ -26546,7 +26548,11 @@ struct MlsGroupState {
 }
 
 #[inline(never)]
-fn call_pec_sentinel(name: &str, positional: Vec<Value>) -> Result<Value, RuntimeError> {
+fn call_pec_sentinel(
+    mls: &mut std::collections::HashMap<String, MlsGroupState>,
+    name: &str,
+    positional: Vec<Value>,
+) -> Result<Value, RuntimeError> {
     match name {
         // ── MixChannel.create(hops) ──
         "MixChannel.create" => {
@@ -26731,8 +26737,8 @@ fn call_pec_sentinel(name: &str, positional: Vec<Value>) -> Result<Value, Runtim
             let group_key = blake3::hash(format!("mls_group_key:{group_id}:epoch0").as_bytes());
             let key_str = format!("{group_key}");
 
-            // Register in global state
-            MLS_GROUPS.lock().unwrap_or_else(|e| e.into_inner()).insert(
+            // Register in this interpreter's state
+            mls.insert(
                 group_id.clone(),
                 MlsGroupState {
                     epoch: 0,
@@ -26774,8 +26780,7 @@ fn call_pec_sentinel(name: &str, positional: Vec<Value>) -> Result<Value, Runtim
 
             // Update global state
             {
-                let mut groups = MLS_GROUPS.lock().unwrap_or_else(|e| e.into_inner());
-                let state = groups
+                let state = mls
                     .entry(group_id.clone())
                     .or_insert_with(|| MlsGroupState {
                         epoch: 0,
@@ -26825,8 +26830,7 @@ fn call_pec_sentinel(name: &str, positional: Vec<Value>) -> Result<Value, Runtim
 
             // Update global state
             {
-                let mut groups = MLS_GROUPS.lock().unwrap_or_else(|e| e.into_inner());
-                let state = groups
+                let state = mls
                     .entry(group_id.clone())
                     .or_insert_with(|| MlsGroupState {
                         epoch: 0,
@@ -26863,9 +26867,7 @@ fn call_pec_sentinel(name: &str, positional: Vec<Value>) -> Result<Value, Runtim
             };
 
             // Get current group key
-            let group_key = MLS_GROUPS
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
+            let group_key = mls
                 .get(&group_id)
                 .map(|s| s.group_key.clone())
                 .unwrap_or_default();
@@ -26904,9 +26906,7 @@ fn call_pec_sentinel(name: &str, positional: Vec<Value>) -> Result<Value, Runtim
             };
 
             // Fetch the current group key from global state.
-            let group_key = MLS_GROUPS
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
+            let group_key = mls
                 .get(&group_id)
                 .map(|s| s.group_key.clone())
                 .unwrap_or_default();
@@ -50803,16 +50803,40 @@ fn main() {
         assert_eq!(output[4], "true");
     }
 
-    /// `MLS_GROUPS` is process-global state that these tests clear, so two of them running at
-    /// once can wipe the registry between another test's create and its next lookup - the
-    /// flake has nothing to do with the code under test. This lock serialises the MLS tests
-    /// among themselves; the rest of the suite still runs in parallel.
-    static MLS_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    #[test]
+    fn mls_group_state_is_per_interpreter() {
+        // The registry lives on the Interpreter, so a fresh one starts empty and two
+        // interpreters in one process cannot share or clobber each other's groups. This is
+        // what replaced the process-global registry - and the test lock that registry needed.
+        let source = r#"
+fn main() {
+    let g = MlsGroup.create("shared-name")
+    let g = MlsGroup.add_member(g, "alice")
+    print(g.epoch)
+    print(len(g.members))
+}
+"#;
+        let (_, first) = run(source);
+        assert_eq!(first, vec!["1", "1"]);
+
+        let mut second = Interpreter::new();
+        assert!(
+            second.mls_groups.is_empty(),
+            "a fresh interpreter must start with no MLS groups"
+        );
+        let (tokens, _) = lexer::tokenize(source);
+        let program = Parser::parse(tokens).unwrap();
+        second.run(&program).unwrap();
+        assert_eq!(
+            second.output,
+            vec!["1", "1"],
+            "the second interpreter sees its own group, not the first's"
+        );
+        assert_eq!(second.mls_groups.len(), 1);
+    }
 
     #[test]
     fn test_mls_group_create_add_encrypt_decrypt() {
-        let _mls_guard = MLS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        MLS_GROUPS.lock().unwrap_or_else(|e| e.into_inner()).clear();
         let src = r#"
 fn main() {
     let group = MlsGroup.create("team-alpha")
@@ -50843,8 +50867,6 @@ fn main() {
 
     #[test]
     fn test_mls_group_epoch() {
-        let _mls_guard = MLS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        MLS_GROUPS.lock().unwrap_or_else(|e| e.into_inner()).clear();
         let src = r#"
 fn main() {
     let group = MlsGroup.create("epoch-test")
@@ -50866,8 +50888,6 @@ fn main() {
 
     #[test]
     fn test_mls_group_remove_member() {
-        let _mls_guard = MLS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        MLS_GROUPS.lock().unwrap_or_else(|e| e.into_inner()).clear();
         let src = r#"
 fn main() {
     let group = MlsGroup.create("remove-test")
@@ -50886,8 +50906,6 @@ fn main() {
 
     #[test]
     fn test_mls_group_key_changes_on_membership() {
-        let _mls_guard = MLS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        MLS_GROUPS.lock().unwrap_or_else(|e| e.into_inner()).clear();
         let src = r#"
 fn main() {
     let g1 = MlsGroup.create("key-change-test")
