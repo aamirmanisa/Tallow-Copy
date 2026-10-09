@@ -311,6 +311,9 @@ fn execute_rejects_a_hand_built_plan_with_an_unsupported_policy() {
         total_bytes: 4,
         skipped_files: 0,
         delete_files: 0,
+        // Mechanical: `timings` was added to CopyPlan for phase reporting. The assertions in
+        // this suite are untouched.
+        timings: Default::default(),
     };
 
     let report = execute(&hand_built);

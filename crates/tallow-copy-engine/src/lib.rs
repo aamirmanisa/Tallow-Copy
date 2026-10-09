@@ -3,7 +3,7 @@ use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::SystemTime;
 
@@ -196,7 +196,11 @@ fn sparse_copy_extents(src: &Path, dst: &Path) -> std::io::Result<u64> {
         }
         let data = data as u64;
         let hole = unsafe { libc::lseek(fd, data as libc::off_t, libc::SEEK_HOLE) };
-        let end = if hole < 0 { total } else { (hole as u64).min(total) };
+        let end = if hole < 0 {
+            total
+        } else {
+            (hole as u64).min(total)
+        };
         if end <= data {
             break;
         }
@@ -274,7 +278,6 @@ fn sparse_copy_extents(src: &Path, dst: &Path) -> std::io::Result<u64> {
     Ok(total)
 }
 
-
 /// Carry the source's modification time onto the destination.
 ///
 /// Required for the size+mtime skip predicate in `copy` / `delta-sync` to reach a warm
@@ -285,7 +288,6 @@ fn preserve_mtime(meta: &fs::Metadata, dst: &Path) {
         let _ = filetime::set_file_mtime(dst, FileTime::from_system_time(mtime));
     }
 }
-
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CopyMode {
@@ -428,6 +430,8 @@ pub struct CopyPlan {
     pub total_bytes: u64,
     pub skipped_files: u64,
     pub delete_files: u64,
+    /// Planning cost, carried so `execute` can report it beside the execution timings.
+    pub timings: CopyTimings,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -448,6 +452,30 @@ pub struct CopyError {
     pub recommended_action: String,
 }
 
+/// Wall-clock phase timings for a job, so a run can satisfy the benchmark protocol without
+/// external instrumentation.
+///
+/// Two honest notes on the shape of this:
+/// - Scanning and planning are ONE phase here (`plan_ms`): the plan is built while walking the
+///   source and destination, so reporting separate scan and plan figures would be inventing a
+///   boundary the code does not have.
+/// - `verify_ms` is a subset of `copy_ms`, not an addition to it: files are verified as they
+///   finish. It is reported separately because the protocol asks for the verification cost on
+///   its own.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct CopyTimings {
+    pub plan_ms: u64,
+    pub copy_ms: u64,
+    pub verify_ms: u64,
+}
+
+impl CopyTimings {
+    /// Plan plus execution. Verification is already counted inside `copy_ms`.
+    pub fn total_ms(&self) -> u64 {
+        self.plan_ms.saturating_add(self.copy_ms)
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Default)]
 pub struct CopyReport {
     pub copied_files: u64,
@@ -457,6 +485,8 @@ pub struct CopyReport {
     pub bytes_copied: u64,
     pub worker_threads_used: usize,
     pub errors: Vec<CopyError>,
+    /// When each phase ran and for how long. Populated by `plan` and `execute`.
+    pub timings: CopyTimings,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -577,6 +607,7 @@ fn validate_policies(job: &CopyJob) -> Result<(), CopyError> {
 }
 
 pub fn plan(job: CopyJob) -> Result<CopyPlan, CopyError> {
+    let started = std::time::Instant::now();
     validate_policies(&job)?;
     // Symlink-aware existence check: `Preserve` also copies dangling links, which
     // `Path::exists` would reject because it follows the link.
@@ -609,7 +640,7 @@ pub fn plan(job: CopyJob) -> Result<CopyPlan, CopyError> {
                 .unwrap_or(0),
             reason: "source symlink preserved as symlink".to_string(),
         });
-        return finish_plan(job, actions);
+        return finish_plan(job, actions, started);
     }
 
     let source_meta = fs::metadata(&job.source).map_err(|err| {
@@ -654,12 +685,16 @@ pub fn plan(job: CopyJob) -> Result<CopyPlan, CopyError> {
         ));
     }
 
-    finish_plan(job, actions)
+    finish_plan(job, actions, started)
 }
 
 /// Assemble the plan and its counters once every action is known. Split out so the
 /// symlink `Preserve` path can return a plan without duplicating the counting rules.
-fn finish_plan(job: CopyJob, actions: Vec<CopyAction>) -> Result<CopyPlan, CopyError> {
+fn finish_plan(
+    job: CopyJob,
+    actions: Vec<CopyAction>,
+    started: std::time::Instant,
+) -> Result<CopyPlan, CopyError> {
     let total_files = actions
         .iter()
         .filter(|action| matches!(action.kind, CopyActionKind::Copy | CopyActionKind::Verify))
@@ -685,6 +720,10 @@ fn finish_plan(job: CopyJob, actions: Vec<CopyAction>) -> Result<CopyPlan, CopyE
         total_bytes,
         skipped_files,
         delete_files,
+        timings: CopyTimings {
+            plan_ms: started.elapsed().as_millis() as u64,
+            ..CopyTimings::default()
+        },
     })
 }
 
@@ -721,6 +760,7 @@ where
         return execute_parallel_copy(plan, control, progress);
     }
 
+    let copy_started = std::time::Instant::now();
     let mut report = CopyReport::default();
     let mut files_done = 0_u64;
     let mut aggregate_bytes_done = 0_u64;
@@ -971,6 +1011,8 @@ where
         }
     }
 
+    report.timings.plan_ms = plan.timings.plan_ms;
+    report.timings.copy_ms = copy_started.elapsed().as_millis() as u64;
     report
 }
 
@@ -992,6 +1034,7 @@ fn execute_parallel_copy<F>(plan: &CopyPlan, control: &CopyControl, mut progress
 where
     F: FnMut(CopyProgressEvent),
 {
+    let copy_started = std::time::Instant::now();
     let mut report = CopyReport::default();
     let mut files_done = 0_u64;
     let mut aggregate_bytes_done = 0_u64;
@@ -1053,6 +1096,8 @@ where
         );
     }
 
+    report.timings.plan_ms = plan.timings.plan_ms;
+    report.timings.copy_ms = copy_started.elapsed().as_millis() as u64;
     report
 }
 
@@ -1616,9 +1661,7 @@ fn plan_file(
             // Any verify policy other than None asks for verification of a destination that
             // looks unchanged, and so does CopyMode::Verify. Listing the policies inline here
             // is how Size and SampledHash came to plan a Skip instead of a Verify.
-            if matches!(job.mode, CopyMode::Verify)
-                || !matches!(job.verify, VerifyPolicy::None)
-            {
+            if matches!(job.mode, CopyMode::Verify) || !matches!(job.verify, VerifyPolicy::None) {
                 CopyAction {
                     kind: CopyActionKind::Verify,
                     source: Some(source.to_path_buf()),
@@ -2077,7 +2120,25 @@ fn apply_verify_result(result: Result<(), CopyError>, report: &mut CopyReport) {
 /// whole-file hashes and reuse the hash produced while copying when one is available; `Size`
 /// compares lengths; `SampledHash` compares hashes of head/middle/tail windows; `Manifest` is
 /// not implemented and is refused, rather than silently behaving like a full hash.
+///
+/// Timed wrapper: records verification cost in `report.timings.verify_ms`, which is a subset of
+/// `copy_ms` because files are verified as they finish rather than in a separate pass.
 fn verify_after_copy(
+    source: &Path,
+    destination: &Path,
+    policy: &VerifyPolicy,
+    streamed_source_hash: Option<&str>,
+    report: &mut CopyReport,
+) {
+    let started = std::time::Instant::now();
+    verify_after_copy_inner(source, destination, policy, streamed_source_hash, report);
+    report.timings.verify_ms = report
+        .timings
+        .verify_ms
+        .saturating_add(started.elapsed().as_millis() as u64);
+}
+
+fn verify_after_copy_inner(
     source: &Path,
     destination: &Path,
     policy: &VerifyPolicy,
@@ -2564,8 +2625,7 @@ mod tests {
         assert_eq!(plan.skipped_files, 1, "the link must be an explicit Skip");
         assert!(
             plan.actions.iter().any(|action| {
-                matches!(action.kind, CopyActionKind::Skip)
-                    && action.reason.contains("symlink")
+                matches!(action.kind, CopyActionKind::Skip) && action.reason.contains("symlink")
             }),
             "a skipped symlink must say why: {:?}",
             plan.actions
@@ -2594,7 +2654,10 @@ mod tests {
         assert!(report.errors.is_empty(), "errors: {:?}", report.errors);
         let copied = destination_dir.join("link.bin");
         let meta = fs::symlink_metadata(&copied).unwrap();
-        assert!(meta.file_type().is_symlink(), "expected a symlink, got {meta:?}");
+        assert!(
+            meta.file_type().is_symlink(),
+            "expected a symlink, got {meta:?}"
+        );
         assert_eq!(fs::read_link(&copied).unwrap(), Path::new("sub/real.bin"));
         // Only the real file's bytes moved: the link's own entry contributed nothing.
         assert_eq!(report.bytes_copied, b"real bytes".len() as u64);
@@ -2648,7 +2711,11 @@ mod tests {
         fs::write(&destination, &content).unwrap();
         let err = verify_sampled_hash(&source, &destination).unwrap_err();
         assert!(matches!(err.category, CopyErrorCategory::VerifyMismatch));
-        assert!(err.message.contains("sampled hash mismatch"), "{}", err.message);
+        assert!(
+            err.message.contains("sampled hash mismatch"),
+            "{}",
+            err.message
+        );
     }
 
     #[test]
@@ -2682,7 +2749,11 @@ mod tests {
                 .iter()
                 .any(|action| matches!(action.kind, CopyActionKind::Verify)),
             "Verify mode must plan a Verify action: {:?}",
-            matching_plan.actions.iter().map(|a| &a.kind).collect::<Vec<_>>()
+            matching_plan
+                .actions
+                .iter()
+                .map(|a| &a.kind)
+                .collect::<Vec<_>>()
         );
         let report = execute(&matching_plan);
         assert_eq!(
@@ -2703,7 +2774,10 @@ mod tests {
             .set_modified(mtime)
             .unwrap();
         let report = execute(&impostor_plan);
-        assert_eq!(report.verified_files, 0, "a same-size impostor must not verify");
+        assert_eq!(
+            report.verified_files, 0,
+            "a same-size impostor must not verify"
+        );
         assert!(
             report
                 .errors
@@ -2790,7 +2864,10 @@ mod tests {
                 plan.actions.iter().map(|a| &a.kind).collect::<Vec<_>>()
             );
             let report = execute(&plan);
-            assert_eq!(report.verified_files, 1, "policy {policy:?} must verify the file");
+            assert_eq!(
+                report.verified_files, 1,
+                "policy {policy:?} must verify the file"
+            );
             assert!(report.errors.is_empty(), "errors: {:?}", report.errors);
         }
 
@@ -2868,7 +2945,11 @@ mod tests {
         let report = execute(&plan);
 
         assert_eq!(report.copied_files, 1, "errors: {:?}", report.errors);
-        assert_eq!(fs::read(&destination).unwrap(), content, "resumed file must be byte-exact");
+        assert_eq!(
+            fs::read(&destination).unwrap(),
+            content,
+            "resumed file must be byte-exact"
+        );
         assert_eq!(
             report.bytes_copied,
             content.len() as u64 - 3000,
@@ -2901,7 +2982,10 @@ mod tests {
             }
         });
         assert_eq!(report.copied_files, 0, "the first run must be interrupted");
-        assert!(!destination.exists(), "an interrupted run leaves no destination");
+        assert!(
+            !destination.exists(),
+            "an interrupted run leaves no destination"
+        );
 
         let partial = tmp.path().join(".dst.bin.tallow-partial");
         let staged = fs::metadata(&partial).map(|meta| meta.len()).unwrap_or(0);
@@ -2917,7 +3001,11 @@ mod tests {
         let report = execute(&resume_plan);
 
         assert_eq!(report.copied_files, 1, "errors: {:?}", report.errors);
-        assert_eq!(fs::read(&destination).unwrap(), content, "resumed content must match");
+        assert_eq!(
+            fs::read(&destination).unwrap(),
+            content,
+            "resumed content must match"
+        );
         assert_eq!(
             report.bytes_copied,
             content.len() as u64 - staged,
@@ -2948,6 +3036,40 @@ mod tests {
             content.len() as u64,
             "a stale partial must not be spliced onto the destination"
         );
+    }
+
+    #[test]
+    fn a_copy_reports_its_phase_timings() {
+        // 24 MiB: the millisecond-resolution copy phase cannot round down to zero on a fast
+        // disk, so this fails if timing stops being recorded. What the figures *mean* is the
+        // benchmark protocol's business; this only pins that they exist and add up.
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("src.bin");
+        let destination = tmp.path().join("dst.bin");
+        let mut data = Vec::with_capacity(24 * 1024 * 1024);
+        while data.len() < 24 * 1024 * 1024 {
+            data.extend_from_slice(&[0x5a; 1 << 20]);
+        }
+        fs::write(&source, &data).unwrap();
+
+        let mut job = CopyJob::copy(&source, &destination);
+        job.verify = VerifyPolicy::None;
+        job.skip = SkipPolicy::SizeMtime;
+        let built = plan(job).unwrap();
+        let report = execute(&built);
+
+        assert_eq!(report.copied_files, 1, "errors: {:?}", report.errors);
+        assert!(
+            report.timings.copy_ms > 0,
+            "the copy phase must be timed: {:?}",
+            report.timings
+        );
+        assert_eq!(
+            report.timings.total_ms(),
+            report.timings.plan_ms + report.timings.copy_ms
+        );
+        // A job with no verification must not claim any.
+        assert_eq!(report.timings.verify_ms, 0, "{:?}", report.timings);
     }
 
     #[test]
