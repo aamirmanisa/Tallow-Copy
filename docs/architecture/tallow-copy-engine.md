@@ -118,10 +118,10 @@ The later optimization phases replace the simple copy executor with streaming
 copy, restart journals, metadata fidelity, sparse handling, and adaptive I/O
 backends without changing the top-level contract.
 
-### Stream count comes from the path class, not from the core count (verified 2026-10-08)
+### Worker count comes from the tree and the path class, not from the core count (verified 2026-10-08)
 
-`recommended_threads(source, destination)` returns what the measurements support, and the `.tl`
-binding uses it when a script passes `threads = 0` (its default):
+`recommended_threads(source, destination)` is the path-class baseline - what the measurements
+support on that pair of devices alone:
 
 | Path class | Streams | Evidence |
 | --- | --- | --- |
@@ -134,6 +134,30 @@ destination's `statfs` magic identifies SMB. BOTH SMB magics are required - the 
 here is `vers=3.0`, which reports `fe534d42` (type `smb2`), while the older CIFS value is
 `ff534d42`; checking only the latter classified a live SMB mount as an unknown filesystem. An
 explicit thread count always overrides this.
+
+A path class cannot see the tree, and for one workload it is the tree that matters. Many small files
+are the only case measured to gain from concurrency:
+
+| Local small-file copy | Throughput |
+| --- | --- |
+| 2000 x 32 KiB, 1 thread | 440 MiB/s |
+| 2000 x 32 KiB, 4 threads | 801 MiB/s |
+| 2000 x 32 KiB, 8 threads | 868 MiB/s |
+| one 512 MiB file, 1 / 2 / 4 threads | 3556 / 3531 / 3556 MiB/s |
+
+So `threads = 0` is resolved by `plan`, once, through `recommended_threads_for_plan`: the baseline,
+raised to `SMALL_FILE_THREADS` (4, capped by the machine's parallelism) when the volume is local and
+the plan found at least `BUNDLE_MIN_SMALL_FILES` small files. Four is chosen over the measured eight
+because 4 -> 8 buys about 8% on small files and eight threads measured *slower* than four for large
+ones (581 vs 3556 MiB/s), and a real tree holds both. Large files do not regress at 2-4 threads, so
+raising the count on a mixed tree is safe. SMB and WAN keep their baselines: on SMB more streams were
+slower, and over the WAN the link, not the syscall path, is the limit.
+
+Resolving it in `plan` rather than in each caller means the plan carries the count that will actually
+be used, which is what the CLI prints, the `.tl` binding returns as `plan.threads`, and the app
+reports. Verified end to end: `tallow copy` over 80 x 4 KiB files reports `workers 4`, and over a
+single 8 MiB file reports `workers 1`; a Tallow script planning the same small-file tree with
+`threads = 0` reads back the derived count, and an explicit count is never overridden.
 
 ### Bundling is a decision the plan reports, not a behaviour it imposes (verified 2026-10-08)
 

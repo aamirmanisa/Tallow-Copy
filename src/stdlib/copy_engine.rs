@@ -23,7 +23,7 @@ use std::path::PathBuf;
 use tallow_copy_engine::{
     CopyAction, CopyActionKind, CopyJob, CopyMode, CopyPlan, CopyReport, CopyTimings, ErrorPolicy,
     LinkPolicy, MetadataPolicy, SkipPolicy, VerifyPolicy, execute as engine_execute,
-    plan as engine_plan, recommended_threads as engine_recommended_threads,
+    plan as engine_plan,
 };
 
 /// Routes `CopyEngine.<function>` calls. Registered in `src/stdlib/mod.rs`; both the exact-case
@@ -317,11 +317,9 @@ fn job_from_args(args: &[Value]) -> Result<CopyJob, String> {
     job.metadata = metadata;
     job.link_policy = links;
     job.error_policy = errors;
-    job.threads = if threads == 0 {
-        engine_recommended_threads(&job.source, &job.destination)
-    } else {
-        threads
-    };
+    // Zero means auto: the engine resolves it from the walked tree (`recommended_threads_for_plan`)
+    // and reports the resolved count back in the plan, so exactly one place owns that decision.
+    job.threads = threads;
     job.dry_run = dry_run;
     Ok(job)
 }

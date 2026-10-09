@@ -165,8 +165,9 @@ struct CopyEngineReport {
 }
 
 /// Plan a copy job without moving any bytes, and return the plan for inspection.
-/// threads = 0 means auto: the engine picks from the measured path class (same volume or an
-/// SMB/CIFS mount gets 1 stream, anything else gets 2).
+/// threads = 0 means auto: the engine decides it from the walked tree - the measured path class,
+/// and, for a local volume holding many small files, more workers (the small-file mix is what makes
+/// concurrency pay; see the engine's recommended_threads_for_plan). An explicit count is used as given.
 fn CopyEngine.plan(source: String, destination: String, mode: String = "copy", skip: String = "size_mtime", verify: String = "none", metadata: String = "data_only", links: String = "skip", errors: String = "strict", threads: i64 = 0, dry_run: bool = false) -> CopyEnginePlan {
     // native: tallow_copy_engine::plan
 }

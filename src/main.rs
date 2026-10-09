@@ -2665,7 +2665,8 @@ fn real_main() -> anyhow::Result<()> {
                 job.skip = tallow_copy_engine::SkipPolicy::SizeMtime;
                 job.metadata = tallow_copy_engine::MetadataPolicy::Timestamps;
                 job.error_policy = tallow_copy_engine::ErrorPolicy::BestEffort;
-                // 0 = derive the stream count from the measured path class, instead of a fixed pool.
+                // 0 = derive the worker count from the tree and the measured path class (a local
+                //     small-file tree gets more than one worker), instead of a fixed pool.
                 job.threads = 0;
 
                 let plan = match tallow_copy_engine::plan(job) {

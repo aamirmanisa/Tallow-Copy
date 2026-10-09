@@ -887,6 +887,35 @@ pub fn recommended_threads(source: &Path, destination: &Path) -> usize {
     }
 }
 
+/// Worker count for a local small-file tree. Measured on 2000 x 32 KiB copies (buffered, btrfs):
+/// 440 MiB/s at one thread, 801 at four, 868 at eight. Four is chosen over the measured eight
+/// because the gain from 4 -> 8 is ~8% while eight threads were measured *slower* than four for
+/// large files (581 vs 3556 MiB/s), and a tree usually holds both. Capped by the machine.
+pub const SMALL_FILE_THREADS: usize = 4;
+
+/// Threads worth using for a plan that has already been walked: the path-class baseline, refined by
+/// what the tree actually holds.
+///
+/// Zero as a job's `threads` means "derive it", and `plan` resolves it through here - see the note
+/// there. Only one class is refined: a local volume holding many small files, which is the only case
+/// measured to benefit from concurrency. Large files do not regress at 2-4 threads, so raising the
+/// count for a mixed tree is safe. SMB keeps one worker (four SMB streams were measured slower than
+/// one: 47.2 vs 35.1 MB/s) and the WAN keeps two, where the link and not the syscall path is the
+/// limit and the two-stream ceiling was already reached (25.20 vs 25.16 MB/s).
+pub fn recommended_threads_for_plan(plan: &CopyPlan) -> usize {
+    let baseline = recommended_threads(&plan.job.source, &plan.job.destination);
+    if classify_paths(&plan.job.source, &plan.job.destination) != PathClass::SameVolume {
+        return baseline;
+    }
+    if plan.bundling_hint().small_files < BUNDLE_MIN_SMALL_FILES {
+        return baseline;
+    }
+    std::thread::available_parallelism()
+        .map(|cores| cores.get())
+        .unwrap_or(1)
+        .clamp(1, SMALL_FILE_THREADS)
+}
+
 /// A file at or below this size counts as "small" for bundling: where each file costs a round
 /// trip, its bytes are cheap and its metadata cost is not.
 pub const SMALL_FILE_BYTES: u64 = 256 * 1024;
@@ -1150,7 +1179,7 @@ fn finish_plan(
         .map(|action| action.bytes)
         .sum();
 
-    Ok(CopyPlan {
+    let mut plan = CopyPlan {
         job,
         actions,
         total_files,
@@ -1161,7 +1190,15 @@ fn finish_plan(
             plan_ms: started.elapsed().as_millis() as u64,
             ..CopyTimings::default()
         },
-    })
+    };
+    // An explicit count belongs to the caller; zero means "derive it", and that cannot be answered
+    // until the tree has been walked - it depends on how many small files are in it - so it is
+    // resolved here, once, instead of by every caller. The plan then carries the count that will
+    // actually be used, which is what the CLI, the `.tl` binding and the app report back.
+    if plan.job.threads == 0 {
+        plan.job.threads = recommended_threads_for_plan(&plan);
+    }
+    Ok(plan)
 }
 
 pub fn execute(plan: &CopyPlan) -> CopyReport {
@@ -3994,5 +4031,47 @@ mod tests {
             report.worker_threads_used
         );
         assert!(report.errors.is_empty(), "got {:?}", report.errors);
+    }
+    #[test]
+    fn auto_threads_are_derived_once_the_tree_has_been_walked() {
+        // Many small files on a local volume are the one case measured to benefit from concurrency
+        // (2000 x 32 KiB went 440 -> 801 -> 868 MiB/s at 1 / 4 / 8 threads). `threads = 0` means
+        // "derive it", and the answer needs the walk, so `plan` resolves it.
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("source");
+        std::fs::create_dir_all(&source).unwrap();
+        for index in 0..80u8 {
+            std::fs::write(source.join(format!("f{index}.bin")), vec![index; 4096]).unwrap();
+        }
+
+        let mut job = CopyJob::copy(&source, tmp.path().join("destination"));
+        job.threads = 0;
+        let planned = plan(job).unwrap();
+        let cores = std::thread::available_parallelism().map(|c| c.get()).unwrap_or(1);
+        assert_eq!(
+            planned.job.threads,
+            cores.clamp(1, SMALL_FILE_THREADS),
+            "a local tree of small files must get the capped worker count, not the path-class 1"
+        );
+        assert!(planned.bundling_hint().small_files >= BUNDLE_MIN_SMALL_FILES);
+    }
+
+    #[test]
+    fn auto_threads_leave_large_files_and_explicit_counts_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("source");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(source.join("big.bin"), vec![7u8; 8 * 1024 * 1024]).unwrap();
+
+        // One large file on the same volume keeps the path-class baseline of a single worker:
+        // measured as fast as four (3556 / 3531 / 3556 MiB/s at 1 / 2 / 4 threads).
+        let mut job = CopyJob::copy(&source, tmp.path().join("dst-big"));
+        job.threads = 0;
+        assert_eq!(plan(job).unwrap().job.threads, 1);
+
+        // An explicit count is the caller's and is never overridden.
+        let mut job = CopyJob::copy(&source, tmp.path().join("dst-explicit"));
+        job.threads = 3;
+        assert_eq!(plan(job).unwrap().job.threads, 3);
     }
 }

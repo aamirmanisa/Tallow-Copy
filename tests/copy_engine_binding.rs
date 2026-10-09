@@ -190,3 +190,58 @@ fn main() {{
         "the error should name the valid values: {error}"
     );
 }
+
+#[test]
+fn a_script_asking_for_auto_threads_gets_the_derived_count_and_an_explicit_one_is_kept() {
+    // `threads = 0` means auto, and the answer needs the walk (it depends on how many small files
+    // are in the tree), so the engine resolves it during `plan` - which is why a script sees a
+    // concrete number coming back rather than having to derive it itself.
+    let tmp = tempfile::tempdir().unwrap();
+    let source = tmp.path().join("source");
+    fs::create_dir_all(&source).unwrap();
+    for index in 0..80u8 {
+        fs::write(source.join(format!("f{index}.bin")), vec![index; 4096]).unwrap();
+    }
+    let destination = tmp.path().join("destination");
+
+    let program = format!(
+        r#"
+import tallow.transfer
+
+@legal(basis: .public_data, purpose: "copy engine binding test")
+@cra_class(.L1)
+fn main() {{
+    let auto = CopyEngine.plan("{src}", "{dst}", "copy", "size_mtime", "size", "data_only", "skip", "strict", 0)
+    print("auto_threads=" + auto.threads.to_string())
+    let fixed = CopyEngine.plan("{src}", "{dst}", "copy", "size_mtime", "size", "data_only", "skip", "strict", 3)
+    print("fixed_threads=" + fixed.threads.to_string())
+    print("small_files=" + auto.small_files.to_string())
+}}
+"#,
+        src = source.display(),
+        dst = destination.display()
+    );
+
+    let output = run(&program).expect("script should run");
+    let joined = output.join("\n");
+
+    // The cap and this machine's core count are read here rather than hard-coded, so this asserts
+    // the rule instead of one machine's number.
+    let expected = std::thread::available_parallelism()
+        .map(|cores| cores.get())
+        .unwrap_or(1)
+        .clamp(1, tallow_copy_engine::SMALL_FILE_THREADS);
+    assert!(
+        joined.contains(&format!("auto_threads={expected}")),
+        "a local small-file tree should plan {expected} workers, output: {joined}"
+    );
+    assert!(
+        joined.contains("fixed_threads=3"),
+        "an explicit count must survive untouched, output: {joined}"
+    );
+    assert!(
+        joined.contains("small_files=80"),
+        "the derivation is keyed to the small-file count, output: {joined}"
+    );
+    assert!(!destination.exists(), "planning must not write anything");
+}
