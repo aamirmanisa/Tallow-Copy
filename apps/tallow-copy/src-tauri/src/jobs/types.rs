@@ -217,6 +217,31 @@ pub struct JobRecord {
 
 /// One finished job, exactly as the app observed it. Written by the UI from live progress - which is
 /// where the real numbers are - so a job that failed halfway cannot be filed as a completed one.
+/// What an audit of two folders found. Mapped from the engine's `TreeAudit` so the wire format stays
+/// the app's, as with the rest of the engine surface.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TreeAuditReport {
+    pub source: String,
+    pub target: String,
+    /// The comparison that was actually made: "size", "hash" or "hash-all".
+    pub verify: String,
+    /// Nothing to copy and nothing to delete. NOT "the trees are identical" - a size comparison cannot
+    /// establish that, and saying so would be the quietest possible way for a verification to be wrong.
+    pub clean: bool,
+    pub differences: u64,
+    pub matching_files: u64,
+    pub matching_bytes: u64,
+    pub differing_files: u64,
+    pub differing_bytes: u64,
+    pub extra_files: u64,
+    pub extra_bytes: u64,
+    pub error_files: u64,
+    pub differing: Vec<String>,
+    pub extra: Vec<String>,
+    pub problems: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JobHistoryEntry {

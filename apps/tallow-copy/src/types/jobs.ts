@@ -182,6 +182,26 @@ export interface JobSummary {
   manifestPath?: string | null;
 }
 
+export interface TreeAuditReport {
+  source: string;
+  target: string;
+  /** The comparison actually made: "size", "hash" or "hash-all". */
+  verify: string;
+  /** Nothing to copy and nothing to delete - NOT "the trees are identical", which a size comparison cannot establish. */
+  clean: boolean;
+  differences: number;
+  matchingFiles: number;
+  matchingBytes: number;
+  differingFiles: number;
+  differingBytes: number;
+  extraFiles: number;
+  extraBytes: number;
+  errorFiles: number;
+  differing: string[];
+  extra: string[];
+  problems: string[];
+}
+
 export interface JobHistoryEntry {
   jobId: string;
   planId: string;

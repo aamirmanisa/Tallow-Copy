@@ -16,6 +16,8 @@ import type {
   JobRuntimeErrorEvent,
   JobSummary,
   PathSelectionKind,
+  TreeAuditReport,
+  VerifyMode,
 } from "../types/jobs";
 
 type InvokeArgs = Record<string, unknown>;
@@ -54,7 +56,7 @@ function isCommandError(value: unknown): value is CommandError {
   );
 }
 
-function toCommandError(error: unknown): CommandError {
+export function toCommandError(error: unknown): CommandError {
   if (isCommandError(error)) {
     return error;
   }
@@ -107,6 +109,14 @@ export function selectPath(kind: PathSelectionKind): Promise<string | null> {
 
 export function planJob(request: JobRequest): Promise<JobPlan> {
   return invokeCommand("plan_job", { request });
+}
+
+export function auditTransfer(
+  source: string,
+  target: string,
+  verifyMode: VerifyMode,
+): Promise<TreeAuditReport> {
+  return invokeCommand("audit_transfer", { source, target, verifyMode });
 }
 
 export function listJobHistory(): Promise<JobHistoryEntry[]> {

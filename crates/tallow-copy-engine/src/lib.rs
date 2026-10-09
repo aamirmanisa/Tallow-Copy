@@ -3406,6 +3406,191 @@ pub fn verify_manifest(root: &Path, manifest: &Path) -> Result<ManifestReport, C
     Ok(report)
 }
 
+/// What auditing a target against a source found, per relative path. This is the one implementation:
+/// the standard library's `TransferAudit` is mapped from it and the app reads it, so a report from any
+/// of the three surfaces describes the same walk.
+#[derive(Debug, Default, Clone)]
+pub struct TreeAudit {
+    pub source: String,
+    pub target: String,
+    pub verify: String,
+    pub matching_files: u64,
+    pub matching_bytes: u64,
+    pub differing_files: u64,
+    pub differing_bytes: u64,
+    pub extra_files: u64,
+    pub extra_bytes: u64,
+    pub error_files: u64,
+    /// Bounded by the caller's limit, so a 100k-file mismatch cannot flood a console.
+    pub differing: Vec<String>,
+    pub extra: Vec<String>,
+    pub problems: Vec<String>,
+}
+
+impl TreeAudit {
+    /// Clean means nothing to copy and nothing to delete - NOT "the trees are identical", which the
+    /// cheap policies cannot establish.
+    pub fn is_clean(&self) -> bool {
+        self.differing_files == 0 && self.extra_files == 0 && self.error_files == 0
+    }
+
+    pub fn differences(&self) -> u64 {
+        self.differing_files + self.extra_files + self.error_files
+    }
+}
+
+/// Compare a target against a source and report what does not agree, writing nothing anywhere.
+///
+/// Read-only by construction, not by promise: it plans a mirror job with `dry_run` set and never calls
+/// `execute`, so the copy, the delete and the sync journal all belong to a code path this cannot reach.
+/// The mirror mode is what makes the target's extras visible - a copy plan never looks at them - and
+/// `skip` decides how hard the comparison looks (two stats, or reading both files).
+pub fn audit_trees(
+    source: &Path,
+    target: &Path,
+    skip: SkipPolicy,
+    verify_label: &str,
+    limit: usize,
+) -> Result<TreeAudit, CopyError> {
+    let mut job = CopyJob::copy(source, target);
+    job.mode = CopyMode::Mirror;
+    job.skip = skip;
+    job.dry_run = true;
+    job.threads = 1;
+
+    let planned = plan(job)?;
+    let mut audit = TreeAudit {
+        source: planned.job.source.to_string_lossy().to_string(),
+        target: planned.job.destination.to_string_lossy().to_string(),
+        verify: verify_label.to_string(),
+        ..TreeAudit::default()
+    };
+
+    for action in &planned.actions {
+        let relative = action.relative_path.to_string_lossy().to_string();
+        let name = Path::new(&relative)
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_default();
+        // A stray sync database or partial is ours, not the user's data: reporting it as a difference
+        // would be noise, and delta-sync refuses to copy it for the same reason.
+        if relative.is_empty() || is_manifest_bookkeeping(&name) {
+            continue;
+        }
+        match action.kind {
+            CopyActionKind::Skip => {
+                audit.matching_files += 1;
+                audit.matching_bytes += action.bytes;
+            }
+            CopyActionKind::Copy => {
+                audit.differing_files += 1;
+                audit.differing_bytes += action.bytes;
+                if audit.differing.len() < limit {
+                    audit.differing.push(relative);
+                }
+            }
+            CopyActionKind::Delete => {
+                audit.extra_files += 1;
+                audit.extra_bytes += action.bytes;
+                if audit.extra.len() < limit {
+                    audit.extra.push(relative);
+                }
+            }
+            CopyActionKind::Error => {
+                audit.error_files += 1;
+                if audit.problems.len() < limit {
+                    audit.problems.push(format!("{relative}: {}", action.reason));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(audit)
+}
+
+#[cfg(test)]
+mod audit_tests {
+    use super::*;
+    use std::fs;
+    use tempfile::TempDir;
+
+    fn write(dir: &Path, relative: &str, body: &str) {
+        let path = dir.join(relative);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).expect("create parent");
+        }
+        fs::write(&path, body).expect("write");
+    }
+
+    #[test]
+    fn two_matching_trees_audit_clean() {
+        let source = TempDir::new().expect("source");
+        let target = TempDir::new().expect("target");
+        write(source.path(), "a.txt", "same");
+        write(source.path(), "nested/b.bin", "same too");
+        write(target.path(), "a.txt", "same");
+        write(target.path(), "nested/b.bin", "same too");
+
+        let audit = audit_trees(source.path(), target.path(), SkipPolicy::SizeMtime, "size", 10)
+            .expect("audit");
+        assert!(audit.is_clean(), "unexpected differences: {:?}", audit.differing);
+        assert_eq!(audit.matching_files, 2);
+        assert_eq!(audit.differences(), 0);
+    }
+
+    #[test]
+    fn an_audit_reports_both_kinds_of_difference_and_touches_nothing() {
+        let source = TempDir::new().expect("source");
+        let target = TempDir::new().expect("target");
+        write(source.path(), "changed.txt", "source version");
+        write(source.path(), "only-in-source.txt", "fresh");
+        write(target.path(), "changed.txt", "target version, longer");
+        write(target.path(), "only-in-target.txt", "stray");
+        let before = fs::read(target.path().join("changed.txt")).expect("read");
+
+        let audit = audit_trees(source.path(), target.path(), SkipPolicy::SizeMtime, "size", 10)
+            .expect("audit");
+        assert!(!audit.is_clean());
+        assert_eq!(audit.differing_files, 2, "changed + only-in-source: {:?}", audit.differing);
+        assert_eq!(audit.extra_files, 1);
+        assert!(audit.extra.contains(&"only-in-target.txt".to_string()));
+
+        // The point of a read-only audit: the target is exactly as it was.
+        assert_eq!(fs::read(target.path().join("changed.txt")).expect("read"), before);
+        assert!(target.path().join("only-in-target.txt").exists());
+        assert_eq!(audit.differences(), 3);
+    }
+
+    #[test]
+    fn our_own_bookkeeping_files_are_not_differences() {
+        let source = TempDir::new().expect("source");
+        let target = TempDir::new().expect("target");
+        write(source.path(), "data.txt", "same");
+        write(target.path(), "data.txt", "same");
+        // Ours, written by delta-sync; a user should never see it reported as their data.
+        write(target.path(), ".tallow-sync.db", "journal");
+        write(target.path(), "half.tallow-partial", "partial");
+
+        let audit = audit_trees(source.path(), target.path(), SkipPolicy::SizeMtime, "size", 10)
+            .expect("audit");
+        assert!(audit.is_clean(), "bookkeeping must not count: {:?}", audit.extra);
+        assert_eq!(audit.extra_files, 0);
+    }
+
+    #[test]
+    fn the_limit_bounds_what_is_listed_while_the_counts_stay_complete() {
+        let source = TempDir::new().expect("source");
+        let target = TempDir::new().expect("target");
+        for index in 0..5 {
+            write(source.path(), &format!("f{index}.txt"), "body");
+        }
+        let audit = audit_trees(source.path(), target.path(), SkipPolicy::SizeMtime, "size", 2)
+            .expect("audit");
+        assert_eq!(audit.differing_files, 5, "the count is not capped");
+        assert_eq!(audit.differing.len(), 2, "only the listing is capped");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

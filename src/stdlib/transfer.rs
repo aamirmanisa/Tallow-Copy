@@ -5169,66 +5169,25 @@ pub fn audit_transfers(
         ));
     }
 
-    use tallow_copy_engine::{CopyActionKind, CopyJob, CopyMode};
-
-    let mut job = CopyJob::copy(source, target);
-    // Mirror mode is what makes the target's extras visible: a copy plan never looks at them.
-    job.mode = CopyMode::Mirror;
-    job.skip = skip;
-    // `plan` writes nothing - the copy and the journal belong to `execute`, which this never calls.
-    // So the audit is read-only by construction rather than by promise.
-    job.dry_run = true;
-    job.threads = 1;
-
-    let plan = tallow_copy_engine::plan(job).map_err(|error| error.to_string())?;
-    let mut audit = TransferAudit {
-        source: plan.job.source.to_string_lossy().to_string(),
-        target: plan.job.destination.to_string_lossy().to_string(),
-        verify: verify_label.to_string(),
-        ..TransferAudit::default()
-    };
-
-    for action in &plan.actions {
-        let relative = action.relative_path.to_string_lossy().to_string();
-        let name = Path::new(&relative)
-            .file_name()
-            .map(|name| name.to_string_lossy().to_string())
-            .unwrap_or_default();
-        // A stray sync database is ours, not the user's data: reporting it as a difference would be
-        // noise, and delta-sync refuses to copy it for the same reason.
-        if relative.is_empty() || is_sync_bookkeeping(&name) {
-            continue;
-        }
-        match action.kind {
-            CopyActionKind::Skip => {
-                audit.matching_files += 1;
-                audit.matching_bytes += action.bytes;
-            }
-            CopyActionKind::Copy => {
-                audit.differing_files += 1;
-                audit.differing_bytes += action.bytes;
-                if audit.differing.len() < limit {
-                    audit.differing.push(relative);
-                }
-            }
-            CopyActionKind::Delete => {
-                audit.extra_files += 1;
-                audit.extra_bytes += action.bytes;
-                if audit.extra.len() < limit {
-                    audit.extra.push(relative);
-                }
-            }
-            CopyActionKind::Error => {
-                audit.error_files += 1;
-                if audit.problems.len() < limit {
-                    audit.problems
-                        .push(format!("{relative}: {}", action.reason));
-                }
-            }
-            _ => {}
-        }
-    }
-    Ok(audit)
+    // One implementation, one owner: the walk and its counting live in the engine, so the CLI, the
+    // standard library and the app cannot drift into three different notions of "verified".
+    let audit = tallow_copy_engine::audit_trees(source, target, skip, verify_label, limit)
+        .map_err(|error| error.to_string())?;
+    Ok(TransferAudit {
+        source: audit.source,
+        target: audit.target,
+        verify: audit.verify,
+        matching_files: audit.matching_files,
+        matching_bytes: audit.matching_bytes,
+        differing_files: audit.differing_files,
+        differing_bytes: audit.differing_bytes,
+        extra_files: audit.extra_files,
+        extra_bytes: audit.extra_bytes,
+        error_files: audit.error_files,
+        differing: audit.differing,
+        extra: audit.extra,
+        problems: audit.problems,
+    })
 }
 
 #[cfg(test)]

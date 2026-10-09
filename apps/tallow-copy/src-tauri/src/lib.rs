@@ -4,7 +4,8 @@ pub mod jobs;
 
 #[cfg(not(test))]
 use commands::{
-    cancel_job, execute_job, get_engine_capabilities, get_job, get_settings, list_job_history,
+    audit_transfer, cancel_job, execute_job, get_engine_capabilities, get_job, get_settings,
+    list_job_history,
     list_jobs, pause_job, plan_job, record_job_history, resume_job, select_path, update_settings,
 };
 #[cfg(not(test))]
@@ -38,6 +39,7 @@ pub fn run() {
             get_job,
             list_job_history,
             record_job_history,
+            audit_transfer,
             get_settings,
             update_settings,
             get_diagnostics_log_path,
