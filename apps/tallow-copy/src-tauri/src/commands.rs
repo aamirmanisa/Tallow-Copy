@@ -10,7 +10,9 @@ use crate::jobs::store::JobStore;
 use crate::jobs::types::EngineCapabilities;
 #[cfg(not(test))]
 use crate::jobs::types::{AppSettings, AppSettingsPatch};
-use crate::jobs::types::{CommandError, JobHistoryEntry, JobPlan, JobRecord, JobRequest};
+use crate::jobs::types::{
+    CommandError, JobHistoryEntry, JobPlan, JobRecord, JobRequest, TreeAuditReport, VerifyMode,
+};
 use serde::Deserialize;
 #[cfg(not(test))]
 use tauri_plugin_dialog::DialogExt;
@@ -65,6 +67,24 @@ pub fn select_path(
         result.is_some()
     ));
     Ok(result)
+}
+
+#[cfg(not(test))]
+#[tauri::command]
+pub fn audit_transfer(
+    source: String,
+    target: String,
+    verify_mode: VerifyMode,
+) -> Result<TreeAuditReport, CommandError> {
+    audit_transfer_with(&source, &target, verify_mode)
+}
+
+pub(crate) fn audit_transfer_with(
+    source: &str,
+    target: &str,
+    verify_mode: VerifyMode,
+) -> Result<TreeAuditReport, CommandError> {
+    crate::jobs::engine::audit_trees(source, target, verify_mode)
 }
 
 #[cfg(not(test))]

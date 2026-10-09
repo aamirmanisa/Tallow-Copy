@@ -49,7 +49,7 @@ type SidebarSection = {
 };
 
 type ToolbarAction = {
-  id: "execute" | "cancel" | "plan";
+  id: "execute" | "cancel" | "plan" | "verify";
   label: string;
   icon: Parameters<typeof icon>[0];
   variant?: "primary" | "danger";
@@ -87,7 +87,10 @@ const toolbarActionGroups = [
   },
   {
     id: "planning",
-    actions: [{ id: "plan", label: "Plan", icon: "plan" }],
+    actions: [
+      { id: "plan", label: "Plan", icon: "plan" },
+      { id: "verify", label: "Verify", icon: "check" },
+    ],
   },
 ] satisfies Array<{ id: "job-controls" | "planning"; actions: ToolbarAction[] }>;
 
@@ -476,6 +479,15 @@ function isActionDisabled(action: ToolbarAction, state: JobStoreState): boolean 
 
   if (action.id === "plan") {
     return state.loadingCommand !== null;
+  }
+
+  if (action.id === "verify") {
+    // Nothing to compare until both folders are known, and one command at a time.
+    return (
+      state.loadingCommand !== null ||
+      !state.sourcePath.trim() ||
+      !state.targetPath.trim()
+    );
   }
 
   return false;
@@ -1233,6 +1245,41 @@ function renderNeedsReviewView(state: JobStoreState): string {
         </button>
       </header>
       ${
+        state.audit
+          ? `<section class="report-audit" aria-label="Last audit">
+        <h2>${
+          state.audit.clean
+            ? "No differences found"
+            : `${state.audit.differences} difference(s) found`
+        }</h2>
+        <p class="audit-summary">Compared with <strong>${escapeHtml(state.audit.verify)}</strong>: ${
+          state.audit.matchingFiles
+        } matching, ${state.audit.differingFiles} differing, ${state.audit.extraFiles} only on the target${
+          state.audit.errorFiles > 0 ? `, ${state.audit.errorFiles} unreadable` : ""
+        }.</p>
+        ${
+          state.audit.verify === "hash-all"
+            ? ""
+            : `<p class="audit-caveat">A ${escapeHtml(state.audit.verify)} comparison compares size and time, so it cannot prove that two same-size files hold the same bytes. Choose Full hash verify for that.</p>`
+        }
+        ${
+          state.audit.differing.length > 0
+            ? `<ul class="audit-list">${state.audit.differing
+                .map((path) => `<li>${escapeHtml(path)}</li>`)
+                .join("")}</ul>`
+            : ""
+        }
+        ${
+          state.audit.extra.length > 0
+            ? `<ul class="audit-list">${state.audit.extra
+                .map((path) => `<li>only on the target: ${escapeHtml(path)}</li>`)
+                .join("")}</ul>`
+            : ""
+        }
+      </section>`
+          : ""
+      }
+      ${
         state.reviewActionFeedback
           ? `<p class="review-feedback" role="status">${escapeHtml(state.reviewActionFeedback)}</p>`
           : ""
@@ -1329,6 +1376,8 @@ function bindInteractions(root: HTMLElement): () => void {
       const command = button.dataset.commandId;
       if (command === "plan") {
         void jobStore.planCurrentJob();
+      } else if (command === "verify") {
+        void jobStore.runAudit();
       } else if (command === "execute") {
         void jobStore.executeCurrentPlan();
       } else if (command === "pause") {

@@ -8,7 +8,7 @@ use crate::jobs::types::{
 use crate::jobs::types::{BackendMode, OperationKind, PlanTotals, PlannedOperation, RiskSummary};
 use crate::jobs::types::{
     CommandError, DeletePolicy, EngineCapabilities, JobPlan, JobRecord, JobRequest, MetadataMode,
-    TransferMode, VerifyMode,
+    TransferMode, TreeAuditReport, VerifyMode,
 };
 use crate::jobs::types::{
     JobFileEvent, JobRuntimeErrorEvent, EVENT_JOB_CANCELLED, EVENT_JOB_COMPLETED, EVENT_JOB_ERROR,
@@ -335,6 +335,62 @@ pub(crate) fn bundling_hint(request: &JobRequest) -> Option<String> {
         None
     }
 }
+
+/// Audit the two folders the operator picked, writing nothing anywhere.
+///
+/// The engine does the walk with `dry_run` set and never calls `execute`, so "read-only" is a property
+/// of the code path rather than a promise in a comment. `verify_mode` decides how hard the comparison
+/// looks, and it means the same thing here as it does for a copy.
+pub(crate) fn audit_trees(
+    source: &str,
+    target: &str,
+    verify_mode: VerifyMode,
+) -> Result<TreeAuditReport, CommandError> {
+    let (skip, label) = match verify_mode {
+        VerifyMode::None | VerifyMode::Size => (native::SkipPolicy::SizeMtime, "size"),
+        VerifyMode::SampledHash => (native::SkipPolicy::SizeMtimeHash, "hash"),
+        VerifyMode::FullHash | VerifyMode::ReadAfterWrite => (native::SkipPolicy::Hash, "hash-all"),
+        // The engine refuses manifest verification instead of quietly behaving like a hash. An audit must
+        // not claim a strictness it cannot deliver either, so this is refused rather than downgraded.
+        VerifyMode::Manifest => {
+            return Err(CommandError::new(
+                "verify_mode_unsupported",
+                "Manifest verification is not implemented; choose size, hash or full hash",
+            ))
+        }
+    };
+    let audit = native::audit_trees(
+        std::path::Path::new(source),
+        std::path::Path::new(target),
+        skip,
+        label,
+        AUDIT_LIST_LIMIT,
+    )
+    .map_err(|error| CommandError::new("audit_failed", error.to_string()))?;
+    // Read what depends on the whole audit before its fields are moved into the report.
+    let clean = audit.is_clean();
+    let differences = audit.differences();
+    Ok(TreeAuditReport {
+        source: audit.source,
+        target: audit.target,
+        verify: audit.verify,
+        clean,
+        differences,
+        matching_files: audit.matching_files,
+        matching_bytes: audit.matching_bytes,
+        differing_files: audit.differing_files,
+        differing_bytes: audit.differing_bytes,
+        extra_files: audit.extra_files,
+        extra_bytes: audit.extra_bytes,
+        error_files: audit.error_files,
+        differing: audit.differing,
+        extra: audit.extra,
+        problems: audit.problems,
+    })
+}
+
+/// Bounded so a 100k-file mismatch cannot flood the console; the counts stay complete.
+const AUDIT_LIST_LIMIT: usize = 50;
 
 fn native_job_from_request(request: &JobRequest) -> native::CopyJob {
     let mut job = native::CopyJob::copy(&request.source, &request.target);
@@ -813,7 +869,8 @@ fn planned_with_state(mut record: JobRecord, state: JobState) -> JobRecord {
 #[cfg(test)]
 mod tests {
     use crate::jobs::engine::{
-        bundling_hint, effective_thread_count, native_job_from_request, CopyEngine, SimulatedEngine,
+        audit_trees, bundling_hint, effective_thread_count, native_job_from_request, CopyEngine,
+        SimulatedEngine,
     };
     use crate::jobs::store::{default_engine_capabilities, JobStore};
     use crate::jobs::types::{
@@ -878,6 +935,54 @@ mod tests {
         let mut request = sample_request();
         request.source = "/definitely/not/a/directory".to_string();
         assert!(bundling_hint(&request).is_none());
+    }
+
+    #[test]
+    fn an_audit_reports_differences_without_touching_the_target() {
+        let source = Scratch::new("audit-source");
+        let target = Scratch::new("audit-target");
+        fs::write(source.join("same.txt"), "same").expect("write");
+        fs::write(target.join("same.txt"), "same").expect("write");
+        fs::write(source.join("changed.txt"), "new content").expect("write");
+        fs::write(target.join("changed.txt"), "old").expect("write");
+        // Present in the source, absent on the target: the case an operator most wants named.
+        fs::write(source.join("only-in-source.txt"), "never transferred").expect("write");
+        fs::write(target.join("stray.txt"), "not in source").expect("write");
+
+        let report = audit_trees(
+            &source.0.to_string_lossy(),
+            &target.0.to_string_lossy(),
+            VerifyMode::Size,
+        )
+        .expect("audit");
+        assert!(!report.clean);
+        assert_eq!(report.verify, "size");
+        assert_eq!(report.matching_files, 1);
+        assert_eq!(
+            report.differing_files, 2,
+            "changed + never transferred: {:?}",
+            report.differing
+        );
+        assert_eq!(report.extra_files, 1);
+        // Read-only: the stray file is still there and the differing file still holds the old bytes.
+        assert!(target.join("stray.txt").exists());
+        assert_eq!(
+            fs::read(target.join("changed.txt")).expect("read"),
+            b"old".to_vec()
+        );
+    }
+
+    #[test]
+    fn an_audit_under_manifest_verification_is_refused_rather_than_downgraded() {
+        let source = Scratch::new("audit-manifest-source");
+        let target = Scratch::new("audit-manifest-target");
+        let refused = audit_trees(
+            &source.0.to_string_lossy(),
+            &target.0.to_string_lossy(),
+            VerifyMode::Manifest,
+        );
+        assert!(refused.is_err());
+        assert_eq!(refused.unwrap_err().code, "verify_mode_unsupported");
     }
 
     fn sample_request() -> crate::jobs::types::JobRequest {

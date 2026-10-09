@@ -12,8 +12,10 @@ import {
   subscribeToJobEvents,
   updateSettings,
   writeDiagnosticLog,
+  auditTransfer,
   listJobHistory,
   recordJobHistory,
+  toCommandError,
 } from "../api/tauriClient";
 import type { PresetJobRequest } from "../presets/defaultPresets";
 import type {
@@ -25,6 +27,7 @@ import type {
   DeletePolicy,
   JobFileEvent,
   JobHistoryEntry,
+  TreeAuditReport,
   JobPlan,
   JobProgress,
   JobRecord,
@@ -41,6 +44,7 @@ import type {
 } from "../types/jobs";
 
 export type LoadingCommand =
+  | "audit"
   | "plan"
   | "execute"
   | "pause"
@@ -87,6 +91,8 @@ export interface JobStoreState {
   recentlyFinishedFiles: ActiveFile[];
   runtimeErrors: JobRuntimeErrorEvent[];
   history: JobHistoryEntry[];
+  /** The last audit of the current pair, if one has been run. */
+  audit: TreeAuditReport | null;
   reviewActionFeedback: string | null;
   errors: CommandError[];
   validationIssues: ValidationIssue[];
@@ -130,6 +136,7 @@ const initialState: JobStoreState = {
   recentlyFinishedFiles: [],
   runtimeErrors: [],
   history: [],
+  audit: null,
   reviewActionFeedback: null,
   errors: [],
   validationIssues: [],
@@ -545,6 +552,30 @@ class JobStore {
         mirrorDeletesReviewed: false,
       });
     });
+  }
+
+  /**
+   * Compare the target against the source and report what does not agree. Writes nothing: the engine
+   * never calls `execute` on this path, so read-only is a property of the code rather than a promise.
+   * The result renders in Needs review, which is where a report belongs.
+   */
+  async runAudit(): Promise<void> {
+    const source = this.state.sourcePath.trim();
+    const target = this.state.targetPath.trim();
+    if (!source || !target) {
+      this.addErrorObject(
+        commandError("audit_needs_paths", "Choose both a source and a target folder before verifying."),
+      );
+      return;
+    }
+    this.setState({ loadingCommand: "audit", audit: null });
+    try {
+      const audit = await auditTransfer(source, target, this.state.options.verifyMode);
+      this.setState({ audit, loadingCommand: null, activeView: "needsReview" });
+    } catch (error: unknown) {
+      this.setState({ loadingCommand: null });
+      this.addErrorObject(toCommandError(error));
+    }
   }
 
   async executeCurrentPlan(): Promise<void> {
