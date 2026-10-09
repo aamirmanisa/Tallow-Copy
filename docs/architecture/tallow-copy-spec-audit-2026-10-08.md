@@ -432,3 +432,21 @@ that will be used and every caller - CLI, `.tl` binding, app - reports the same 
 plans and explicit counts are untouched. Verified end to end: `workers 4` on 80 x 4 KiB files,
 `workers 1` on a single 8 MiB file, and the `.tl` binding test reads the derived value back.
 
+## The app's log is no longer Windows-only (2026-10-08)
+
+Found while running the app for the first time: `diagnostics_dir()` read `LOCALAPPDATA` and fell back
+to the temp directory. That is right on Windows and wrong everywhere else - on Linux every log landed
+in `/tmp` and died with the next reboot, so a user reporting a problem had nothing to attach, and the
+path the UI shows them pointed at a file that would not survive the night.
+
+Now: `LOCALAPPDATA` on Windows, `XDG_DATA_HOME` (or `~/.local/share`) on Linux, `~/Library/Application
+Support` on macOS, with the temp directory still the fallback when the environment offers no data root
+- refusing to log is worse than logging to temp. `reveal_diagnostics_log` had the same assumption,
+hard-coding `explorer.exe`; it now uses `explorer.exe /select,` / `open -R` / `xdg-open <folder>` per
+platform, which is the closest each one has to "show me this file".
+
+Verified: app suite 35 passed (4 new diagnostics tests pinning the platform rule, the fallback, the
+"not in temp" regression, and the reveal invocation), and a real run on a virtual display writes
+`~/.local/share/Tallow Copy/logs/tallow-copy.log` with nothing left in the temp directory, still
+logging `starting Tallow Copy application` then `frontend event subscriptions ready`.
+
