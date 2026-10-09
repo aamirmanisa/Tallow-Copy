@@ -503,3 +503,34 @@ bound and never read is an unused-variable warning, and none of the 151 flags pr
 warnings that do exist are pre-existing `src/browser/*`). That found nothing; the enum sweep found
 this. A binding read *only* into a no-op field would pass the compiler check, which is how
 `error_policy` stayed invisible.
+
+## The app window, actually looked at (2026-10-08)
+
+Previous app verification only established that the process runs without crashing. The window is now
+captured and read: it is a 960x680 "Tallow Copy - Production Transfer Console" (dark theme), rendering
+a left sidebar (JOBS: Active/Plan; REPORTS: History/Needs review; TEMPLATES: Transfer Presets), a
+toolbar with Plan (primary) and disabled Execute/Cancel, a Copy/Mirror/Sync segmented control showing
+"Copy" selected with an "AUTO - 16 workers" badge, empty SOURCE/TARGET fields with Browse buttons, a
+file table reading "No files planned yet.", and an inspector with SPEED/ETA/FILES/ERRORS cards, a NEXT
+UP prompt, and OPTIONS showing Full hash verify off, **Mirror deletes off**, buffer 32 MB, threads 16,
+backend Auto, over a status bar reading "Ready / 0% / 0 runtime errors / AUTO idle - No transfer
+planned". Every region is styled and none is blank or unstyled: this is a real UI in a clean
+pre-flight empty state, not a broken render.
+
+Two environment traps made this look impossible first, and both are worth keeping:
+
+- **A GUI app on this box may not map its window onto an Xvfb display at all unless the toolkit backend
+  is forced.** Under `xvfb-run` alone the process ran, loaded its frontend (the frontend itself logged
+  "frontend event subscriptions ready"), and spawned WebKit's process tree - while the X server held
+  exactly one window (the root). With `GDK_BACKEND=x11` set, the 960x680 window appears immediately.
+- **This machine has a live Wayland session** (`niri --session`, `wayland-1`, Xwayland on `:0`).
+  Capturing "the display" with a hard-coded `:0.0` therefore reads the user's real Xwayland root, not
+  the test display - it produced a blank black frame, which was mistaken for a rendering failure. The
+  capture must use the display `xvfb-run` actually handed the child (`$DISPLAY`), and the app must be
+  given `GDK_BACKEND=x11` so it cannot land on the live session. Nothing leaked onto that session
+  (`niri msg windows` shows no Tallow Copy window) and nothing sensitive was captured - the wrong-display
+  frames were pure black with only a pointer - but the capture was still aimed at the wrong screen.
+
+Recipe: `xvfb-run -a --server-args="-screen 0 1440x900x24" bash -c 'export GDK_BACKEND=x11
+LIBGL_ALWAYS_SOFTWARE=1; unset WAYLAND_DISPLAY; ./target/debug/tallow-copy & sleep 25;
+ffmpeg -f x11grab -video_size 1440x900 -i "$DISPLAY" -frames:v 1 out.png'`.
