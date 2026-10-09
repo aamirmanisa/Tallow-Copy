@@ -494,6 +494,29 @@ enum Command {
         limit: usize,
     },
     /// Fast file copy — supports s3://bucket/key URLs for cloud storage
+    /// Write a manifest of a tree - relative path, size and content hash per file - so a copy can be
+    /// verified later on a machine that never had the source. Format: `path<TAB>size<TAB>blake3` behind
+    /// a version header, the same format `scripts/nixe-manifest.tl` writes.
+    ManifestCreate {
+        /// Tree to record
+        #[arg()]
+        root: PathBuf,
+        /// Manifest file to write
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Verify a tree against a manifest written by `manifest-create`
+    ManifestVerify {
+        /// Tree to verify
+        #[arg()]
+        root: PathBuf,
+        /// Manifest to verify against
+        #[arg(long)]
+        manifest: PathBuf,
+        /// Emit JSON instead of the human report
+        #[arg(long)]
+        json: bool,
+    },
     Copy {
         /// Source path or s3://bucket/key URL
         #[arg()]
@@ -2567,6 +2590,71 @@ fn real_main() -> anyhow::Result<()> {
                 }
             }
         }
+        Command::ManifestCreate { ref root, ref out } => {
+            match tallow_copy_engine::create_manifest(root, out) {
+                Ok(count) => {
+                    println!("manifest: {}", out.display());
+                    println!("recorded {count} file(s)");
+                    std::process::exit(exit_codes::SUCCESS);
+                }
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    std::process::exit(exit_codes::IO_ERROR);
+                }
+            }
+        }
+        Command::ManifestVerify {
+            ref root,
+            ref manifest,
+            json,
+        } => match tallow_copy_engine::verify_manifest(root, manifest) {
+            Ok(report) => {
+                if json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "root": root.to_string_lossy(),
+                            "manifest": manifest.to_string_lossy(),
+                            "clean": report.is_clean(),
+                            "checked": report.checked,
+                            "missingFiles": report.missing,
+                            "changedFiles": report.changed,
+                            "extraFiles": report.extra,
+                        }))
+                        .unwrap_or_else(|_| "{}".to_string())
+                    );
+                } else {
+                    println!("checked {} file(s)", report.checked);
+                    for path in &report.missing {
+                        println!("MISSING  {path}");
+                    }
+                    for path in &report.changed {
+                        println!("CHANGED  {path}");
+                    }
+                    for path in &report.extra {
+                        println!("EXTRA    {path}");
+                    }
+                    if report.is_clean() {
+                        println!("clean: the tree matches the manifest");
+                    } else {
+                        println!(
+                            "drift: {} missing, {} changed (extra files are reported, never removed)",
+                            report.missing.len(),
+                            report.changed.len()
+                        );
+                    }
+                }
+                std::process::exit(if report.is_clean() {
+                    exit_codes::SUCCESS
+                } else {
+                    exit_codes::VERIFY_MISMATCH
+                });
+            }
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(exit_codes::IO_ERROR);
+            }
+        },
         Command::Copy {
             ref src,
             ref dst,

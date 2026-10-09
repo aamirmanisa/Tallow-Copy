@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc};
 use std::thread;
@@ -3094,6 +3094,318 @@ fn cancelled_error(path: Option<PathBuf>) -> CopyError {
     }
 }
 
+
+// ── Transfer manifests ────────────────────────────────────────────────────────────────────────────
+//
+// `verify_transfer` answers "do these two trees agree?", which needs both trees present. The question
+// that outlives a transfer is "is this copy still what was sent?", asked later, possibly on a machine
+// that never had the originals. A manifest is what makes that answerable.
+//
+// Format - one line per file, behind a version header:
+//
+//     # nixe manifest v1
+//     relative/path<TAB>bytes<TAB>blake3-hex
+//
+// TSV rather than JSON because a manifest is read by a human during an incident and by a script
+// afterwards: JSON needs escaping rules to stay parseable, TSV needs none as long as paths carry no
+// tabs or newlines - and a path that does is refused rather than written into an unreadable manifest.
+//
+// Paths are relative, slash-separated and validated on read: absolute paths and `..` components are
+// rejected, so a manifest can never point a verification at something outside the tree it describes.
+// Symlinked entries are skipped when writing (the same rule the mirror walk and the small-file probe
+// already follow) because following a link would hash - and verify - content the tree does not own.
+
+/// Names that belong to the transfer machinery rather than to the tree's content: the sync journal and
+/// its write-ahead files, and the deterministic partial sibling a resume leaves behind (which is by
+/// definition incomplete, so it must never be recorded as content). This mirrors `is_sync_bookkeeping`
+/// in the standard library, duplicated deliberately: the engine is standalone and must not depend on the
+/// crate that binds it.
+pub fn is_manifest_bookkeeping(file_name: &str) -> bool {
+    matches!(
+        file_name,
+        ".tallow-sync.db" | ".tallow-sync.db-shm" | ".tallow-sync.db-wal"
+    ) || file_name.ends_with(".tallow-partial")
+}
+
+/// Version header a manifest begins with.
+pub const MANIFEST_HEADER: &str = "# nixe manifest v1";
+
+/// One recorded file: its path relative to the root, its size, and its content hash.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ManifestEntry {
+    pub path: String,
+    pub size: u64,
+    pub hash: String,
+}
+
+/// What a verification found. `missing` and `changed` decide `is_clean`; `extra` is reported and never
+/// acted on, because a manifest records what was sent and is not an authority to delete anything.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ManifestReport {
+    pub checked: usize,
+    pub missing: Vec<String>,
+    pub changed: Vec<String>,
+    pub extra: Vec<String>,
+    /// Entries skipped because the manifest could not be trusted to name a path inside the root.
+    pub skipped_unsafe: Vec<String>,
+}
+
+impl ManifestReport {
+    pub fn is_clean(&self) -> bool {
+        self.missing.is_empty() && self.changed.is_empty()
+    }
+}
+
+fn manifest_error(path: Option<PathBuf>, message: String, category: CopyErrorCategory) -> CopyError {
+    CopyError {
+        category,
+        path,
+        message,
+        retryable: false,
+        recommended_action: "re-run the verification; if it persists, inspect the manifest and tree"
+            .to_string(),
+    }
+}
+
+/// A path is only usable in a manifest if it is relative, has no parent-directory hops, and can survive
+/// the line format. Returns the normalized slash-separated form.
+fn manifest_path(text: &str) -> Option<String> {
+    if text.is_empty() || text.contains('\t') || text.contains('\n') {
+        return None;
+    }
+    let path = Path::new(text);
+    if path.is_absolute() {
+        return None;
+    }
+    let mut parts = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::Normal(part) => parts.push(part.to_string_lossy().into_owned()),
+            Component::CurDir => {}
+            _ => return None,
+        }
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    Some(parts.join("/"))
+}
+
+fn relative_manifest_path(root: &Path, path: &Path) -> Option<String> {
+    let relative = path.strip_prefix(root).ok()?;
+    manifest_path(&relative.to_string_lossy())
+}
+
+/// Walk the tree, recording every regular file. Symlinks and sync bookkeeping are skipped (the journal
+/// changes on every run, so recording it would make every verification report drift), as is the manifest
+/// file itself when it is written inside the tree it describes.
+fn manifest_entries(root: &Path, skip_path: Option<&Path>) -> Result<Vec<ManifestEntry>, CopyError> {
+    let mut entries = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(directory) = stack.pop() {
+        let listing = fs::read_dir(&directory).map_err(|err| {
+            manifest_error(
+                Some(directory.clone()),
+                format!("cannot read directory: {err}"),
+                CopyErrorCategory::Io,
+            )
+        })?;
+        for entry in listing {
+            let entry = entry.map_err(|err| {
+                manifest_error(
+                    Some(directory.clone()),
+                    format!("cannot read directory entry: {err}"),
+                    CopyErrorCategory::Io,
+                )
+            })?;
+            let path = entry.path();
+            let metadata = match entry.metadata() {
+                Ok(metadata) => metadata,
+                Err(_) => continue,
+            };
+            let file_type = metadata.file_type();
+            if file_type.is_symlink() {
+                continue;
+            }
+            if file_type.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            if !file_type.is_file() {
+                continue;
+            }
+            if let Some(skip) = skip_path {
+                if path == skip {
+                    continue;
+                }
+            }
+            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            if is_manifest_bookkeeping(name) {
+                continue;
+            }
+            let Some(relative) = relative_manifest_path(root, &path) else {
+                continue;
+            };
+            let hash = hash_file_hex(&path)?;
+            entries.push(ManifestEntry {
+                path: relative,
+                size: metadata.len(),
+                hash,
+            });
+        }
+    }
+    entries.sort_by(|left, right| left.path.cmp(&right.path));
+    Ok(entries)
+}
+
+/// Write a manifest for `root` to `out`. Returns how many files were recorded.
+pub fn create_manifest(root: &Path, out: &Path) -> Result<usize, CopyError> {
+    if !root.is_dir() {
+        return Err(manifest_error(
+            Some(root.to_path_buf()),
+            "manifest root is not a directory".to_string(),
+            CopyErrorCategory::InvalidInput,
+        ));
+    }
+    let entries = manifest_entries(root, Some(out))?;
+    let mut text = String::from(MANIFEST_HEADER);
+    text.push('\n');
+    for entry in &entries {
+        text.push_str(&entry.path);
+        text.push('\t');
+        text.push_str(&entry.size.to_string());
+        text.push('\t');
+        text.push_str(&entry.hash);
+        text.push('\n');
+    }
+    if let Some(parent) = out.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent).map_err(|err| {
+                manifest_error(
+                    Some(parent.to_path_buf()),
+                    format!("cannot create manifest directory: {err}"),
+                    CopyErrorCategory::Io,
+                )
+            })?;
+        }
+    }
+    fs::write(out, text).map_err(|err| {
+        manifest_error(
+            Some(out.to_path_buf()),
+            format!("cannot write manifest: {err}"),
+            CopyErrorCategory::Io,
+        )
+    })?;
+    Ok(entries.len())
+}
+
+/// Parse a manifest. Comments and blank lines are ignored; a malformed line is an error rather than a
+/// silently skipped entry, because a manifest that reads incorrectly is worse than one that fails.
+pub fn parse_manifest(text: &str) -> Result<Vec<ManifestEntry>, CopyError> {
+    let mut entries = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        let line = line.trim_end_matches('\r');
+        // A whitespace-only line is blank. The line is still split untrimmed below, so trailing spaces
+        // in a path stay significant - only lines with no content at all are skipped.
+        if line.trim().is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut fields = line.split('\t');
+        let (Some(path), Some(size), Some(hash)) = (fields.next(), fields.next(), fields.next()) else {
+            return Err(manifest_error(
+                None,
+                format!("manifest line {} is not path<TAB>size<TAB>hash", index + 1),
+                CopyErrorCategory::InvalidInput,
+            ));
+        };
+        let Some(path) = manifest_path(path) else {
+            return Err(manifest_error(
+                None,
+                format!(
+                    "manifest line {} names a path outside the tree or unreadable in this format: {path}",
+                    index + 1
+                ),
+                CopyErrorCategory::InvalidInput,
+            ));
+        };
+        let size = size.parse::<u64>().map_err(|_| {
+            manifest_error(
+                None,
+                format!("manifest line {} has a non-numeric size", index + 1),
+                CopyErrorCategory::InvalidInput,
+            )
+        })?;
+        if hash.is_empty() {
+            return Err(manifest_error(
+                None,
+                format!("manifest line {} has no hash", index + 1),
+                CopyErrorCategory::InvalidInput,
+            ));
+        }
+        entries.push(ManifestEntry {
+            path,
+            size,
+            hash: hash.to_string(),
+        });
+    }
+    Ok(entries)
+}
+
+/// Verify `root` against a manifest. Reads only, and reports what it finds.
+pub fn verify_manifest(root: &Path, manifest: &Path) -> Result<ManifestReport, CopyError> {
+    if !root.is_dir() {
+        return Err(manifest_error(
+            Some(root.to_path_buf()),
+            "manifest root is not a directory".to_string(),
+            CopyErrorCategory::InvalidInput,
+        ));
+    }
+    let text = fs::read_to_string(manifest).map_err(|err| {
+        manifest_error(
+            Some(manifest.to_path_buf()),
+            format!("cannot read manifest: {err}"),
+            CopyErrorCategory::Io,
+        )
+    })?;
+    let entries = parse_manifest(&text)?;
+
+    let mut report = ManifestReport::default();
+    let mut recorded: Vec<&str> = Vec::with_capacity(entries.len());
+    for entry in &entries {
+        report.checked += 1;
+        recorded.push(entry.path.as_str());
+        let path = root.join(&entry.path);
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(_) => {
+                report.missing.push(entry.path.clone());
+                continue;
+            }
+        };
+        if metadata.file_type().is_symlink() || !metadata.file_type().is_file() {
+            report.changed.push(entry.path.clone());
+            continue;
+        }
+        if metadata.len() != entry.size {
+            report.changed.push(entry.path.clone());
+            continue;
+        }
+        if hash_file_hex(&path)? != entry.hash {
+            report.changed.push(entry.path.clone());
+        }
+    }
+
+    // Anything present but unrecorded is reported, never removed.
+    for entry in manifest_entries(root, Some(manifest))? {
+        if !recorded.contains(&entry.path.as_str()) {
+            report.extra.push(entry.path);
+        }
+    }
+    Ok(report)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4317,5 +4629,101 @@ mod tests {
         let (small, examined) = probe_small_files_within(&tree, 16);
         assert_eq!(small, 0);
         assert_eq!(examined, 16, "the probe must stop at the budget it was given");
+    }
+}
+
+#[cfg(test)]
+mod manifest_tests {
+    use super::*;
+
+    fn tree() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("nested")).unwrap();
+        fs::write(dir.path().join("alpha.txt"), b"alpha contents").unwrap();
+        fs::write(dir.path().join("nested/beta.txt"), b"beta contents").unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_manifest_round_trips_clean() {
+        let dir = tree();
+        let manifest = dir.path().join("m.tsv");
+        assert_eq!(create_manifest(dir.path(), &manifest).unwrap(), 2);
+        let report = verify_manifest(dir.path(), &manifest).unwrap();
+        assert!(report.is_clean(), "{report:?}");
+        assert_eq!(report.checked, 2);
+        assert!(report.extra.is_empty(), "the manifest itself is not an extra: {report:?}");
+    }
+
+    #[test]
+    fn an_edit_that_keeps_the_size_is_caught_by_the_hash() {
+        let dir = tree();
+        let manifest = dir.path().join("m.tsv");
+        create_manifest(dir.path(), &manifest).unwrap();
+        // Same length, different bytes: a size-only manifest would call this a match.
+        fs::write(dir.path().join("nested/beta.txt"), b"BETA contents").unwrap();
+        let report = verify_manifest(dir.path(), &manifest).unwrap();
+        assert_eq!(report.changed, vec!["nested/beta.txt".to_string()]);
+        assert!(!report.is_clean());
+    }
+
+    #[test]
+    fn a_removed_file_is_missing() {
+        let dir = tree();
+        let manifest = dir.path().join("m.tsv");
+        create_manifest(dir.path(), &manifest).unwrap();
+        fs::remove_file(dir.path().join("alpha.txt")).unwrap();
+        let report = verify_manifest(dir.path(), &manifest).unwrap();
+        assert_eq!(report.missing, vec!["alpha.txt".to_string()]);
+        assert!(!report.is_clean());
+    }
+
+    #[test]
+    fn an_extra_file_is_reported_and_left_alone() {
+        let dir = tree();
+        let manifest = dir.path().join("m.tsv");
+        create_manifest(dir.path(), &manifest).unwrap();
+        fs::write(dir.path().join("stray.txt"), b"not recorded").unwrap();
+        let report = verify_manifest(dir.path(), &manifest).unwrap();
+        assert_eq!(report.extra, vec!["stray.txt".to_string()]);
+        // Reported, never deleted: a manifest records what was sent; it is not an authority to remove.
+        assert!(dir.path().join("stray.txt").exists());
+        assert!(report.is_clean(), "extra files do not make a tree fail verification");
+    }
+
+    #[test]
+    fn a_manifest_cannot_name_a_path_outside_the_tree() {
+        assert!(parse_manifest("../escape\t1\tabc").is_err());
+        assert!(parse_manifest("/etc/passwd\t1\tabc").is_err());
+        assert!(parse_manifest("fine\t1\tabc").is_ok());
+    }
+
+    #[test]
+    fn a_malformed_line_is_an_error_not_a_skipped_entry() {
+        assert!(parse_manifest("only-a-path\n").is_err());
+        assert!(parse_manifest("path\tnot-a-number\tabc\n").is_err());
+        assert!(parse_manifest("path\t3\t\n").is_err());
+        assert!(parse_manifest("# comment\n\n  \n").is_ok(), "comments and blanks are fine");
+    }
+
+    #[test]
+    fn transfer_machinery_is_not_recorded_as_content() {
+        let dir = tree();
+        fs::write(dir.path().join(".tallow-sync.db"), b"journal").unwrap();
+        fs::write(dir.path().join("alpha.txt.tallow-partial"), b"half a file").unwrap();
+        let manifest = dir.path().join("m.tsv");
+        assert_eq!(create_manifest(dir.path(), &manifest).unwrap(), 2, "only the two real files");
+        let report = verify_manifest(dir.path(), &manifest).unwrap();
+        assert!(report.is_clean() && report.extra.is_empty(), "{report:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_is_not_followed_into_the_manifest() {
+        let dir = tree();
+        std::os::unix::fs::symlink("/etc/hostname", dir.path().join("link.txt")).unwrap();
+        let manifest = dir.path().join("m.tsv");
+        assert_eq!(create_manifest(dir.path(), &manifest).unwrap(), 2, "the link is not content");
+        assert!(verify_manifest(dir.path(), &manifest).unwrap().is_clean());
     }
 }
