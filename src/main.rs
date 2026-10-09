@@ -2891,15 +2891,23 @@ fn real_main() -> anyhow::Result<()> {
 
                 let elapsed = report.timings.total_ms() as f64 / 1000.0;
                 let mb = report.bytes_copied as f64 / 1_048_576.0;
-                if !nothing_to_do {
+                // Never print DONE for a copy that failed. A full bar reads as success, so a reader
+                // who stops there would conclude the copy was fine.
+                if !report.errors.is_empty() {
+                    eprintln!(
+                        "\r  [{}] FAILED - {} file(s) could not be copied                     ",
+                        "░".repeat(30),
+                        report.errors.len()
+                    );
+                } else if !nothing_to_do {
                     eprintln!(
                         "\r  [{}] 100% | DONE                                                      ",
                         "█".repeat(30)
                     );
                 }
                 eprintln!(
-                    "  Copied: {} files ({:.1} MB) | Skipped: {} | Time: {:.1}s",
-                    report.copied_files, mb, report.skipped_files, elapsed
+                    "  Copied: {} files ({:.1} MB) | Skipped: {} | Failed: {} | Time: {:.1}s",
+                    report.copied_files, mb, report.skipped_files, report.errors.len(), elapsed
                 );
                 eprintln!(
                     "  phases: plan {}ms | copy {}ms (verify {}ms inside) | workers {}",
