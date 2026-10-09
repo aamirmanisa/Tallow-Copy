@@ -1,0 +1,272 @@
+# Tallow Copy — Specification Audit (2026-10-08)
+
+Audit of the Tallow Copy specification corpus against the implementation as it stands today
+(`master`, after the Tier-1/2/3 optimisation work and the policy-reconciliation commits
+`b35a486`, `2275051`, `0fda74c`, `daa6f35`).
+
+Every factual claim below was checked against source or against a measurement taken on this
+workstation. Where a check could not be run, it says so instead of assuming.
+
+## 1. Corpus and method
+
+| Document | Lines | Role |
+|---|---|---|
+| `docs/architecture/tallow-copy-engine.md` | 76 | Architecture contract |
+| `docs/benchmarks/copy-benchmark-protocol.md` | 173 | Metric + gate protocol |
+| `docs/TALLOW-CAPABILITIES.md` (§5, CLI table) | 897 | Capability claims |
+| `docs/plans/2026-05-12-tallow-ultrafast-copy-tool.md` | 602 | Implementation plan (phases 0-7) |
+| `docs/plans/2026-05-12-tallow-copy-tauri-app.md` | 763 | Desktop app task plan |
+| `docs/plans/2026-05-12-tallow-copy-tauri-app-design.md` | 222 | Desktop app design |
+| `apps/tallow-copy/README.md` | 106 | App README |
+| `TALLOW_SPEC.md` | 246 | Language/compiler spec |
+
+Method: each normative claim was traced to the code that should implement it (engine, runtime
+binding, CLI, `.tl` surface, app) or to a fresh measurement. Two searches in this audit returned
+false negatives that were corrected before use — `rg --vss` and `rg --audit-transfers` matched
+nothing because `rg` parsed the leading `--` as an option terminator, and `rg 'tallow copy'`
+missed the subcommand because the CLI declares it as a clap variant (`main.rs:476`), not as that
+literal string. Both were re-run correctly; the corrected results are the ones reported here.
+
+## 2. Verdict summary
+
+| Spec | Verdict | Headline defect |
+|---|---|---|
+| Architecture contract | **Partly inaccurate** | Goal 1 ("one implementation shared by…") is not true of the CLI or `.tl`; `sync` mode is not what the table says |
+| Benchmark protocol | **Unrunnable as written here** | Names a test target that does not exist; demands phase timings the report cannot produce; baselines are Windows-only |
+| Capability claims | **Overstated** | "104 Functions" is stale; `audit-transfers` does not exist; `--vss` is parsed and discarded |
+| Ultrafast-copy plan | **Sound, superseded in part** | Its own 1000x framing is honest; phases 1-4 are largely delivered, 5 is not started |
+| Tauri app plan/design | **Honest, historically stale** | Task 6 still describes a simulated-progress stub; the app now drives the real engine |
+| Language spec | **Not contradicted** | Interpreter-first reality vs an LLVM build spec; relevant only to the integration plan |
+
+## 3. Findings
+
+**F1 — The architecture's first goal is not met: there are three copy stacks, not one.**
+The contract says one implementation is shared by `copy.file`, `copy.dir`, `transfer.fast_copy`,
+CLI `copy`, CLI `delta-sync`, and the app. Verified reality:
+
+- engine `plan()`/`execute()` — driven by the **desktop app only**
+  (`apps/tallow-copy/src-tauri/src/jobs/engine.rs:167,201,224,424`); zero references from
+  `src/main.rs` or `src/stdlib/`.
+- `.tl` `FileCopy.copy` → `src/stdlib/transfer.rs::copy_file_with_fallback`, which uses the
+  engine's single-file helper but none of its planning.
+- CLI `tallow copy` / `delta-sync` → `transfer.rs`'s own planners
+  (`twoway_compute_plan`, `twoway_execute_plan`, `delta_scan`), which duplicate skip and verify
+  semantics. The >1 GiB lazy-hash defect fixed this session existed **in both** copies, which is
+  exactly the cost of that duplication.
+
+*Correction to my own earlier statement:* I previously said `plan()`/`execute()` were driven by
+nothing. That is wrong — the app drives them. The accurate statement is that they are unreachable
+from `.tl` and the CLI.
+
+**F2 — `sync` is an alias, not a mode.** `lib.rs:316` documents it as "one-way sync without
+deletions (same as Copy)", yet the mode table claims "incrementally update destination according
+to skip policy". Incrementality is the skip policy's behaviour; the mode adds nothing. One of the
+two must change.
+
+**F3 — The policy tables do not distinguish implemented from refused.** `Verify=manifest` and
+`Metadata=security|owner` are now refused with an `Unsupported` error (`validate_policies`, called
+from `plan()` and `execute()`), and `Skip=manifest` still aliases `hash`. The table lists them as
+if all values were live. This is the documentation half of the honesty work — a reader cannot tell
+which selections are honoured.
+
+**F4 — Pipeline step 1 ("Normalize and validate paths") is not implemented.** The engine
+validates existence (symlink-aware), but performs no normalisation: it contains exactly one
+`canonicalize`, added by the symlink loop guard. Relative paths, `..` segments, trailing slashes
+and symlinked parents are passed through as given.
+
+**F5 — The plan's own Phase 5 is untouched.** The architecture doc promises "adaptive I/O
+backends"; the plan's Phase 5 is "Scheduler And Fast IO Backends". There is no `io_uring`,
+`copy_file_range` or `FICLONE` anywhere in `src/` or `crates/` — those strings appear only in
+`apps/tallow-copy/docs/research/*`. Sparse handling (`SEEK_DATA`/`SEEK_HOLE`) *is* implemented, so
+the sparse half of Phase 4 is done and the clone/range half is not.
+
+**F6 — The benchmark protocol names a harness that does not exist.**
+`cargo test --test perf_copy_engine copy_engine_perf_smoke_tiny_dataset -- --ignored` cannot run:
+there is no `tests/perf_copy_engine.rs`, and the test name appears nowhere in the repository except
+this protocol (plus its copy under `artifacts/` and a claims ledger). `tests/` contains
+`copy_engine_basic.rs`, `copy_mtime_sparse.rs`, `perf_binary_startup.rs`, `perf_install.rs` — the
+copy-engine smoke described in the protocol is missing.
+
+**F7 — The metric list asks for values the data contract cannot produce.** The protocol requires
+scan/plan/copy/verify/total seconds, physical bytes, peak RSS and CPU percent. `CopyReport`
+exposes seven fields — `copied_files`, `skipped_files`, `verified_files`, `deleted_files`,
+`bytes_copied`, `worker_threads_used`, `errors` — with no timing or resource data. As written the
+protocol cannot be completed by any run of the engine.
+
+**F8 — The protocol is Windows-shaped while the operative environment is not.** Its datasets,
+baselines (`robocopy`, `Copy-Item`, `fastcopy`) and harness scripts are PowerShell and Windows
+paths. This workstation is Linux; the real transfer targets are an SMB/CIFS NAS and a Hetzner box
+over SSH. The `.ps1` scripts exist (`scripts/generate_copy_benchmark_dataset.ps1`,
+`scripts/benchmark_copy_engine.ps1`) but have never been executed here, and none of the measured
+work in this session could use them.
+
+**F9 — Two gates are unreachable on the share they are most likely to be run against.** "Warm
+no-op sync ≥100x" and "no-op sync >1000x with a manifest cache" assume destination-side change
+detection works. On the CIFS mount, mtime writes are accepted and then re-stamped by the server
+within seconds (measured, recorded in the `hetzner-nas-backup` skill): no mtime-based no-op can
+ever fire there, and a plain rsync push re-sends the whole tree every time. The gates are
+achievable only via a source-keyed manifest or an explicit change list. The protocol should state
+that mechanism as a precondition rather than leave it implied.
+
+**F10 — Capability claims that are not implemented.**
+- "TallowTransfer (104 Functions)": the surface declares **121 functions and 91 structs**
+  (212 typed items) in `stdlib/transfer.tl`.
+- "`tallow audit-transfers` — show transfer audit log": no such subcommand exists in the CLI.
+- "VSS Locked Files": `Copy { vss: bool }` exists (`main.rs:579`) and is **discarded** —
+  `vss: _vss` (`main.rs:2877`). The flag is accepted and does nothing, the same inert-surface
+  defect class as the engine's old verify/link policies. `VssCopy` appears nowhere in source.
+- "Air-Gap QR" / "Air-Gap Audio": research documents only. `--copy-acls` is honest: it is
+  implemented for Windows and warns loudly when `icacls` is absent.
+
+**F11 — The ultrafast plan is honest and largely delivered.** It explicitly refuses the universal
+"1000x" framing ("no software can be 1000x faster than well-tuned robocopy/FastCopy" for
+byte-for-byte copy) and confines 1000x claims to sparse/reflink/copy-range and manifest-cached
+no-op classes. Phases 1-2 (skeleton, streaming copy, real verification) and Phase 4 (metadata,
+links, sparse) are delivered; Phase 3 (restartable jobs) is delivered at the *per-file* level
+(resume from a deterministic partial sibling) but the engine still has no journal; Phase 5 is
+untouched (F5); Phase 6 (Tallow API parity) is partial — see §6.
+
+**F12 — The app plan is stale in the direction of understating.** Its Task 6 ("Add Simulated
+Progress Events… For the stub executor, simulate…") describes the stub era. The app now drives
+`native::plan` / `native::execute` / `native::execute_with_control` against the real engine. The
+plan should be marked superseded rather than left to read as current state.
+
+## 4. Recommended specification updates
+
+**`docs/architecture/tallow-copy-engine.md`**
+1. Replace goal 1 with the truth plus a target: state that the engine is driven by the app today,
+   that `.tl` and the CLI still use `transfer.rs` planners, and that consolidation is an explicit
+   open item (see §6).
+2. Mode table: mark `sync` as an alias of `copy` (or define the distinct semantics intended).
+3. Policy tables: add an "Implemented?" column; mark `verify:manifest` and
+   `metadata:security|owner` as *refused*, `skip:manifest` as *alias of `hash`*, and give each
+   skip policy its cost model — `size_mtime` = O(files) stats; `size_mtime_hash` = stats + full
+   hash of both files **on the matching path** (the assurance variant, and the only one that
+   catches a same-size/same-mtime impostor); `hash` = O(bytes) always.
+4. Pipeline: either implement step 1 or restate it as "validate paths; normalisation is the
+   caller's responsibility".
+5. Add a short "State of the optimisation phases" section pointing at the plan's phases and which
+   are done (1-4), partial (3, 6) and not started (5).
+
+**`docs/benchmarks/copy-benchmark-protocol.md`**
+1. Delete or implement the `perf_copy_engine` smoke (F6). If implemented, it should be the Linux
+   entry point, not a Windows one.
+2. Add a POSIX/Linux baseline column: `cp -a`, `rsync -a`, `tar | tar` pipeline, plus the
+   measured reference numbers already established here — SMB write 43.6 MB/s / read 50.9-55.3
+   MB/s; concurrency 1/2/3/4 = 47.2/45.2/35.1/38.4 MB/s (no scaling); small files 7-11 ms each;
+   bundling 1000 × 64 KiB = 2.1x; WAN single stream 13.27 MB/s, two streams 25.20 MB/s aggregate
+   (1.90x, ceiling ~201 Mbit/s, two lanes sufficient).
+3. State the change-detection mechanism as a precondition for the no-op gates (F9).
+4. Add a "path class" dimension to every gate: same-volume, cross-volume, SMB/NAS, WAN. The
+   measured scaling behaviour differs per class, and a single global thread count is wrong for all
+   of them.
+5. Make the metric list satisfiable: either the engine emits timings (recommended, see §5) or the
+   protocol declares that the harness measures them externally.
+
+**`docs/TALLOW-CAPABILITIES.md`**
+1. Correct the TallowTransfer count (121 functions, 91 structs) or drop the number and link the
+   surface.
+2. Remove or implement `audit-transfers`; mark `--vss` as *accepted and ignored on Linux* until it
+   either refuses loudly or is implemented; keep the air-gap QR/audio material clearly labelled as
+   research, not capability.
+
+**`docs/plans/2026-05-12-tallow-copy-tauri-app.md`** — add a header noting Tasks 1-11 were
+executed and that the app now runs the real engine, so the stub-era tasks read as history.
+
+## 5. Metric adjustments
+
+Add to the engine's data contract (small, unblocks the whole protocol):
+
+- `CopyTimings { scan_ms, plan_ms, copy_ms, verify_ms }` on `CopyReport`, and a `total_ms`
+  accessor. Phase boundaries already exist in the pipeline; they simply are not recorded.
+- `peak_rss_bytes` (or `Option<u64>`) — optional, sampled by the caller on platforms without a
+  cheap in-process read.
+- `physical_bytes_written` where the platform reports allocation (sparse copies make
+  logical ≠ physical, and the protocol asks for both).
+- `streams_used` (already have `worker_threads_used`) and `path_class` as a caller-supplied label,
+  so a run is self-describing.
+
+Change the reported units where the measurement demands it:
+
+- Report **verify cost as a fraction of copy time**, not as a separate headline: measured
+  read-back saving is ~11 % (cache-resident), not the 30-45 % once assumed.
+- Report **files per second** separately for small-file trees: throughput on a 1 KiB tree is
+  ~0.14 MB/s while the meaningful figure is ~141 files/s.
+- Report the **bundling ratio** (archives vs file-by-file) as a first-class number for
+  small-file-dominated trees.
+
+## 6. Integration strategy for the Tallow language
+
+The architecture doc already states the intended split: *Tallow scripts own policy and
+orchestration; Rust owns scanning, planning, byte movement, verification, metadata and I/O.* That
+split is currently aspirational, because `.tl` cannot reach the engine's plan/execute at all.
+
+**Stage 1 — expose the engine to `.tl` (the real gap).**
+Add a thin binding (a new `src/stdlib/copy_engine.rs`, this time a *binding*, not the third
+copy implementation deleted earlier this session) that maps a `.tl`-visible job record onto
+`CopyJob`, calls `plan()`, returns the plan, and executes it — mirroring what the desktop app
+already does. Declare the types in `stdlib/transfer.tl` (`CopyJob`, the five policies, `CopyPlan`,
+`CopyAction`, `CopyReport`, `CopyError`). This is low-risk: the engine's API is stable, covered by
+38 package tests plus the 15-test policy suite, and the app proves the call path.
+
+**Stage 2 — move orchestration to `.tl`.**
+Port `scripts/nixe-workstation-to-nas.tl` (already Tallow, already dogfooded) from shelling out
+per archive to plan-then-execute against typed reports, so a script can inspect the plan before
+committing to it and report structured errors instead of parsing text. This is where the
+"scripts own policy" claim becomes real: skip/verify/metadata choices become script-level
+decisions with typed effect.
+
+**Stage 3 — collapse the CLI onto the same engine.**
+Only after the engine can express what `delta-sync` needs (an incremental/two-way capability the
+engine currently lacks). Until then the CLI keeps its own planner and the architecture doc must
+say so (F1). Doing this in the other order would regress `delta-sync`.
+
+**Stage 4 — `.tl` as the benchmark harness.**
+A `.tl` harness driving the engine (with `process.exec` now correctly argv-spreading after this
+session's fix) replaces the Windows-only `.ps1` path for Linux runs and makes the protocol
+executable here.
+
+**Stage 5 (optional, large) — compiled parity.**
+`TALLOW_SPEC.md` describes an LLVM/inkwell build; the shipping runtime is an interpreter with a
+codegen module. Compiled `.tl` copy drivers are a project, not a step, and nothing in the copy
+work depends on them today.
+
+**Compatibility constraints that must hold through all stages**
+
+- **Never rename a declared `.tl` field or parameter** — the runtime keys on the exact string.
+- **Per-Interpreter state only.** The MLS registry was moved onto `Interpreter` for exactly this
+  reason; any new copy state (job journals, plan caches) must live there too, not in a new global.
+  `MIX_CHANNELS` remains the one known instance of the old pattern.
+- **No public engine API changes are needed.** The binding adapts to the engine, not the reverse;
+  the app's call sites must keep compiling untouched.
+- **Platform features fail loudly, never silently.** `--vss` (inert) and the old
+  `MetadataPolicy::Security|Owner` (ignored) are the two instances already found; new bindings
+  must refuse rather than no-op.
+- **The CLI's existing behaviour is a compatibility surface** — `delta-sync`'s two-way semantics
+  must be preserved or deliberately versioned.
+
+## 7. Prioritised roadmap
+
+| # | Action | Impact | Effort |
+|---|---|---|---|
+| 1 | Add `CopyTimings` (+ optional RSS/physical bytes) to `CopyReport` | Unblocks the entire metric protocol | S |
+| 2 | Fix the three capability/spec inaccuracies (F2 sync, F3 refusal column, F10 counts/flags) | Removes claims a reader cannot trust | S |
+| 3 | Delete or implement the `perf_copy_engine` smoke reference (F6) | Removes a check that cannot run | S |
+| 4 | Add the POSIX baseline + path-class gates and the change-detection precondition (F8, F9) | Makes the protocol executable where the work happens | M |
+| 5 | Implement path normalisation or amend pipeline step 1 (F4) | Correctness for `..`/relative/symlinked parents | M |
+| 6 | Stage 1 `.tl` binding of plan/execute | Closes the architecture's stated split; enables §6 stages 2-4 | M |
+| 7 | Clone/range fast paths (`copy_file_range`, `FICLONE`) + io_uring evaluation (F5) | The only credible >1000x class left; many-small-file gains | L |
+| 8 | Stream count derived from path class (LAN = 1, WAN = 2) | Avoids the measured LAN regression and captures the WAN 1.90x | S |
+| 9 | Collapse the CLI onto the engine (needs a delta capability first) | Removes the duplicated planner class | L |
+| 10 | Small-file bundling as a first-class strategy in the engine/spec | Measured 2.1x on 64 KiB-dominated trees | M |
+
+## 8. Not verified / out of scope
+
+- The Windows baselines (`robocopy`, `fastcopy`, `Copy-Item`) cannot be executed on this
+  workstation, and the `.ps1` harnesses have never been run here. Every Windows-only gate is
+  therefore **unverified**, not satisfied.
+- `apps/tallow-copy` cannot currently build (missing untracked `icons/icon.png`), so no app-level
+  benchmark or UI verification was possible in this audit.
+- `TALLOW_SPEC.md`'s grammar and compliance passes (`@legal`, privacy qualifiers) were read for
+  integration constraints only; no line-level audit of its claims was performed.
+- No claims are made here about `tallow-search/`, `hackthecart/` or other trees.
