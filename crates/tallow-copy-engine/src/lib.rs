@@ -4473,7 +4473,7 @@ mod tests {
         }
 
         // A live SMB mount, if this machine has one: measured no scaling at all, so one stream.
-        let nas = Path::new("/mnt/NAS/aamirmanisa");
+        let nas = Path::new("/mnt/NAS/<account>");
         if nas.is_dir() {
             assert_eq!(
                 classify_paths(&source, nas),
@@ -4667,7 +4667,7 @@ mod tests {
 
         // Across a live SMB mount, if there is one: this is the case bundling exists for, and it
         // must be RECOMMENDED. Planning only stats; nothing is written to the share.
-        let nas = Path::new("/mnt/NAS/aamirmanisa");
+        let nas = Path::new("/mnt/NAS/<account>");
         if nas.is_dir() {
             let remote_destination = nas.join("_tallow-bundling-hint-probe");
             let remote_plan = plan(CopyJob::copy(&source, &remote_destination)).unwrap();
