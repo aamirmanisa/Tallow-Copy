@@ -14,43 +14,43 @@ native planning/copy engine.
 
 Install dependencies:
 
-```powershell
-cd apps\tallow-copy
-npm install --cache .\.npm-cache
+```sh
+cd apps/tallow-copy
+npm ci          # or: npm install
 ```
 
 Run the browser-only frontend:
 
-```powershell
-cd apps\tallow-copy
+```sh
+cd apps/tallow-copy
 npm run dev
 ```
 
 Build the frontend:
 
-```powershell
-cd apps\tallow-copy
+```sh
+cd apps/tallow-copy
 npm run build
 ```
 
 Run the desktop app:
 
-```powershell
-cd apps\tallow-copy
+```sh
+cd apps/tallow-copy
 npm run tauri dev
 ```
 
 Run the frontend build plus visual/layout checks:
 
-```powershell
-cd apps\tallow-copy
+```sh
+cd apps/tallow-copy
 npm run check
 ```
 
 Run the Rust command/store tests:
 
-```powershell
-cd apps\tallow-copy\src-tauri
+```sh
+cd apps/tallow-copy/src-tauri
 $env:CARGO_HOME='E:\Nixe\tmp\cargo_home'
 cargo test --offline
 ```
@@ -99,8 +99,8 @@ Playwright browsers are cached under `E:\Nixe\tmp\ms-playwright` by default via
 `playwright.config.ts` and `scripts/run-visual-tests.mjs`. If the cache is
 missing, run:
 
-```powershell
-cd apps\tallow-copy
+```sh
+cd apps/tallow-copy
 $env:PLAYWRIGHT_BROWSERS_PATH='E:\Nixe\tmp\ms-playwright'
 npx playwright install chromium
 ```
