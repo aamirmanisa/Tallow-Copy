@@ -90,6 +90,8 @@ export interface JobRequest {
   resume: boolean;
   /** Stop the whole transfer at the first error instead of recording it and continuing. */
   stopOnError: boolean;
+  /** The manifest a `manifest` verification job is checked against. That mode is refused without one. */
+  manifestPath?: string | null;
 }
 
 export interface PlannedOperation {

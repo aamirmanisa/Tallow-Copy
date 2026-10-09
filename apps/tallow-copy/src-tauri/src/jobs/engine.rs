@@ -173,8 +173,10 @@ impl CopyEngine for NativeTallowEngine {
         capabilities.supported_verify_modes = vec![
             VerifyMode::None,
             VerifyMode::Size,
+            VerifyMode::SampledHash,
             VerifyMode::FullHash,
             VerifyMode::ReadAfterWrite,
+            VerifyMode::Manifest,
         ];
         capabilities.supported_metadata_modes = vec![
             MetadataMode::DataOnly,
@@ -184,7 +186,7 @@ impl CopyEngine for NativeTallowEngine {
         ];
         capabilities.supported_backend_modes = vec![BackendMode::Auto, BackendMode::ThreadPool];
         capabilities.supports_resume = true;
-        capabilities.supports_manifest = false;
+        capabilities.supports_manifest = true;
         capabilities.supports_security_metadata = false;
         capabilities.supports_direct_io = false;
         capabilities
@@ -414,6 +416,12 @@ fn native_job_from_request(request: &JobRequest) -> native::CopyJob {
     } else {
         native::ErrorPolicy::BestEffort
     };
+    job.manifest = request
+        .manifest_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(std::path::PathBuf::from);
     job.verify = match request.verify_mode {
         VerifyMode::None => native::VerifyPolicy::None,
         VerifyMode::Size => native::VerifyPolicy::Size,
@@ -999,6 +1007,7 @@ mod tests {
             delete_policy: DeletePolicy::Review,
             resume: false,
             stop_on_error: false,
+            manifest_path: None,
         }
     }
 
@@ -1086,6 +1095,42 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_manifest_verification_request_reaches_the_engine_and_checks_the_result() {
+        let scratch = Scratch::new("manifest-policy");
+        let src = scratch.join("src");
+        let dst = scratch.join("dst");
+        fs::create_dir_all(&src).expect("src");
+        fs::write(src.join("a.txt"), "alpha").expect("write");
+        fs::write(src.join("b.txt"), "beta").expect("write");
+        // Written by the engine's own writer, so this test is about the app's wiring and not the format.
+        let manifest = scratch.join("manifest.tsv");
+        native::create_manifest(&src, &manifest).expect("create manifest");
+
+        let mut request = real_request(&src, &dst);
+        request.verify_mode = VerifyMode::Manifest;
+        request.manifest_path = Some(manifest.to_string_lossy().to_string());
+
+        let job = native_job_from_request(&request);
+        assert_eq!(job.verify, native::VerifyPolicy::Manifest);
+        assert!(job.manifest.is_some(), "the path must reach the engine, not be dropped");
+
+        let planned = native::plan(job).expect("plan");
+        let report = native::execute(&planned);
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(report.verified_files, 2, "the manifest pass checked both copied files");
+    }
+
+    #[test]
+    fn a_blank_manifest_path_is_not_a_manifest() {
+        let mut request = real_request(Path::new("/source"), Path::new("/target"));
+        request.verify_mode = VerifyMode::Manifest;
+        request.manifest_path = Some("   ".to_string());
+        // Whitespace is not a path: passing it through would turn the engine's clear refusal into a
+        // confusing file-not-found after the transfer.
+        assert!(native_job_from_request(&request).manifest.is_none());
+    }
+
     fn real_request(source: &Path, target: &Path) -> JobRequest {
         JobRequest {
             source: source.to_string_lossy().to_string(),
@@ -1102,6 +1147,7 @@ mod tests {
             delete_policy: DeletePolicy::Never,
             resume: false,
             stop_on_error: false,
+            manifest_path: None,
         }
     }
 

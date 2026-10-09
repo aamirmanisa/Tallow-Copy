@@ -1159,7 +1159,8 @@ select:focus-visible,
   transform: translateX(16px);
 }
 
-.rp-select {
+.rp-select,
+.rp-input {
   max-width: 92px;
   padding: 3px 18px 3px 8px;
   border: 1px solid var(--border);
@@ -1170,6 +1171,12 @@ select:focus-visible,
   cursor: pointer;
   font-size: 10px;
   outline: none;
+}
+
+/* A path needs more room than a policy name, and it is typed rather than picked. */
+.rp-input {
+  max-width: 148px;
+  cursor: text;
 }
 
 .rp-select:hover {
