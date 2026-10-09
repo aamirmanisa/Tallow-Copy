@@ -8,6 +8,7 @@ import type {
   EngineCapabilities,
   JobEventName,
   JobFileEvent,
+  JobHistoryEntry,
   JobPlan,
   JobProgress,
   JobRecord,
@@ -106,6 +107,14 @@ export function selectPath(kind: PathSelectionKind): Promise<string | null> {
 
 export function planJob(request: JobRequest): Promise<JobPlan> {
   return invokeCommand("plan_job", { request });
+}
+
+export function listJobHistory(): Promise<JobHistoryEntry[]> {
+  return invokeCommand("list_job_history");
+}
+
+export function recordJobHistory(entry: JobHistoryEntry): Promise<void> {
+  return invokeCommand("record_job_history", { entry });
 }
 
 export function executeJob(jobId: string): Promise<JobRecord> {

@@ -21,7 +21,7 @@ pub struct FrontendDiagnosticEntry {
 /// a user reporting a problem had nothing to attach. The app builds and runs on Linux, so the path
 /// is now platform-specific. `None` still means "fall back to the temp directory" - a transfer tool
 /// that refuses to log is worse than one whose log is in temp.
-fn data_root() -> Option<PathBuf> {
+pub(crate) fn data_root() -> Option<PathBuf> {
     if cfg!(target_os = "windows") {
         std::env::var_os("LOCALAPPDATA")
             .filter(|value| !value.is_empty())

@@ -12,6 +12,8 @@ import {
   subscribeToJobEvents,
   updateSettings,
   writeDiagnosticLog,
+  listJobHistory,
+  recordJobHistory,
 } from "../api/tauriClient";
 import type { PresetJobRequest } from "../presets/defaultPresets";
 import type {
@@ -1016,8 +1018,24 @@ class JobStore {
   }
 
   private withHistoryEntry(entry: JobHistoryEntry): JobHistoryEntry[] {
+    // This is the only place a finished job enters history, and only ever with a terminal state, so it is
+    // the only place that needs to persist one. Fire and forget: a failed write must not disturb a
+    // transfer that has already finished.
+    void recordJobHistory(entry).catch((error: unknown) => {
+      this.logDiagnostic("warn", "could not record job history", { error: String(error) });
+    });
     const withoutDuplicate = this.state.history.filter((item) => item.jobId !== entry.jobId);
     return [entry, ...withoutDuplicate].slice(0, 24);
+  }
+
+  /** Load the jobs this install finished before, so REPORTS -> History survives a restart. */
+  async hydrateHistory(): Promise<void> {
+    try {
+      const loaded = await listJobHistory();
+      this.setState({ history: loaded.slice(0, 24) });
+    } catch (error: unknown) {
+      this.logDiagnostic("warn", "could not load job history", { error: String(error) });
+    }
   }
 
   private matchesCurrentJob(jobId: string, planId: string): boolean {

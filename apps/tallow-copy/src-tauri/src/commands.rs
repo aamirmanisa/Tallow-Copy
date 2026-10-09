@@ -10,7 +10,7 @@ use crate::jobs::store::JobStore;
 use crate::jobs::types::EngineCapabilities;
 #[cfg(not(test))]
 use crate::jobs::types::{AppSettings, AppSettingsPatch};
-use crate::jobs::types::{CommandError, JobPlan, JobRecord, JobRequest};
+use crate::jobs::types::{CommandError, JobHistoryEntry, JobPlan, JobRecord, JobRequest};
 use serde::Deserialize;
 #[cfg(not(test))]
 use tauri_plugin_dialog::DialogExt;
@@ -65,6 +65,34 @@ pub fn select_path(
         result.is_some()
     ));
     Ok(result)
+}
+
+#[cfg(not(test))]
+#[tauri::command]
+pub fn list_job_history(store: tauri::State<'_, JobStore>) -> Result<Vec<JobHistoryEntry>, CommandError> {
+    list_job_history_with_store(store.inner())
+}
+
+pub(crate) fn list_job_history_with_store(
+    store: &JobStore,
+) -> Result<Vec<JobHistoryEntry>, CommandError> {
+    store.list_history()
+}
+
+#[cfg(not(test))]
+#[tauri::command]
+pub fn record_job_history(
+    store: tauri::State<'_, JobStore>,
+    entry: JobHistoryEntry,
+) -> Result<(), CommandError> {
+    record_job_history_with_store(store.inner(), entry)
+}
+
+pub(crate) fn record_job_history_with_store(
+    store: &JobStore,
+    entry: JobHistoryEntry,
+) -> Result<(), CommandError> {
+    store.record_history(entry)
 }
 
 #[cfg(not(test))]
@@ -248,6 +276,35 @@ mod tests {
     use crate::jobs::types::{
         BackendMode, DeletePolicy, JobFilters, JobState, MetadataMode, TransferMode, VerifyMode,
     };
+
+    fn history_entry(job_id: &str) -> JobHistoryEntry {
+        JobHistoryEntry {
+            job_id: job_id.to_string(),
+            plan_id: format!("plan-{job_id}"),
+            source: "/source".to_string(),
+            target: "/target".to_string(),
+            mode: crate::jobs::types::TransferMode::Copy,
+            state: crate::jobs::types::JobState::Completed,
+            bytes_copied: 4,
+            bytes_total: 4,
+            files_copied: 1,
+            files_total: 1,
+            files_skipped: 0,
+            error_count: 0,
+            elapsed_seconds: 0.5,
+            average_rate_bytes_per_second: 8.0,
+            completed_at: "2026-10-09T10:00:00Z".to_string(),
+        }
+    }
+
+    #[test]
+    fn the_history_commands_round_trip_through_the_store() {
+        let store = JobStore::default();
+        record_job_history_with_store(&store, history_entry("job-7")).expect("record");
+        let listed = list_job_history_with_store(&store).expect("list");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].job_id, "job-7");
+    }
 
     fn sample_request() -> JobRequest {
         JobRequest {

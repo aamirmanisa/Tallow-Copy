@@ -215,6 +215,28 @@ pub struct JobRecord {
     pub plan: JobPlan,
 }
 
+/// One finished job, exactly as the app observed it. Written by the UI from live progress - which is
+/// where the real numbers are - so a job that failed halfway cannot be filed as a completed one.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JobHistoryEntry {
+    pub job_id: String,
+    pub plan_id: String,
+    pub source: String,
+    pub target: String,
+    pub mode: TransferMode,
+    pub state: JobState,
+    pub bytes_copied: u64,
+    pub bytes_total: u64,
+    pub files_copied: u64,
+    pub files_total: u64,
+    pub files_skipped: u64,
+    pub error_count: u64,
+    pub elapsed_seconds: f64,
+    pub average_rate_bytes_per_second: f64,
+    pub completed_at: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ActiveFile {
