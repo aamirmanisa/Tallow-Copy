@@ -1,14 +1,14 @@
 import { spawn } from "node:child_process";
+import { applyBrowserPath } from "./playwright-browsers.mjs";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const url = "http://127.0.0.1:5173";
-const browserCache = resolve(root, "../../tmp/ms-playwright");
+applyBrowserPath();
 const viteBin = resolve(root, "node_modules/vite/bin/vite.js");
 const playwrightCli = resolve(root, "node_modules/playwright/cli.js");
 
-process.env.PLAYWRIGHT_BROWSERS_PATH ??= browserCache;
 
 async function isServerReady() {
   try {
