@@ -1,7 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
-import { resolve } from "node:path";
+import { applyBrowserPath } from "./scripts/playwright-browsers.mjs";
 
-process.env.PLAYWRIGHT_BROWSERS_PATH ??= resolve("../../tmp/ms-playwright");
+applyBrowserPath();
 
 export default defineConfig({
   testDir: "./tests",
