@@ -5012,6 +5012,188 @@ fn block_sync_dir(args: &[Value]) -> StdlibResult {
     })
 }
 
+/// Files that are a sync's OWN bookkeeping and must never travel as content.
+///
+/// `.tallow-sync.db` is the two-way sync state database. `collect_paths_recursive` excludes it and
+/// its WAL/SHM siblings; the CLI's delta-sync walkers and this audit use the same predicate, so all
+/// three agree on what counts as data.
+pub fn is_sync_bookkeeping(file_name: &str) -> bool {
+    matches!(
+        file_name,
+        ".tallow-sync.db" | ".tallow-sync.db-shm" | ".tallow-sync.db-wal"
+    )
+}
+
+/// What auditing a target against a source found, per relative path.
+#[derive(Debug, Default, Clone)]
+pub struct TransferAudit {
+    pub source: String,
+    pub target: String,
+    pub verify: String,
+    pub matching_files: u64,
+    pub matching_bytes: u64,
+    pub differing_files: u64,
+    pub differing_bytes: u64,
+    pub extra_files: u64,
+    pub extra_bytes: u64,
+    pub error_files: u64,
+    /// Bounded by the caller's limit, so a 100k-file mismatch cannot flood a terminal.
+    pub differing: Vec<String>,
+    pub extra: Vec<String>,
+    pub problems: Vec<String>,
+}
+
+impl TransferAudit {
+    /// Clean means nothing to copy and nothing to delete - NOT "the trees are identical", which the
+    /// cheap policy cannot establish. See `audit_transfers`.
+    pub fn is_clean(&self) -> bool {
+        self.differing_files == 0 && self.extra_files == 0 && self.error_files == 0
+    }
+
+    pub fn differences(&self) -> u64 {
+        self.differing_files + self.extra_files + self.error_files
+    }
+
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "source": self.source,
+            "target": self.target,
+            "verify": self.verify,
+            "clean": self.is_clean(),
+            "matchingFiles": self.matching_files,
+            "matchingBytes": self.matching_bytes,
+            "differingFiles": self.differing_files,
+            "differingBytes": self.differing_bytes,
+            "extraFiles": self.extra_files,
+            "extraBytes": self.extra_bytes,
+            "errorFiles": self.error_files,
+            "differing": self.differing,
+            "extra": self.extra,
+            "problems": self.problems,
+        })
+    }
+
+    /// A short human report. It always says nothing was written, because avoiding the write is the
+    /// whole reason to call this instead of a sync.
+    pub fn to_human(&self) -> String {
+        let mut out = format!(
+            "Audit {} -> {}   verify: {}\n",
+            self.source, self.target, self.verify
+        );
+        out.push_str(&format!(
+            "  matching  {:>7} files  {:>12} bytes\n  to copy   {:>7} files  {:>12} bytes\n  extra     {:>7} files  {:>12} bytes\n  errors    {:>7}\n",
+            self.matching_files,
+            self.matching_bytes,
+            self.differing_files,
+            self.differing_bytes,
+            self.extra_files,
+            self.extra_bytes,
+            self.error_files
+        ));
+        for path in &self.differing {
+            out.push_str(&format!("  [to copy] {path}\n"));
+        }
+        for path in &self.extra {
+            out.push_str(&format!("  [extra]   {path}\n"));
+        }
+        for problem in &self.problems {
+            out.push_str(&format!("  [error]   {problem}\n"));
+        }
+        if self.is_clean() {
+            out.push_str("result: in sync (nothing was written)\n");
+        } else {
+            out.push_str(&format!(
+                "result: {} difference(s) (nothing was written)\n",
+                self.differences()
+            ));
+        }
+        out
+    }
+}
+
+/// Audit a target against a source without writing anything, anywhere.
+///
+/// The comparison IS the engine's own plan, taken in mirror mode with `dry_run`, and it is never
+/// executed: `Skip` actions are files the requested policy considers identical, `Copy` actions are
+/// files missing from the target or different in it, and `Delete` actions are files the target holds
+/// that the source does not - mirror planning is what surfaces those, since a plain copy plan cannot
+/// see them. Deriving the answer from the same skip rule a real transfer uses is the point: the audit
+/// cannot disagree with the transfer it audits.
+///
+/// What it does not prove, and callers should repeat: under the default size+mtime policy a file
+/// whose contents changed while keeping both its size and its modification time looks identical.
+/// `SkipPolicy::SizeMtimeHash` confirms the matching majority by reading both sides, and
+/// `SkipPolicy::Hash` ignores size and mtime entirely; both cost a read of both trees, which is why
+/// the cheap policy is the default.
+pub fn audit_transfers(
+    source: &Path,
+    target: &Path,
+    skip: tallow_copy_engine::SkipPolicy,
+    verify_label: &str,
+    limit: usize,
+) -> Result<TransferAudit, String> {
+    use tallow_copy_engine::{CopyActionKind, CopyJob, CopyMode};
+
+    let mut job = CopyJob::copy(source, target);
+    // Mirror mode is what makes the target's extras visible: a copy plan never looks at them.
+    job.mode = CopyMode::Mirror;
+    job.skip = skip;
+    // `plan` writes nothing - the copy and the journal belong to `execute`, which this never calls.
+    // So the audit is read-only by construction rather than by promise.
+    job.dry_run = true;
+    job.threads = 1;
+
+    let plan = tallow_copy_engine::plan(job).map_err(|error| error.to_string())?;
+    let mut audit = TransferAudit {
+        source: plan.job.source.to_string_lossy().to_string(),
+        target: plan.job.destination.to_string_lossy().to_string(),
+        verify: verify_label.to_string(),
+        ..TransferAudit::default()
+    };
+
+    for action in &plan.actions {
+        let relative = action.relative_path.to_string_lossy().to_string();
+        let name = Path::new(&relative)
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_default();
+        // A stray sync database is ours, not the user's data: reporting it as a difference would be
+        // noise, and delta-sync refuses to copy it for the same reason.
+        if relative.is_empty() || is_sync_bookkeeping(&name) {
+            continue;
+        }
+        match action.kind {
+            CopyActionKind::Skip => {
+                audit.matching_files += 1;
+                audit.matching_bytes += action.bytes;
+            }
+            CopyActionKind::Copy => {
+                audit.differing_files += 1;
+                audit.differing_bytes += action.bytes;
+                if audit.differing.len() < limit {
+                    audit.differing.push(relative);
+                }
+            }
+            CopyActionKind::Delete => {
+                audit.extra_files += 1;
+                audit.extra_bytes += action.bytes;
+                if audit.extra.len() < limit {
+                    audit.extra.push(relative);
+                }
+            }
+            CopyActionKind::Error => {
+                audit.error_files += 1;
+                if audit.problems.len() < limit {
+                    audit.problems
+                        .push(format!("{relative}: {}", action.reason));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(audit)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

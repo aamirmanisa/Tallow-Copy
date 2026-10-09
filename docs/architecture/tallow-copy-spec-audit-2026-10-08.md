@@ -450,3 +450,37 @@ Verified: app suite 35 passed (4 new diagnostics tests pinning the platform rule
 `~/.local/share/Tallow Copy/logs/tallow-copy.log` with nothing left in the temp directory, still
 logging `starting Tallow Copy application` then `frontend event subscriptions ready`.
 
+## `tallow verify-transfer`: auditing a finished transfer, read-only (2026-10-08)
+
+The engine could always answer "what would a synchronisation do?"; nothing could answer "what did the
+transfer I already ran actually leave behind?" without running a sync and hoping. `verify-transfer`
+compares a target against a source and reports three things: files the policy considers identical,
+files missing or different (to copy), and files the target holds that the source does not (extra).
+`--verify size` uses the same size+mtime rule a real transfer uses, `hash` confirms matches by reading
+both sides, `hash-all` ignores size and mtime. Exit code 0 when in sync, 9 for differences, 64 for an
+unknown `--verify`.
+
+It is implemented as **the engine's own plan**, taken in mirror mode with `dry_run`, and never
+executed - mirror planning is what surfaces the target's extras, which a copy plan cannot see. That is
+the design point: the audit cannot disagree with the transfer it audits, because it is the same skip
+rule. `execute` is not called, so it is read-only by construction rather than by promise, and a test
+snapshots both trees (paths, sizes, mtimes) before and after an audit that found differences.
+
+What it does not prove, and the help says so: under the default size+mtime policy a file whose
+contents changed while keeping its size AND its modification time looks identical. That pair is pinned
+by a test which asserts the blindness of `--verify size` and the detection by `--verify hash`, so the
+limitation cannot quietly disappear from the help while the test stays green.
+
+Verified: 8 end-to-end tests through the real binary (clean after a genuine `tallow copy`; missing file;
+extra file; the content-change pair; nothing written to either tree; the JSON verdict; exit 64 on a bad
+mode) plus a library-level check that a sync's own `.tallow-sync.db` is not reported as an extra. The
+`is_sync_bookkeeping` predicate was promoted from a nested function in the delta-sync arm to one shared
+owner in the library, used by the CLI walkers, the recursive scanner and this audit alike; the
+delta-sync guard suite stays at 16/16.
+
+Naming note: `audit-transfers` already existed as the transfer **log** viewer. This command was first
+added under that name and collided with it - an earlier note in `docs/TALLOW-CAPABILITIES.md` claiming
+the log command did not exist was simply wrong (it had been checked with a lowercase/hyphenated grep,
+which cannot match clap's CamelCase variant). The claim is corrected there and the collision is why
+this one is called `verify-transfer`.
+
