@@ -74,6 +74,12 @@ fn main() {
         verify = "members"
     }
 
+    // NAS_PLAN_ONLY=1: inspect the engine's typed plan for every top-level entry and stop.
+    // Nothing is written, no archive is built, and the destination is not created - a read-only
+    // preview that reports the engine's own numbers (file count, bytes, small-file split and its
+    // bundling recommendation) instead of counting members with the shell.
+    let planning = env.get_or("NAS_PLAN_ONLY", "") == "1"
+
     print("source      = " + src)
     print("destination = " + dest)
     print("skip=[" + skip + "]  only=[" + only + "]  verify=" + verify)
@@ -82,7 +88,9 @@ fn main() {
         print("FATAL: source is not a directory: " + src)
         return
     }
-    fs.mkdir(dest)
+    if !planning {
+        fs.mkdir(dest)
+    }
 
     let entries = fs.list_dir(src).unwrap()
     print("top-level entries listed = " + entries.len.to_string())
@@ -93,6 +101,9 @@ fn main() {
     var file_args = ""
     var file_count = 0
     var report = "entry\trc\tsize\tmembers\tsource_entries\n"
+    var planned_files = 0
+    var planned_bytes = 0
+    var planned_bundles = 0
 
     for e in entries {
         if e == skip || e == "." || e == ".." {
@@ -116,6 +127,23 @@ fn main() {
 
         let path = src + "/" + e
         let out = dest + "/" + e + ".tar"
+
+        if planning {
+            // The plan is built with a dry-run mode, so this walks and stats the tree and writes
+            // nothing at all.
+            let p = CopyEngine.plan(path, dest + "/" + e, "dry_run")
+            var bundle = "no"
+            if p.bundle_recommended == true {
+                bundle = "yes"
+            }
+            planned_files = planned_files + p.total_files
+            planned_bytes = planned_bytes + p.total_bytes
+            if p.bundle_recommended == true {
+                planned_bundles = planned_bundles + 1
+            }
+            print("[PLAN] " + e + "  files=" + p.total_files.to_string() + "  bytes=" + p.total_bytes.to_string() + "  small=" + p.small_files.to_string() + " (" + p.small_file_bytes.to_string() + " bytes)  actions=" + p.actions.len.to_string() + "  bundle=" + bundle)
+            continue
+        }
 
         // In "members" mode tar lists each member as it writes, so the count comes from the
         // write itself; the listing is counted in the shell and never kept in memory.
@@ -163,6 +191,11 @@ fn main() {
             print("    stderr: " + r.stderr.trim())
         }
         report = report + e + "\t" + r.status.to_string() + "\t" + size + "\t" + members + "\t" + source_entries + "\n"
+    }
+
+    if planning {
+        print("PLAN ONLY: files=" + planned_files.to_string() + "  bytes=" + planned_bytes.to_string() + "  entries_recommending_bundle=" + planned_bundles.to_string() + "  (nothing was written)")
+        return
     }
 
     // Loose top-level files travel as one archive.
