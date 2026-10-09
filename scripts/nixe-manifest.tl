@@ -5,60 +5,44 @@
 // live trees; a manifest outlives the source, so a copy on the far side can be proved later, by anyone,
 // without the originals.
 //
-// The format is deliberately plain TSV, one line per file:
+// The format and the walk both belong to the copy engine, and this script calls it:
+// `Transfer.manifest_create` writes, `Transfer.manifest_check` reads and reports. An earlier version of
+// this file walked the tree and emitted the TSV itself, which meant two implementations of one format -
+// the second of which would only be found to disagree during an incident. The format is plain TSV, one
+// line per file:
 //
 //     # nixe manifest v1
 //     relative/path<TAB>bytes<TAB>blake3-hex
 //
 // Plain because a manifest is read by humans during an incident and by scripts afterwards; JSON needs
-// escaping rules to stay parseable, TSV needs none as long as paths contain no tabs or newlines (the
-// script refuses such paths rather than writing a manifest that cannot be read back). Content is hashed
-// with `Transfer.hash`, so the proof is over bytes, not sizes.
+// escaping rules to stay parseable, TSV needs none as long as paths contain no tabs or newlines. The
+// engine refuses such paths rather than writing a manifest that cannot be read back. Content is hashed
+// with blake3, so the proof is over bytes, not sizes.
 //
 // Environment:
 //   MANIFEST_MODE  create | verify          (required)
 //   MANIFEST_ROOT  tree to manifest/verify  (required)
 //   MANIFEST_FILE  manifest path            (required)
-//   MANIFEST_ALGO  blake3 (only value)      (optional; recorded for the reader)
+//   MANIFEST_ALGO  blake3 (only value)      (optional; the engine hashes with blake3, so anything else
+//                                            is refused rather than silently producing a blake3 manifest)
 //
-// Output: a `STATUS=` line - `created`, `clean`, `drift`, or `fatal` - plus per-file detail on stderr
+// Output: a `STATUS=` line - `created`, `clean`, `drift`, or `fatal` - plus per-file detail on stdout
 // when verifying. Exit is always 0: the STATUS line is the verdict, so a caller cannot mistake a normal
 // "drift found" run for a crash, or a crash for a clean tree.
+
+
+import tallow.env
+import tallow.fs
+import tallow.json
+import tallow.process
 
 fn run_shell(cmd: String) -> String {
     process.exec("sh", ["-c", cmd]).unwrap().stdout.trim()
 }
 
-fn name_is_unsafe(name: String) -> bool {
-    if name.contains("\t") {
-        return true
-    }
-    if name.contains("\n") {
-        return true
-    }
-    return false
-}
-
-// Recursive walk, carrying the list as a string: the manifest is appended to as the tree is walked, so
-// nothing depends on array-building support and the order is the filesystem's own.
-fn collect(dir: String, prefix: String, acc: String) -> String {
-    let entries = fs.list_dir(dir).unwrap()
-    var out = acc
-    for entry in entries {
-        if entry == "." || entry == ".." {
-            continue
-        }
-        let full = dir + "/" + entry
-        let rel = prefix + entry
-        if fs.is_dir(full) {
-            out = collect(full, rel + "/", out)
-        } else {
-            let size = run_shell("stat -c%s '" + full + "' 2>/dev/null")
-            let hash = Transfer.hash(full)
-            out = out + rel + "\t" + size + "\t" + hash + "\n"
-        }
-    }
-    return out
+fn fatal(message: String) {
+    print("FATAL: " + message)
+    print("STATUS=fatal")
 }
 
 fn main() {
@@ -68,13 +52,17 @@ fn main() {
     let algo = env.get_or("MANIFEST_ALGO", "blake3")
 
     if mode == "" || root == "" || manifest == "" {
-        print("FATAL: MANIFEST_MODE, MANIFEST_ROOT and MANIFEST_FILE are all required")
-        print("STATUS=fatal")
+        fatal("MANIFEST_MODE, MANIFEST_ROOT and MANIFEST_FILE are all required")
         return
     }
     if !fs.is_dir(root) {
-        print("FATAL: MANIFEST_ROOT is not a directory: " + root)
-        print("STATUS=fatal")
+        fatal("MANIFEST_ROOT is not a directory: " + root)
+        return
+    }
+    // The engine hashes with blake3. Accepting "sha256" here would write a manifest that says one thing
+    // and contains another, so it is refused instead.
+    if algo != "blake3" {
+        fatal("MANIFEST_ALGO must be blake3 (the only supported value), got: " + algo)
         return
     }
     print("mode  = " + mode)
@@ -82,98 +70,54 @@ fn main() {
     print("algo  = " + algo)
 
     if mode == "create" {
-        let body = collect(root, "", "")
         fs.mkdir(run_shell("dirname '" + manifest + "'"))
-        fs.write_file(manifest, "# nixe manifest v1\n" + body)
+        let entries = Transfer.manifest_create(root, manifest)
         if !fs.exists(manifest) {
-            print("FATAL: could not write the manifest to " + manifest)
-            print("STATUS=fatal")
+            fatal("could not write the manifest to " + manifest)
             return
         }
-        let count = run_shell("wc -l < '" + manifest + "'")
-        print("manifest = " + manifest + " (" + count + " lines, header included)")
+        print("manifest = " + manifest + " (" + entries.to_string() + " entries)")
         print("STATUS=created")
         return
     }
 
     if mode != "verify" {
-        print("FATAL: MANIFEST_MODE must be create or verify, got: " + mode)
-        print("STATUS=fatal")
+        fatal("MANIFEST_MODE must be create or verify, got: " + mode)
         return
     }
-
     if !fs.exists(manifest) {
-        print("FATAL: manifest does not exist: " + manifest)
-        print("STATUS=fatal")
+        fatal("manifest does not exist: " + manifest)
         return
     }
 
-    // Verify: every recorded file must still be present with the same size and content hash.
-    let lines = fs.read_lines(manifest).unwrap()
-    var checked = 0
-    var missing = 0
-    var changed = 0
-    var unsafe_paths = 0
+    // The engine reports what it found; this script only decides how to say it. `extra` is reported and
+    // never acted on - a manifest is a record of what was sent, not an authority to remove anything -
+    // and `clean` is the engine's own verdict rather than one re-derived here.
+    let report = json.parse(Transfer.manifest_check(root, manifest))?
+    let missing = report.missing
+    let changed = report.changed
+    let extra = report.extra
+    let unsafe = report.skippedUnsafe
+
     var detail = ""
-    var recorded = ""
-    for line in lines {
-        if line == "" || line.starts_with("#") {
-            continue
-        }
-        let parts = line.split("\t")
-        if parts.len < 3 {
-            continue
-        }
-        let rel = parts[0]
-        recorded = recorded + "\t" + rel + "\t"
-        if name_is_unsafe(rel) {
-            print("SKIP (unsafe path in manifest): " + rel)
-            unsafe_paths = unsafe_paths + 1
-            continue
-        }
-        let full = root + "/" + rel
-        checked = checked + 1
-        if !fs.exists(full) {
-            missing = missing + 1
-            detail = detail + "MISSING  " + rel + "\n"
-            continue
-        }
-        let size = run_shell("stat -c%s '" + full + "' 2>/dev/null")
-        if size != parts[1] {
-            changed = changed + 1
-            detail = detail + "SIZE     " + rel + " (manifest " + parts[1] + ", now " + size + ")\n"
-            continue
-        }
-        if Transfer.hash(full) != parts[2] {
-            changed = changed + 1
-            detail = detail + "CONTENT  " + rel + " (same size, different hash)\n"
-        }
+    for entry in missing {
+        detail = detail + "MISSING  " + entry + "\n"
+    }
+    for entry in changed {
+        detail = detail + "CHANGED  " + entry + "\n"
+    }
+    for entry in extra {
+        detail = detail + "EXTRA    " + entry + "\n"
+    }
+    for entry in unsafe {
+        detail = detail + "UNSAFE   " + entry + " (not checked)\n"
     }
 
-    // Files present in the tree but absent from the manifest: reported, never deleted. A manifest is a
-    // record of what was sent, not an authority to remove anything.
-    let present = collect(root, "", "")
-    var extra = 0
-    let present_lines = present.split("\n")
-    for line in present_lines {
-        if line == "" {
-            continue
-        }
-        let parts = line.split("\t")
-        if parts.len > 1 {
-            let rel = parts[0]
-            if !recorded.contains("\t" + rel + "\t") {
-                extra = extra + 1
-                detail = detail + "EXTRA    " + rel + "\n"
-            }
-        }
-    }
-
-    print("checked=" + checked.to_string() + " missing=" + missing.to_string() + " changed=" + changed.to_string() + " extra=" + extra.to_string())
+    print("checked=" + report.checked.to_string() + " missing=" + missing.len.to_string() + " changed=" + changed.len.to_string() + " extra=" + extra.len.to_string() + " skipped=" + unsafe.len.to_string())
     if detail != "" {
         print(detail.trim())
     }
-    if missing + changed == 0 {
+    if missing.len + changed.len == 0 {
         print("STATUS=clean")
     } else {
         print("STATUS=drift")
