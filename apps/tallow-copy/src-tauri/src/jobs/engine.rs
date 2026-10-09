@@ -1,0 +1,1036 @@
+use crate::jobs::store::{default_engine_capabilities, JobStore};
+#[cfg(not(test))]
+use crate::jobs::types::{
+    ErrorCategory, JobError, JobPhase, JobProgress, JobState, JobSummary, RecommendedAction,
+};
+// The app<->engine plan translation is pure, so it is compiled in test builds as well and covered
+// by the tests at the bottom of this file. Gating it out of tests (as it was) is how a seam that
+// crosses two crates ends up with no coverage at all.
+use crate::jobs::types::{BackendMode, OperationKind, PlanTotals, PlannedOperation, RiskSummary};
+use crate::jobs::types::{
+    CommandError, DeletePolicy, EngineCapabilities, JobPlan, JobRecord, JobRequest, MetadataMode,
+    TransferMode, VerifyMode,
+};
+#[cfg(not(test))]
+use crate::jobs::types::{
+    JobFileEvent, JobRuntimeErrorEvent, EVENT_JOB_CANCELLED, EVENT_JOB_COMPLETED, EVENT_JOB_ERROR,
+    EVENT_JOB_FILE_FINISHED, EVENT_JOB_FILE_STARTED, EVENT_JOB_PROGRESS, EVENT_JOB_STARTED,
+};
+#[cfg(not(test))]
+use std::collections::HashMap;
+use std::path::Path;
+#[cfg(not(test))]
+use std::sync::{Mutex, OnceLock};
+#[cfg(not(test))]
+use std::thread;
+#[cfg(not(test))]
+use std::time::{Duration, Instant};
+use tallow_copy_engine as native;
+#[cfg(not(test))]
+use tauri::{Emitter, Manager};
+
+#[cfg(not(test))]
+pub type EngineAppHandle = tauri::AppHandle;
+
+#[cfg(test)]
+pub type EngineAppHandle = ();
+
+/// Adapter boundary between Tauri commands and the copy implementation.
+///
+/// Production builds use `NativeTallowEngine`; tests can inject a lightweight
+/// in-memory engine to exercise command and store transitions without touching disk.
+pub trait CopyEngine: Send + Sync + 'static {
+    fn capabilities(&self) -> EngineCapabilities;
+    fn plan(&self, store: &JobStore, request: JobRequest) -> Result<JobPlan, CommandError>;
+    fn execute(
+        &self,
+        app: Option<EngineAppHandle>,
+        store: &JobStore,
+        job_id: &str,
+    ) -> Result<JobRecord, CommandError>;
+    fn pause(
+        &self,
+        app: Option<EngineAppHandle>,
+        store: &JobStore,
+        job_id: &str,
+    ) -> Result<JobRecord, CommandError>;
+    fn resume(
+        &self,
+        app: Option<EngineAppHandle>,
+        store: &JobStore,
+        job_id: &str,
+    ) -> Result<JobRecord, CommandError>;
+    fn cancel(
+        &self,
+        app: Option<EngineAppHandle>,
+        store: &JobStore,
+        job_id: &str,
+    ) -> Result<JobRecord, CommandError>;
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+#[cfg(test)]
+pub struct SimulatedEngine;
+
+#[cfg(test)]
+impl CopyEngine for SimulatedEngine {
+    fn capabilities(&self) -> EngineCapabilities {
+        default_engine_capabilities()
+    }
+
+    fn plan(&self, store: &JobStore, request: JobRequest) -> Result<JobPlan, CommandError> {
+        store.plan_job(request)
+    }
+
+    fn execute(
+        &self,
+        app: Option<EngineAppHandle>,
+        store: &JobStore,
+        job_id: &str,
+    ) -> Result<JobRecord, CommandError> {
+        let record = store.execute_job(job_id)?;
+        let _ = app;
+        Ok(record)
+    }
+
+    fn pause(
+        &self,
+        app: Option<EngineAppHandle>,
+        store: &JobStore,
+        job_id: &str,
+    ) -> Result<JobRecord, CommandError> {
+        let record = store.pause_job(job_id)?;
+        let _ = app;
+        Ok(record)
+    }
+
+    fn resume(
+        &self,
+        app: Option<EngineAppHandle>,
+        store: &JobStore,
+        job_id: &str,
+    ) -> Result<JobRecord, CommandError> {
+        let record = store.resume_job(job_id)?;
+        let _ = app;
+        Ok(record)
+    }
+
+    fn cancel(
+        &self,
+        app: Option<EngineAppHandle>,
+        store: &JobStore,
+        job_id: &str,
+    ) -> Result<JobRecord, CommandError> {
+        let record = store.cancel_job(job_id)?;
+        let _ = app;
+        Ok(record)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NativeTallowEngine;
+
+#[cfg(not(test))]
+fn native_controls() -> &'static Mutex<HashMap<String, native::CopyControl>> {
+    static CONTROLS: OnceLock<Mutex<HashMap<String, native::CopyControl>>> = OnceLock::new();
+    CONTROLS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+#[cfg(not(test))]
+impl CopyEngine for NativeTallowEngine {
+    fn capabilities(&self) -> EngineCapabilities {
+        let mut capabilities = default_engine_capabilities();
+        capabilities.supported_verify_modes = vec![
+            VerifyMode::None,
+            VerifyMode::Size,
+            VerifyMode::FullHash,
+            VerifyMode::ReadAfterWrite,
+        ];
+        capabilities.supported_metadata_modes = vec![
+            MetadataMode::DataOnly,
+            MetadataMode::Timestamps,
+            MetadataMode::Attributes,
+            MetadataMode::All,
+        ];
+        capabilities.supported_backend_modes = vec![BackendMode::Auto, BackendMode::ThreadPool];
+        capabilities.supports_resume = false;
+        capabilities.supports_manifest = false;
+        capabilities.supports_security_metadata = false;
+        capabilities.supports_direct_io = false;
+        capabilities
+    }
+
+    fn plan(&self, store: &JobStore, request: JobRequest) -> Result<JobPlan, CommandError> {
+        crate::diagnostics::log_info(format!(
+            "native plan start source={} target={} mode={:?}",
+            request.source, request.target, request.mode
+        ));
+        store.validate_job_request(&request)?;
+        let native_plan = native::plan(native_job_from_request(&request))
+            .map_err(|err| command_error_from_copy_error("native_plan_failed", &err))?;
+        let (operations, totals, risk_summary) =
+            app_plan_details_from_native(&request, &native_plan);
+
+        crate::diagnostics::log_info(format!(
+            "native plan complete actions={} files={} bytes={} deletes={} requires_review={}",
+            operations.len(),
+            totals.files,
+            totals.bytes,
+            risk_summary.delete_count,
+            risk_summary.requires_review
+        ));
+        store.plan_job_with_details(request, operations, totals, risk_summary)
+    }
+
+    fn execute(
+        &self,
+        app: Option<EngineAppHandle>,
+        store: &JobStore,
+        job_id: &str,
+    ) -> Result<JobRecord, CommandError> {
+        let planned = store.get_job(job_id)?;
+        if planned.plan.risk_summary.requires_review {
+            crate::diagnostics::log_warn(format!(
+                "native execute blocked by delete review job_id={job_id}"
+            ));
+            return Err(CommandError::new(
+                "delete_requires_review",
+                "This mirror plan includes deletes and must be approved before native execution.",
+            ));
+        }
+
+        let record = store.execute_job(job_id)?;
+        let native_plan = native::plan(native_job_from_request(&record.plan.request))
+            .map_err(|err| command_error_from_copy_error("native_plan_failed", &err))?;
+
+        if let Some(app) = app {
+            crate::diagnostics::log_info(format!(
+                "native execute spawn job_id={} actions={} bytes={} threads={} verify={:?}",
+                record.job_id,
+                native_plan.actions.len(),
+                native_plan.total_bytes,
+                native_plan.job.threads,
+                native_plan.job.verify
+            ));
+            let _ = app.emit(EVENT_JOB_STARTED, &record);
+            let control = native::CopyControl::new();
+            if let Ok(mut controls) = native_controls().lock() {
+                controls.insert(record.job_id.clone(), control.clone());
+            }
+            let background_record = record.clone();
+            thread::spawn(move || {
+                run_native_execution(app, background_record, native_plan, control)
+            });
+            Ok(planned_with_state(record, JobState::Running))
+        } else {
+            let report = native::execute(&native_plan);
+            if report.errors.is_empty() {
+                store.complete_job(job_id)
+            } else {
+                let _ = store.fail_job(job_id);
+                Err(CommandError::new(
+                    "native_copy_failed",
+                    format!(
+                        "Native copy finished with {} error(s).",
+                        report.errors.len()
+                    ),
+                ))
+            }
+        }
+    }
+
+    fn pause(
+        &self,
+        _app: Option<EngineAppHandle>,
+        _store: &JobStore,
+        _job_id: &str,
+    ) -> Result<JobRecord, CommandError> {
+        Err(CommandError::new(
+            "unsupported_operation",
+            "Native pause is not available until the copy engine has a control token.",
+        ))
+    }
+
+    fn resume(
+        &self,
+        _app: Option<EngineAppHandle>,
+        _store: &JobStore,
+        _job_id: &str,
+    ) -> Result<JobRecord, CommandError> {
+        Err(CommandError::new(
+            "unsupported_operation",
+            "Native resume is not available until checkpointed execution is implemented.",
+        ))
+    }
+
+    fn cancel(
+        &self,
+        _app: Option<EngineAppHandle>,
+        store: &JobStore,
+        job_id: &str,
+    ) -> Result<JobRecord, CommandError> {
+        if let Ok(controls) = native_controls().lock() {
+            if let Some(control) = controls.get(job_id) {
+                control.cancel();
+            }
+        }
+        store.cancel_job(job_id)
+    }
+}
+
+fn native_job_from_request(request: &JobRequest) -> native::CopyJob {
+    let mut job = native::CopyJob::copy(&request.source, &request.target);
+    job.mode = match request.mode {
+        TransferMode::Copy => native::CopyMode::Copy,
+        TransferMode::Sync => native::CopyMode::Sync,
+        TransferMode::Mirror if request.delete_policy == DeletePolicy::Never => {
+            native::CopyMode::Sync
+        }
+        TransferMode::Mirror => native::CopyMode::Mirror,
+    };
+    job.verify = match request.verify_mode {
+        VerifyMode::None => native::VerifyPolicy::None,
+        VerifyMode::Size => native::VerifyPolicy::Size,
+        VerifyMode::SampledHash => native::VerifyPolicy::SampledHash,
+        VerifyMode::FullHash => native::VerifyPolicy::FullHash,
+        VerifyMode::ReadAfterWrite => native::VerifyPolicy::ReadAfterWrite,
+        VerifyMode::Manifest => native::VerifyPolicy::Manifest,
+    };
+    job.metadata = match request.metadata_mode {
+        MetadataMode::DataOnly => native::MetadataPolicy::DataOnly,
+        MetadataMode::Timestamps => native::MetadataPolicy::Timestamps,
+        MetadataMode::Attributes => native::MetadataPolicy::Attributes,
+        MetadataMode::Security => native::MetadataPolicy::Security,
+        MetadataMode::All => native::MetadataPolicy::All,
+    };
+    job.link_policy = if request.filters.follow_symlinks {
+        native::LinkPolicy::Follow
+    } else {
+        native::LinkPolicy::Skip
+    };
+    job.threads = usize::from(request.thread_count.max(1));
+    job.buffer_size_bytes = request.buffer_size_bytes.max(4096) as usize;
+    job
+}
+
+fn app_plan_details_from_native(
+    request: &JobRequest,
+    native_plan: &native::CopyPlan,
+) -> (Vec<PlannedOperation>, PlanTotals, RiskSummary) {
+    let mut totals = PlanTotals {
+        bytes: native_plan.total_bytes,
+        files: native_plan.total_files,
+        skips: native_plan.skipped_files,
+        deletes: native_plan.delete_files,
+        ..PlanTotals::default()
+    };
+
+    let operations = native_plan
+        .actions
+        .iter()
+        .map(|action| {
+            let kind = match action.kind {
+                native::CopyActionKind::Copy if action.reason.contains("changed") => {
+                    totals.updates += 1;
+                    OperationKind::Update
+                }
+                native::CopyActionKind::Copy => {
+                    totals.copies += 1;
+                    OperationKind::Copy
+                }
+                native::CopyActionKind::Skip => OperationKind::Skip,
+                native::CopyActionKind::Verify => {
+                    totals.verifies += 1;
+                    OperationKind::Verify
+                }
+                native::CopyActionKind::Delete => OperationKind::Delete,
+                native::CopyActionKind::Mkdir => {
+                    totals.directories += 1;
+                    OperationKind::MetadataOnly
+                }
+                native::CopyActionKind::Metadata => OperationKind::MetadataOnly,
+                native::CopyActionKind::Error => {
+                    totals.conflicts += 1;
+                    OperationKind::ErrorRisk
+                }
+            };
+
+            PlannedOperation {
+                kind,
+                source: action.source.as_ref().map(|path| path_to_string(path)),
+                target: Some(path_to_string(&action.destination)),
+                bytes: action.bytes,
+                reason: action.reason.clone(),
+            }
+        })
+        .collect::<Vec<_>>();
+
+    let mut warnings = Vec::new();
+    if !request.filters.include_globs.is_empty()
+        || !request.filters.exclude_globs.is_empty()
+        || !request.filters.include_hidden
+        || request.filters.max_depth.is_some()
+    {
+        warnings.push(
+            "Advanced filters are visible in the UI but are not enforced by the native engine yet."
+                .to_string(),
+        );
+    }
+    if request.backend_mode == BackendMode::Iocp || request.backend_mode == BackendMode::DirectIo {
+        warnings.push(
+            "IOCP and Direct I/O are not implemented yet; native execution uses bounded file I/O."
+                .to_string(),
+        );
+    }
+    if request.metadata_mode == MetadataMode::Security {
+        warnings.push(
+            "Windows security descriptor preservation is not implemented yet; native execution preserves basic metadata only."
+                .to_string(),
+        );
+    }
+
+    let destructive = native_plan.delete_files > 0;
+    let requires_review = destructive && request.delete_policy == DeletePolicy::Review;
+    let risk_summary = RiskSummary {
+        destructive,
+        requires_review,
+        delete_count: native_plan.delete_files,
+        conflict_count: totals.conflicts,
+        locked_file_count: 0,
+        estimated_error_count: totals.conflicts,
+        warnings,
+    };
+
+    (operations, totals, risk_summary)
+}
+
+#[cfg(not(test))]
+fn run_native_execution(
+    app: tauri::AppHandle,
+    record: JobRecord,
+    native_plan: native::CopyPlan,
+    control: native::CopyControl,
+) {
+    crate::diagnostics::log_info(format!(
+        "native execution thread start job_id={} plan_id={} actions={} bytes={}",
+        record.job_id,
+        record.plan_id,
+        native_plan.actions.len(),
+        native_plan.total_bytes
+    ));
+    let started_at = Instant::now();
+    let mut last_progress_emit = Instant::now();
+    let mut last_progress_log = Instant::now();
+    let mut active_files = HashMap::<String, crate::jobs::types::ActiveFile>::new();
+    let report = native::execute_with_control(&native_plan, &control, |event| match event.kind {
+        native::CopyProgressKind::FileStarted => {
+            let file = active_file_from_native_event(&event, 0);
+            active_files.insert(file.path.clone(), file.clone());
+            let _ = app.emit(
+                EVENT_JOB_FILE_STARTED,
+                JobFileEvent {
+                    job_id: record.job_id.clone(),
+                    plan_id: record.plan_id.clone(),
+                    file,
+                },
+            );
+        }
+        native::CopyProgressKind::BytesCopied => {
+            let file = active_file_from_native_event(&event, event.bytes_done);
+            active_files.insert(file.path.clone(), file);
+            let should_emit = last_progress_emit.elapsed() >= Duration::from_millis(150)
+                || event.aggregate_bytes_done >= event.aggregate_bytes_total;
+            if should_emit {
+                last_progress_emit = Instant::now();
+                let progress = progress_from_native_event(
+                    &record,
+                    &event,
+                    JobPhase::Copying,
+                    event.aggregate_bytes_done,
+                    0,
+                    started_at.elapsed().as_secs_f64(),
+                    active_files.values().cloned().collect(),
+                );
+                let _ = app.emit(EVENT_JOB_PROGRESS, progress);
+            }
+            if last_progress_log.elapsed() >= Duration::from_secs(1) {
+                last_progress_log = Instant::now();
+                crate::diagnostics::log_info(format!(
+                    "native progress job_id={} bytes={}/{} files={}/{} active_files={}",
+                    record.job_id,
+                    event.aggregate_bytes_done,
+                    event.aggregate_bytes_total,
+                    event.files_done,
+                    event.files_total,
+                    active_files.len()
+                ));
+            }
+        }
+        native::CopyProgressKind::FileFinished => {
+            let file = active_file_from_native_event(&event, event.bytes_total);
+            let _ = app.emit(
+                EVENT_JOB_FILE_FINISHED,
+                JobFileEvent {
+                    job_id: record.job_id.clone(),
+                    plan_id: record.plan_id.clone(),
+                    file: file.clone(),
+                },
+            );
+            active_files.remove(&file.path);
+            let progress = progress_from_native_event(
+                &record,
+                &event,
+                JobPhase::Copying,
+                event.aggregate_bytes_done,
+                0,
+                started_at.elapsed().as_secs_f64(),
+                active_files.values().cloned().collect(),
+            );
+            let _ = app.emit(EVENT_JOB_PROGRESS, progress);
+        }
+        native::CopyProgressKind::FileSkipped => {
+            let progress = progress_from_native_event(
+                &record,
+                &event,
+                JobPhase::Copying,
+                event.aggregate_bytes_done,
+                0,
+                started_at.elapsed().as_secs_f64(),
+                active_files.values().cloned().collect(),
+            );
+            let _ = app.emit(EVENT_JOB_PROGRESS, progress);
+        }
+        native::CopyProgressKind::FileDeleted => {
+            let progress = progress_from_native_event(
+                &record,
+                &event,
+                JobPhase::Copying,
+                event.aggregate_bytes_done,
+                0,
+                started_at.elapsed().as_secs_f64(),
+                active_files.values().cloned().collect(),
+            );
+            let _ = app.emit(EVENT_JOB_PROGRESS, progress);
+        }
+        native::CopyProgressKind::Error => {
+            let file = active_file_from_native_event(&event, event.bytes_done);
+            active_files.remove(&file.path);
+            if let Some(error) = &event.error {
+                crate::diagnostics::log_error(format!(
+                    "native event error job_id={} category={:?} path={:?} message={}",
+                    record.job_id, error.category, error.path, error.message
+                ));
+                let _ = app.emit(
+                    EVENT_JOB_ERROR,
+                    JobRuntimeErrorEvent {
+                        job_id: record.job_id.clone(),
+                        plan_id: record.plan_id.clone(),
+                        error: job_error_from_copy_error(error),
+                    },
+                );
+            }
+        }
+    });
+    let elapsed_seconds = started_at.elapsed().as_secs_f64().max(0.001);
+    if let Ok(mut controls) = native_controls().lock() {
+        controls.remove(&record.job_id);
+    }
+
+    for error in &report.errors {
+        crate::diagnostics::log_error(format!(
+            "native report error job_id={} category={:?} path={:?} message={}",
+            record.job_id, error.category, error.path, error.message
+        ));
+        let _ = app.emit(
+            EVENT_JOB_ERROR,
+            JobRuntimeErrorEvent {
+                job_id: record.job_id.clone(),
+                plan_id: record.plan_id.clone(),
+                error: job_error_from_copy_error(error),
+            },
+        );
+    }
+
+    let cancelled = report
+        .errors
+        .iter()
+        .any(|error| matches!(error.category, native::CopyErrorCategory::Cancelled));
+    let phase = if cancelled {
+        JobPhase::Cancelled
+    } else if report.errors.is_empty() {
+        let _ = app.state::<JobStore>().complete_job(&record.job_id);
+        JobPhase::Completed
+    } else {
+        let _ = app.state::<JobStore>().fail_job(&record.job_id);
+        JobPhase::Failed
+    };
+    let progress = progress_from_report(&record, &report, phase.clone(), elapsed_seconds);
+    let _ = app.emit(EVENT_JOB_PROGRESS, &progress);
+
+    if phase == JobPhase::Completed {
+        crate::diagnostics::log_info(format!(
+            "native execution complete job_id={} bytes={} copied={} skipped={} verified={} deleted={} worker_threads={} elapsed={elapsed_seconds:.3}s",
+            record.job_id,
+            report.bytes_copied,
+            report.copied_files,
+            report.skipped_files,
+            report.verified_files,
+            report.deleted_files,
+            report.worker_threads_used
+        ));
+        let _ = app.emit(
+            EVENT_JOB_COMPLETED,
+            summary_from_report(&record, &report, elapsed_seconds),
+        );
+    } else if phase == JobPhase::Cancelled {
+        crate::diagnostics::log_warn(format!(
+            "native execution cancelled job_id={}",
+            record.job_id
+        ));
+        let _ = app.emit(EVENT_JOB_CANCELLED, &progress);
+    } else {
+        crate::diagnostics::log_error(format!(
+            "native execution failed job_id={} errors={} elapsed={elapsed_seconds:.3}s",
+            record.job_id,
+            report.errors.len()
+        ));
+    }
+}
+
+#[cfg(not(test))]
+fn progress_from_native_event(
+    record: &JobRecord,
+    event: &native::CopyProgressEvent,
+    phase: JobPhase,
+    bytes_copied: u64,
+    error_count: u64,
+    elapsed_seconds: f64,
+    active_files: Vec<crate::jobs::types::ActiveFile>,
+) -> JobProgress {
+    let rate_bytes_per_second = bytes_copied as f64 / elapsed_seconds.max(0.001);
+    JobProgress {
+        job_id: record.job_id.clone(),
+        plan_id: record.plan_id.clone(),
+        phase,
+        backend: record.plan.request.backend_mode.clone(),
+        bytes_copied: bytes_copied.min(record.plan.totals.bytes),
+        bytes_total: record.plan.totals.bytes,
+        files_copied: event.files_done,
+        files_total: event.files_total,
+        files_skipped: 0,
+        error_count,
+        rate_bytes_per_second,
+        eta_seconds: None,
+        active_files,
+    }
+}
+
+#[cfg(not(test))]
+fn active_file_from_native_event(
+    event: &native::CopyProgressEvent,
+    bytes_copied: u64,
+) -> crate::jobs::types::ActiveFile {
+    crate::jobs::types::ActiveFile {
+        path: path_to_string(&event.destination),
+        bytes_copied,
+        bytes_total: event.bytes_total,
+        operation: operation_kind_from_native_action(&event.action_kind, ""),
+    }
+}
+
+#[cfg(not(test))]
+fn operation_kind_from_native_action(
+    action_kind: &native::CopyActionKind,
+    reason: &str,
+) -> OperationKind {
+    match action_kind {
+        native::CopyActionKind::Copy if reason.contains("changed") => OperationKind::Update,
+        native::CopyActionKind::Copy => OperationKind::Copy,
+        native::CopyActionKind::Skip => OperationKind::Skip,
+        native::CopyActionKind::Verify => OperationKind::Verify,
+        native::CopyActionKind::Delete => OperationKind::Delete,
+        native::CopyActionKind::Mkdir | native::CopyActionKind::Metadata => {
+            OperationKind::MetadataOnly
+        }
+        native::CopyActionKind::Error => OperationKind::ErrorRisk,
+    }
+}
+
+#[cfg(not(test))]
+fn progress_from_report(
+    record: &JobRecord,
+    report: &native::CopyReport,
+    phase: JobPhase,
+    elapsed_seconds: f64,
+) -> JobProgress {
+    let bytes_total = record.plan.totals.bytes;
+    let bytes_copied = report.bytes_copied.min(bytes_total);
+    let rate_bytes_per_second = bytes_copied as f64 / elapsed_seconds.max(0.001);
+
+    JobProgress {
+        job_id: record.job_id.clone(),
+        plan_id: record.plan_id.clone(),
+        phase,
+        backend: record.plan.request.backend_mode.clone(),
+        bytes_copied,
+        bytes_total,
+        files_copied: report.copied_files + report.verified_files,
+        files_total: record.plan.totals.files,
+        files_skipped: report.skipped_files,
+        error_count: report.errors.len() as u64,
+        rate_bytes_per_second,
+        eta_seconds: Some(0.0),
+        active_files: Vec::new(),
+    }
+}
+
+#[cfg(not(test))]
+fn summary_from_report(
+    record: &JobRecord,
+    report: &native::CopyReport,
+    elapsed_seconds: f64,
+) -> JobSummary {
+    let elapsed = elapsed_seconds.max(0.001);
+    JobSummary {
+        job_id: record.job_id.clone(),
+        plan_id: record.plan_id.clone(),
+        source: record.plan.request.source.clone(),
+        target: record.plan.request.target.clone(),
+        mode: record.plan.request.mode.clone(),
+        phase: JobPhase::Completed,
+        verify_mode: record.plan.request.verify_mode.clone(),
+        bytes_copied: report.bytes_copied,
+        bytes_total: record.plan.totals.bytes,
+        files_copied: report.copied_files + report.verified_files,
+        files_skipped: report.skipped_files,
+        error_count: report.errors.len() as u64,
+        elapsed_seconds: elapsed,
+        average_rate_bytes_per_second: report.bytes_copied as f64 / elapsed,
+        manifest_path: None,
+    }
+}
+
+#[cfg(not(test))]
+fn command_error_from_copy_error(code: &str, error: &native::CopyError) -> CommandError {
+    CommandError::new(code, error.message.clone())
+}
+
+#[cfg(not(test))]
+fn job_error_from_copy_error(error: &native::CopyError) -> JobError {
+    JobError {
+        path: error.path.as_ref().map(|path| path_to_string(path)),
+        category: match error.category {
+            native::CopyErrorCategory::VerifyMismatch => ErrorCategory::VerificationMismatch,
+            native::CopyErrorCategory::InvalidInput => ErrorCategory::Unknown,
+            native::CopyErrorCategory::Unsupported => ErrorCategory::Unknown,
+            native::CopyErrorCategory::Io => ErrorCategory::Unknown,
+            native::CopyErrorCategory::Cancelled => ErrorCategory::Unknown,
+        },
+        message: error.message.clone(),
+        retryable: error.retryable,
+        recommended_action: if error.retryable {
+            RecommendedAction::Retry
+        } else {
+            RecommendedAction::ReviewDetails
+        },
+    }
+}
+
+fn path_to_string(path: &Path) -> String {
+    path.to_string_lossy().to_string()
+}
+
+#[cfg(not(test))]
+fn planned_with_state(mut record: JobRecord, state: JobState) -> JobRecord {
+    record.state = state;
+    record
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::jobs::engine::{native_job_from_request, CopyEngine, SimulatedEngine};
+    use crate::jobs::store::{default_engine_capabilities, JobStore};
+    use crate::jobs::types::{
+        BackendMode, DeletePolicy, JobFilters, JobState, MetadataMode, TransferMode, VerifyMode,
+    };
+
+    fn sample_request() -> crate::jobs::types::JobRequest {
+        crate::jobs::types::JobRequest {
+            source: "C:\\Source".to_string(),
+            target: "D:\\Target".to_string(),
+            mode: TransferMode::Copy,
+            filters: JobFilters::default(),
+            verify_mode: VerifyMode::Size,
+            metadata_mode: MetadataMode::Timestamps,
+            backend_mode: BackendMode::Auto,
+            thread_count: 4,
+            buffer_size_bytes: 1_048_576,
+            delete_policy: DeletePolicy::Review,
+        }
+    }
+
+    #[test]
+    fn simulated_engine_exposes_existing_capability_contract() {
+        let engine = SimulatedEngine::default();
+
+        assert_eq!(engine.capabilities(), default_engine_capabilities());
+    }
+
+    #[test]
+    fn simulated_engine_routes_plan_and_state_transitions_through_store() {
+        let store = JobStore::default();
+        let engine = SimulatedEngine::default();
+
+        let plan = engine
+            .plan(&store, sample_request())
+            .expect("plan should be created");
+        let running = engine
+            .execute(None, &store, &plan.plan_id)
+            .expect("planned job should execute");
+        let paused = engine
+            .pause(None, &store, &plan.plan_id)
+            .expect("running job should pause");
+        let resumed = engine
+            .resume(None, &store, &plan.plan_id)
+            .expect("paused job should resume");
+        let cancelled = engine
+            .cancel(None, &store, &plan.plan_id)
+            .expect("running job should cancel");
+
+        assert_eq!(plan.plan_id, "plan-1");
+        assert_eq!(running.state, JobState::Running);
+        assert_eq!(paused.state, JobState::Paused);
+        assert_eq!(resumed.state, JobState::Running);
+        assert_eq!(cancelled.state, JobState::Cancelled);
+    }
+
+    #[test]
+    fn native_request_mapping_preserves_custom_buffer_size() {
+        let mut request = sample_request();
+        request.buffer_size_bytes = 32 * 1024 * 1024;
+
+        let job = native_job_from_request(&request);
+
+        assert_eq!(job.buffer_size_bytes, 32 * 1024 * 1024);
+    }
+
+    // ── The REAL engine seam ────────────────────────────────────────────────
+    //
+    // Everything below drives the actual engine through the app's own mapping. The tests above
+    // exercise `SimulatedEngine`, a test-only stand-in, which is what the whole seam used to be
+    // covered by - i.e. not at all.
+
+    use super::native;
+    use super::{app_plan_details_from_native, OperationKind};
+    use crate::jobs::types::JobRequest;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    /// Unique scratch directory, removed on drop (the app crate has no `tempfile` dependency).
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(tag: &str) -> Self {
+            let mut path = std::env::temp_dir();
+            path.push(format!("tallow-app-engine-{}-{}", tag, std::process::id()));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).expect("create scratch dir");
+            Scratch(path)
+        }
+
+        fn join(&self, rel: &str) -> PathBuf {
+            self.0.join(rel)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn real_request(source: &Path, target: &Path) -> JobRequest {
+        JobRequest {
+            source: source.to_string_lossy().to_string(),
+            target: target.to_string_lossy().to_string(),
+            mode: TransferMode::Copy,
+            filters: JobFilters::default(),
+            verify_mode: VerifyMode::Size,
+            // The app's declared default (`default_settings().default_metadata_mode`); a mode that
+            // carries mtimes is what makes a repeat Sync incremental.
+            metadata_mode: MetadataMode::Timestamps,
+            backend_mode: BackendMode::Auto,
+            thread_count: 4,
+            buffer_size_bytes: 1_048_576,
+            delete_policy: DeletePolicy::Never,
+        }
+    }
+
+    #[test]
+    fn every_app_mode_maps_onto_the_engine_policy_it_intends() {
+        let scratch = Scratch::new("mapping");
+        let src = scratch.join("src");
+        fs::create_dir_all(&src).unwrap();
+        let mut req = real_request(&src, &scratch.join("dst"));
+
+        req.mode = TransferMode::Copy;
+        assert_eq!(native_job_from_request(&req).mode, native::CopyMode::Copy);
+        req.mode = TransferMode::Sync;
+        assert_eq!(native_job_from_request(&req).mode, native::CopyMode::Sync);
+
+        // A mirror the user has not permitted to delete must not become the mode that deletes.
+        req.mode = TransferMode::Mirror;
+        req.delete_policy = DeletePolicy::Never;
+        assert_eq!(
+            native_job_from_request(&req).mode,
+            native::CopyMode::Sync,
+            "mirror without delete permission must degrade to sync, never to mirror"
+        );
+        for policy in [DeletePolicy::Review, DeletePolicy::Allow] {
+            req.delete_policy = policy;
+            assert_eq!(
+                native_job_from_request(&req).mode,
+                native::CopyMode::Mirror,
+                "mirror stays mirror when deletion is permitted"
+            );
+        }
+
+        // Every variant of both enums, so an engine-side rename cannot pass silently.
+        for (app, engine) in [
+            (VerifyMode::None, native::VerifyPolicy::None),
+            (VerifyMode::Size, native::VerifyPolicy::Size),
+            (VerifyMode::SampledHash, native::VerifyPolicy::SampledHash),
+            (VerifyMode::FullHash, native::VerifyPolicy::FullHash),
+            (VerifyMode::ReadAfterWrite, native::VerifyPolicy::ReadAfterWrite),
+            (VerifyMode::Manifest, native::VerifyPolicy::Manifest),
+        ] {
+            req.verify_mode = app.clone();
+            assert_eq!(native_job_from_request(&req).verify, engine, "verify {app:?}");
+        }
+        for (app, engine) in [
+            (MetadataMode::DataOnly, native::MetadataPolicy::DataOnly),
+            (MetadataMode::Timestamps, native::MetadataPolicy::Timestamps),
+            (MetadataMode::Attributes, native::MetadataPolicy::Attributes),
+            (MetadataMode::Security, native::MetadataPolicy::Security),
+            (MetadataMode::All, native::MetadataPolicy::All),
+        ] {
+            req.metadata_mode = app.clone();
+            assert_eq!(
+                native_job_from_request(&req).metadata,
+                engine,
+                "metadata {app:?}"
+            );
+        }
+        req.filters.follow_symlinks = false;
+        assert_eq!(native_job_from_request(&req).link_policy, native::LinkPolicy::Skip);
+        req.filters.follow_symlinks = true;
+        assert_eq!(native_job_from_request(&req).link_policy, native::LinkPolicy::Follow);
+
+        // The app always sends a concrete thread count, so it never picks up the engine's
+        // path-class auto-derivation (signalled by threads == 0), and the buffer keeps its floor.
+        req.thread_count = 0;
+        assert_eq!(
+            native_job_from_request(&req).threads,
+            1,
+            "a zero thread count must not reach the engine, where 0 means 'derive it'"
+        );
+        req.thread_count = 16;
+        assert_eq!(native_job_from_request(&req).threads, 16);
+        req.buffer_size_bytes = 0;
+        assert_eq!(native_job_from_request(&req).buffer_size_bytes, 4096);
+    }
+
+    #[test]
+    fn a_mapped_request_really_copies_and_the_plan_translates() {
+        let scratch = Scratch::new("execute");
+        let src = scratch.join("src");
+        let dst = scratch.join("dst");
+        fs::create_dir_all(src.join("sub")).unwrap();
+        fs::write(src.join("a.txt"), b"alpha").unwrap();
+        fs::write(src.join("sub/b.bin"), vec![7u8; 4096]).unwrap();
+
+        let req = real_request(&src, &dst);
+        let plan = native::plan(native_job_from_request(&req)).expect("plan");
+        assert_eq!(plan.total_files, 2);
+        assert_eq!(plan.total_bytes, 5 + 4096);
+
+        let (operations, totals, risk) = app_plan_details_from_native(&req, &plan);
+        assert_eq!(totals.files, 2);
+        assert!(!risk.requires_review, "a plain copy needs no delete review");
+        assert!(
+            operations.iter().any(|op| op.kind == OperationKind::Copy),
+            "expected a copy operation, got {:?}",
+            operations.iter().map(|op| op.kind.clone()).collect::<Vec<_>>()
+        );
+        for op in &operations {
+            assert!(op.target.is_some(), "every operation needs a target for the UI");
+        }
+
+        let report = native::execute(&plan);
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(report.copied_files, 2);
+        assert_eq!(fs::read(dst.join("a.txt")).unwrap(), b"alpha");
+        assert_eq!(fs::read(dst.join("sub/b.bin")).unwrap(), vec![7u8; 4096]);
+
+        // The app's Sync promise: re-planning the same request must find nothing left to do.
+        let second = native::plan(native_job_from_request(&req)).expect("plan 2");
+        let (ops2, _, _) = app_plan_details_from_native(&req, &second);
+        assert_eq!(
+            ops2.iter()
+                .filter(|op| op.kind == OperationKind::Copy)
+                .count(),
+            0,
+            "a repeat Sync must be incremental; plan was {:?}",
+            ops2.iter().map(|op| op.kind.clone()).collect::<Vec<_>>()
+        );
+
+        // Why the contrast above is NOT the story it first looks like, measured rather than
+        // assumed: `SkipPolicy::SizeMtime` compares WHOLE SECONDS (`modified_seconds`), and a fast
+        // copy lands in the same second as its source - so DataOnly, which gives the destination
+        // the copy time, still matched and still skipped (0 copies, not the 2 I first predicted).
+        // The boundary is an mtime difference of a second or more, which a slow copy can cross.
+        // That is the hazard the app's Timestamps default protects it from, and it is pinned here:
+        let dst_gap = scratch.join("dst-past-second");
+        let req_gap = real_request(&src, &dst_gap);
+        let plan_gap = native::plan(native_job_from_request(&req_gap)).expect("plan gap");
+        assert_eq!(native::execute(&plan_gap).copied_files, 2);
+
+        let ahead = fs::metadata(src.join("a.txt"))
+            .unwrap()
+            .modified()
+            .unwrap()
+            + std::time::Duration::from_secs(2);
+        fs::File::options()
+            .write(true)
+            .open(dst_gap.join("a.txt"))
+            .unwrap()
+            .set_modified(ahead)
+            .unwrap();
+
+        let second_gap = native::plan(native_job_from_request(&req_gap)).expect("plan gap 2");
+        let scheduled = second_gap
+            .actions
+            .iter()
+            .filter(|action| action.kind == native::CopyActionKind::Copy)
+            .count();
+        assert!(
+            scheduled >= 1,
+            "an mtime two seconds off the source must defeat the size+mtime skip; plan was {:?}",
+            second_gap
+                .actions
+                .iter()
+                .map(|action| action.kind.clone())
+                .collect::<Vec<_>>()
+        );
+
+        // And the app-level translation of a change: it must reach the UI as an Update rather than
+        // a Copy, which is the branch that tells the user "modified" instead of "new".
+        let (ops_gap, _, _) = app_plan_details_from_native(&req_gap, &second_gap);
+        assert!(
+            ops_gap.iter().any(|op| op.kind == OperationKind::Update),
+            "a changed file must reach the UI as an update, got {:?}",
+            ops_gap.iter().map(|op| op.kind.clone()).collect::<Vec<_>>()
+        );
+
+    }
+}
