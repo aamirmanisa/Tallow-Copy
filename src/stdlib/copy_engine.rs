@@ -379,6 +379,8 @@ fn action_value(action: &CopyAction) -> Value {
 }
 
 fn plan_value(plan: &CopyPlan) -> Value {
+    // What the engine knows about how this file set wants to travel; see `CopyPlan::bundling_hint`.
+    let hint = plan.bundling_hint();
     Value::Struct {
         name: "CopyEnginePlan".to_string(),
         fields: vec![
@@ -435,6 +437,18 @@ fn plan_value(plan: &CopyPlan) -> Value {
             (
                 "plan_ms".to_string(),
                 Value::Int(plan.timings.plan_ms as i128),
+            ),
+            (
+                "small_files".to_string(),
+                Value::Int(hint.small_files as i128),
+            ),
+            (
+                "small_file_bytes".to_string(),
+                Value::Int(hint.small_file_bytes as i128),
+            ),
+            (
+                "bundle_recommended".to_string(),
+                Value::Bool(hint.bundle_recommended),
             ),
             (
                 "actions".to_string(),

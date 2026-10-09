@@ -269,7 +269,7 @@ work depends on them today.
 | 7 | Clone/range fast paths (`copy_file_range`, `FICLONE`) + io_uring evaluation (F5) | **Done for the fast paths, measured 8.7x on a same-filesystem 512 MiB copy** (2,088 -> 18,202 MB/s); io_uring still not evaluated | L |
 | 8 | Stream count derived from path class (LAN = 1, WAN = 2) | **Done (2026-10-08)**: `recommended_threads` + `threads = 0` = auto in the `.tl` binding; SMB detected by both magics after a live mount corrected the first attempt | S |
 | 9 | Collapse the CLI onto the engine (needs a delta capability first) | Removes the duplicated planner class | L |
-| 10 | Small-file bundling as a first-class strategy in the engine/spec | Measured 2.1x on 64 KiB-dominated trees | M |
+| 10 | Small-file bundling as a first-class strategy in the engine/spec | **Done engine-side (2026-10-08)**: `CopyPlan::bundling_hint()` + the three fields on the `.tl` plan record, keyed to the destination path class; verified against the live SMB mount (80 small files -> recommended). The archiving itself stays with the caller, since a tar changes what lands on the far side | M |
 
 ## 8. Not verified / out of scope
 
