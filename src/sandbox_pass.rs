@@ -517,10 +517,18 @@ impl SeccompPolicy {
 /// - Compile-time validation in `SandboxPass` remains fully intact and
 ///   unchanged.
 pub fn install_seccomp_filter(policy: &SeccompPolicy) -> Result<(), String> {
-    if !cfg!(target_os = "linux") {
-        return Err("install_seccomp_filter: seccomp is Linux-only".to_string());
+    // The Linux implementation only EXISTS on Linux, so the call has to be gated at COMPILE time:
+    // `cfg!` is a runtime boolean - it leaves the call in the tree on every target, so a non-Linux
+    // build failed with E0425 (cannot find function `install_seccomp_linux`) while the runtime guard
+    // above made that look impossible. Gate the call, keep the same observable behaviour.
+    #[cfg(target_os = "linux")]
+    {
+        return install_seccomp_linux(policy);
     }
-    install_seccomp_linux(policy)
+    #[cfg(not(target_os = "linux"))]
+    let _ = policy;
+    #[allow(unreachable_code)]
+    Err("install_seccomp_filter: seccomp is Linux-only".to_string())
 }
 
 /// Build the classic BPF (cBPF) instruction list implementing `policy`.
