@@ -66,7 +66,7 @@ cargo test --offline
 - `src-tauri/src/commands.rs` exposes the Tauri command boundary for planning,
   execution, state transitions, settings, path selection, and capabilities.
 - `src-tauri/src/jobs/` contains shared Rust job types, the in-memory store,
-  production native engine adapter, and test-only simulator support.
+  production native engine adapter. (A simulator module used to be compiled into release builds here; it was dead code and has been removed.)
 - `crates/tallow-copy-engine/` contains the native Rust copy planner/executor
   used by the desktop app and the Tallow stdlib copy-engine re-export.
 
