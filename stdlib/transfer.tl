@@ -90,6 +90,13 @@ fn Transfer.tree_hash(chunks: []ChunkInfo) -> String {
     // native: binary Merkle tree → root hex hash
 }
 
+/// Audit a finished transfer against its source, read-only: reports matching, differing, extra and
+/// errored files with their bytes. `verify` is "size" (default), "hash", or "hash-all"; a content
+/// change that keeps size and mtime is invisible to "size" and caught by "hash".
+fn Transfer.verify_transfer(source: String, target: String, verify: String = "size") -> String {
+    // native: JSON audit of target against source
+}
+
 /// Create a transfer manifest (JSON) for verification
 fn Transfer.manifest(root_hash: String, size: i64, chunks: []ChunkInfo) -> String {
     // native: JSON manifest string

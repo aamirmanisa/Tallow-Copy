@@ -99,6 +99,7 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
         // Phase 62: Signed manifests, audit log, expiring transfers, retention, file validation, crypto config
         "signed_manifest" => Some(signed_manifest(&args)),
         "verify_manifest" => Some(verify_manifest(&args)),
+        "verify_transfer" => Some(verify_transfer(&args)),
         "transfer_receipt" => Some(transfer_receipt(&args)),
         "audit_log" => Some(audit_log(&args)),
         "audit_verify" => Some(audit_verify(&args)),
@@ -262,6 +263,33 @@ fn verify_chunk(args: &[Value]) -> StdlibResult {
     };
     let actual = blake3::hash(data.as_bytes()).to_hex().to_string();
     Ok(Value::Bool(actual == expected))
+}
+
+/// Audit a finished transfer against its source, read-only, as a JSON string.
+///
+/// This is the same comparison the CLI's `verify-transfer` prints, exposed to Tallow scripts. It is
+/// read-only BY CONSTRUCTION rather than by promise: the audit builds the engine's mirror plan with
+/// `dry_run` set, so it cannot execute a copy, and it never writes to either side.
+fn verify_transfer(args: &[Value]) -> StdlibResult {
+    let source = match get_string_arg(args, 0) {
+        Some(value) => value,
+        None => return Err("transfer.verify_transfer: requires a source path".into()),
+    };
+    let target = match get_string_arg(args, 1) {
+        Some(value) => value,
+        None => return Err("transfer.verify_transfer: requires a target path".into()),
+    };
+    let verify = get_string_arg(args, 2).unwrap_or_else(|| "size".to_string());
+    match audit_transfers(
+        Path::new(&source),
+        Path::new(&target),
+        tallow_copy_engine::SkipPolicy::SizeMtime,
+        &verify,
+        50,
+    ) {
+        Ok(audit) => Ok(Value::String(audit.to_json().to_string())),
+        Err(error) => Err(format!("transfer.verify_transfer: {error}")),
+    }
 }
 
 fn file_hash(args: &[Value]) -> StdlibResult {
@@ -5132,6 +5160,15 @@ pub fn audit_transfers(
     verify_label: &str,
     limit: usize,
 ) -> Result<TransferAudit, String> {
+    // A verify label decides how hard this audit looks. Accepting an unknown one and comparing sizes
+    // anyway would answer "no differences" for a typo - the quietest possible way for a verification
+    // command to be wrong - so the accepted list is enforced here rather than only at the CLI.
+    if !matches!(verify_label, "size" | "hash" | "hash-all") {
+        return Err(format!(
+            "verify must be one of size, hash, hash-all (got '{verify_label}')"
+        ));
+    }
+
     use tallow_copy_engine::{CopyActionKind, CopyJob, CopyMode};
 
     let mut job = CopyJob::copy(source, target);
