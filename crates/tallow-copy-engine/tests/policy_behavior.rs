@@ -1,7 +1,7 @@
 //! Ported from the project's own later copy of this crate
-//! (artifacts/tallow/website-deepdive-2026-09-19/mirror/language/crates/tallow-copy-engine),
-//! with one assertion adapted: that copy advertised verification inside the Copy action's
-//! `reason`, which this tree does not do.
+//! (artifacts/tallow/website-deepdive-2026-09-19/mirror/language/crates/tallow-copy-engine).
+//! Unmodified: `copy_reason` was ported with it, so plans here advertise the verification that
+//! execution performs, exactly as the original suite asserts.
 //!
 //!
 //! Contract under test: every selectable policy either does something real or fails
@@ -46,8 +46,8 @@ fn size_verify_runs_after_copy() {
         copy_plan
             .actions
             .iter()
-            .any(|action| action.kind == CopyActionKind::Copy),
-        "a missing destination must be planned as a copy: {:?}",
+            .any(|action| action.kind == CopyActionKind::Copy && action.reason.contains("verify")),
+        "copy actions must advertise the verification execution performs: {:?}",
         copy_plan.actions
     );
 
