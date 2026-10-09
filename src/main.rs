@@ -19,7 +19,6 @@ mod exit_codes {
     #[allow(dead_code)]
     pub const NETWORK_ERROR: i32 = 7;
     pub const ICE: i32 = 8;
-    #[allow(dead_code)]
     pub const USAGE_ERROR: i32 = 64;
     #[allow(dead_code)]
     pub const INTERRUPTED: i32 = 130;
@@ -574,7 +573,9 @@ enum Command {
         /// Verify copies with BLAKE3 hash after write
         #[arg(long)]
         verify: bool,
-        /// Use VSS (Volume Shadow Copy) fallback for locked files (Windows only, default: auto)
+        /// NOT IMPLEMENTED: VSS (Volume Shadow Copy) support for locked files does not exist in
+        /// this build. Passing this is refused rather than ignored, so a caller never believes a
+        /// locked file was handled.
         #[arg(long)]
         vss: bool,
         /// Use block-level delta sync (rsync algorithm — transfers only changed 128 KiB blocks)
@@ -2797,11 +2798,24 @@ fn real_main() -> anyhow::Result<()> {
             bytes: show_bytes,
             quiet,
             verify,
-            vss: _vss,
+            vss,
             block_level,
             manifest_cache,
             files_from,
         } => {
+            // `--vss` used to be accepted and then discarded. A flag that silently does nothing is
+            // worse than a flag that does not exist: the caller asking for shadow-copy support had
+            // no way to learn that a locked file was never handled. Refuse loudly instead - and
+            // before any work, so a refused run leaves both trees untouched.
+            if vss {
+                eprintln!(
+                    "error: --vss is not implemented: this build has no Volume Shadow Copy support \
+                     (Windows-only), so locked files cannot be copied. Remove the flag to run \
+                     without it."
+                );
+                std::process::exit(exit_codes::USAGE_ERROR);
+            }
+
             use rayon::prelude::*;
             use std::sync::Mutex;
             use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};

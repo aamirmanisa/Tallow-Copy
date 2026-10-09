@@ -263,7 +263,8 @@ Source (.tl)
 --bytes           Show progress in bytes
 -q                Quiet mode
 --verify          Verify copies with BLAKE3
---vss             Use Volume Shadow Copy for locked files (Windows) - **accepted and discarded**
+--vss             Volume Shadow Copy for locked files (Windows) - **not implemented: using it
+                  is REFUSED with exit 64** rather than silently ignored (2026-10-08)
                   off Windows: the flag is parsed and dropped (`vss: _vss`), so it shadows nothing today
 ```
 
