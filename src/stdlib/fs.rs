@@ -53,6 +53,8 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
         // moment a script called it: `undefined function: fs.<name>`. Found by probing each declared
         // native rather than by reading the declaration list, because static matching cannot tell a
         // bound name from an unbound one here (aliases, inline interpreter handling, method dispatch).
+        "read_bytes" => Some(do_read_bytes(args)),
+
         "file_size" => Some(do_file_size(args)),
         "append_file" => Some(do_append_file(args)),
         "create_file" => Some(do_create_file(args)),
@@ -158,6 +160,26 @@ fn path_arg(args: &[Value], who: &str) -> Result<String, String> {
     match args.first() {
         Some(Value::String(s)) => Ok(s.clone()),
         _ => Err(format!("fs.{who}: expected string path argument")),
+    }
+}
+
+fn do_read_bytes(args: Vec<Value>) -> StdlibResult {
+    // `Bytes` is a real runtime value (`Value::Bytes`, with `.len` and its own rendering), so this
+    // hands back exactly the bytes on disk rather than a lossy string. The earlier claim that there was
+    // no byte-string variant came from reading a truncated view of the enum, not from the enum.
+    let path = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Ok(Value::Err(Box::new(Value::String(
+            "fs.read_bytes: expected string path argument".to_string(),
+        )))),
+    };
+    // Declared `-> Result<Bytes>`, so an unreadable file is a value the script can handle, not a fatal
+    // runtime error. (The older fs natives abort instead; harmonising them is a separate change.)
+    match std::fs::read(&path) {
+        Ok(bytes) => Ok(Value::Bytes(bytes)),
+        Err(e) => Ok(Value::Err(Box::new(Value::String(format!(
+            "fs.read_bytes: {e}"
+        ))))),
     }
 }
 
