@@ -100,6 +100,8 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
         "signed_manifest" => Some(signed_manifest(&args)),
         "verify_manifest" => Some(verify_manifest(&args)),
         "verify_transfer" => Some(verify_transfer(&args)),
+        "manifest_create" => Some(manifest_create(&args)),
+        "manifest_check" => Some(manifest_check(&args)),
         "transfer_receipt" => Some(transfer_receipt(&args)),
         "audit_log" => Some(audit_log(&args)),
         "audit_verify" => Some(audit_verify(&args)),
@@ -270,6 +272,44 @@ fn verify_chunk(args: &[Value]) -> StdlibResult {
 /// This is the same comparison the CLI's `verify-transfer` prints, exposed to Tallow scripts. It is
 /// read-only BY CONSTRUCTION rather than by promise: the audit builds the engine's mirror plan with
 /// `dry_run` set, so it cannot execute a copy, and it never writes to either side.
+/// `Transfer.manifest_create(root, out)` - record a tree in the engine's manifest format, returning how
+/// many entries were written. The format belongs to the engine; this binding only passes paths through,
+/// so a manifest written from a script is the one the CLI and the app read.
+fn manifest_create(args: &[Value]) -> StdlibResult {
+    let root = get_string_arg(args, 0).ok_or("transfer.manifest_create: requires a root path")?;
+    let out = get_string_arg(args, 1).ok_or("transfer.manifest_create: requires a manifest path")?;
+    match tallow_copy_engine::create_manifest(Path::new(&root), Path::new(&out)) {
+        Ok(entries) => Ok(Value::Int(entries as i128)),
+        Err(error) => Err(format!("transfer.manifest_create: {}", error.message)),
+    }
+}
+
+/// `Transfer.manifest_check(root, manifest)` - check a tree against a manifest, read-only, returning the
+/// report as JSON. `extra` entries are reported and never acted on: a manifest records what was sent and
+/// is not an authority to delete anything.
+fn manifest_check(args: &[Value]) -> StdlibResult {
+    let root = get_string_arg(args, 0).ok_or("transfer.manifest_check: requires a root path")?;
+    let manifest =
+        get_string_arg(args, 1).ok_or("transfer.manifest_check: requires a manifest path")?;
+    let report = tallow_copy_engine::verify_manifest(Path::new(&root), Path::new(&manifest))
+        .map_err(|error| format!("transfer.manifest_check: {}", error.message))?;
+    Ok(Value::String(
+        serde_json::json!({
+            "root": root,
+            "manifest": manifest,
+            "checked": report.checked,
+            "clean": report.is_clean(),
+            "missing": report.missing,
+            "changed": report.changed,
+            "extra": report.extra,
+            // Entries the manifest could not be trusted to name inside the root. Reported rather than
+            // dropped: a report that hid them could look clean while leaving files unchecked.
+            "skippedUnsafe": report.skipped_unsafe,
+        })
+        .to_string(),
+    ))
+}
+
 fn verify_transfer(args: &[Value]) -> StdlibResult {
     let source = match get_string_arg(args, 0) {
         Some(value) => value,
