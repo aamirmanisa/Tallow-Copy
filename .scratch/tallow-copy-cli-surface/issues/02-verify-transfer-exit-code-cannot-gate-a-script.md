@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: wontfix
 
 # `verify-transfer` exits 0 while reporting a real difference
 
@@ -30,3 +30,11 @@ A verification command that cannot fail a script is not a gate. Exit nonzero on 
 
 Verification is the reason to use this tool. As it stands, `tallow verify-transfer ... && proceed`
 proceeds on a mismatched tree, and a CI step would go green.
+
+## Comments
+
+**Retracted 2026-10-09 - not a defect.** The exit code was already correct. Measured with the
+value read directly (no pipe): identical trees -> 0, one differing file -> 9
+(`VERIFY_MISMATCH`), one missing file -> 9. The original report read `$?` after piping the
+command into `tail`, so it captured the pipe's last command rather than the tool's own code.
+The only real gap is documentation: `--help` does not say that 9 means "differences found".
