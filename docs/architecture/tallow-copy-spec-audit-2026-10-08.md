@@ -235,7 +235,17 @@ with direct tree copies would change what lands on the NAS (a tar to extract rat
 the convention that lets DSM File Station extract directly), which is a data-layout decision for
 the owner, not a refactor. The inspection half is the half that was safe to take.
 
-**Stage 3 — collapse the CLI onto the same engine. — SCOPED 2026-10-08, NOT STARTED.**
+**Stage 3 — collapse the CLI onto the same engine. — FIRST SLICE DONE 2026-10-08.** The duplicated
+skip/hash semantics are now single-owner: `transfer.rs`'s streaming BLAKE3 is deleted in favour of
+the engine's `hash_file_hex`, and the engine publishes `destination_matches(source, destination,
+skip)` so a scanning caller can reach the engine's verdict instead of re-deriving it. Proof of
+equivalence, not assertion: the `delta_scan` output (path, size, BLAKE3) for a fixture containing a
+text file, a 3 MiB random file and an empty file was captured with the OLD binary, then re-captured
+with the rebuilt one - identical on all four lines. The empty file's digest is the published BLAKE3
+empty-input vector, so the hasher is externally confirmed rather than self-referential. Still
+outstanding below.
+
+**The rest of stage 3 is scoped, not started.**
 Doing this needs three things the engine does not have, and the order matters because reversing it
 regresses `delta-sync`:
 

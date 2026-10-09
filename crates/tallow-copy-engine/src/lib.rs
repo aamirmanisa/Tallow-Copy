@@ -614,6 +614,22 @@ pub struct CopyError {
     pub recommended_action: String,
 }
 
+impl std::fmt::Display for CopyError {
+    /// The error as a caller-facing line: the message, with the path it concerns when known.
+    ///
+    /// There was no `Display` here at all, so every caller that wanted to report an engine error
+    /// had to reach into `.message` itself - and one that did not made the whole crate fail to
+    /// compile. A structured error still needs a text form.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.path {
+            Some(path) => write!(f, "{}: {}", path.display(), self.message),
+            None => write!(f, "{}", self.message),
+        }
+    }
+}
+
+impl std::error::Error for CopyError {}
+
 /// Wall-clock phase timings for a job, so a run can satisfy the benchmark protocol without
 /// external instrumentation.
 ///
@@ -906,6 +922,44 @@ fn validate_policies(job: &CopyJob) -> Result<(), CopyError> {
     }
 
     Ok(())
+}
+
+/// The engine's content hash of a file: BLAKE3, streamed in 1 MiB blocks, hex-encoded.
+///
+/// Public because callers outside the engine kept re-implementing exactly this, and the copies
+/// drifted: an earlier size+mtime "proxy" in `transfer.rs` skipped hashing large files entirely,
+/// so a content change that preserved both size and mtime was indistinguishable from no change.
+/// One implementation means one place to fix that.
+pub fn hash_file_hex(path: &Path) -> Result<String, CopyError> {
+    hash_file(path)
+}
+
+/// Whether `destination` already holds `source`'s content, judged by `skip`'s rules.
+///
+/// The engine's skip semantics as a standalone decision, so a caller that SCANS rather than copies
+/// can reach the same verdict instead of deriving its own. The variants differ in cost, not just
+/// strictness: `SizeMtime` reads no file content at all, while `SizeMtimeHash` and `Hash` read
+/// BOTH files in full - which is why the choice belongs to the caller and is never made silently.
+pub fn destination_matches(
+    source: &Path,
+    destination: &Path,
+    skip: &SkipPolicy,
+) -> Result<bool, CopyError> {
+    let source_meta = fs::metadata(source).map_err(|err| {
+        io_error(
+            Some(source.to_path_buf()),
+            format!("cannot stat source: {err}"),
+            true,
+        )
+    })?;
+    let destination_meta = fs::metadata(destination).map_err(|err| {
+        io_error(
+            Some(destination.to_path_buf()),
+            format!("cannot stat destination: {err}"),
+            true,
+        )
+    })?;
+    destination_matches_inner(source, &source_meta, destination, &destination_meta, skip)
 }
 
 pub fn plan(job: CopyJob) -> Result<CopyPlan, CopyError> {
@@ -1953,7 +2007,7 @@ fn plan_file(
                 true,
             )
         })?;
-        if destination_matches(
+        if destination_matches_inner(
             source,
             &source_meta,
             destination,
@@ -2058,7 +2112,7 @@ fn plan_mirror_deletes(
     Ok(())
 }
 
-fn destination_matches(
+fn destination_matches_inner(
     source: &Path,
     source_meta: &fs::Metadata,
     destination: &Path,
@@ -3563,6 +3617,56 @@ mod tests {
         // A hint must never turn a copy into a failure, even for paths that do not exist.
         let missing = Path::new("/nonexistent-root/nope/deeper");
         let _ = recommended_threads(missing, missing);
+    }
+
+    #[test]
+    fn the_public_helpers_are_the_ones_the_engine_uses() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("source.bin");
+        let destination = tmp.path().join("destination.bin");
+        fs::write(&source, b"hello tallow").unwrap();
+        fs::copy(&source, &destination).unwrap();
+
+        // The PUBLISHED BLAKE3 digest of the empty input: an external check that this really is
+        // BLAKE3 with the standard 32-byte output, not a truncated or variant hash.
+        let empty = tmp.path().join("empty.txt");
+        fs::write(&empty, b"").unwrap();
+        assert_eq!(
+            hash_file_hex(&empty).unwrap(),
+            "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+        );
+
+        for policy in [SkipPolicy::SizeMtime, SkipPolicy::SizeMtimeHash, SkipPolicy::Hash] {
+            assert!(
+                destination_matches(&source, &destination, &policy).unwrap(),
+                "{policy:?} should accept an exact copy"
+            );
+        }
+
+        // Change the content WITHOUT changing the length, then match mtime back up: the cheap
+        // policy is fooled by design, and the hashing policies must not be.
+        fs::write(&destination, b"hello TALLOW").unwrap();
+        let source_mtime = fs::metadata(&source).unwrap().modified().unwrap();
+        filetime::set_file_mtime(
+            &destination,
+            filetime::FileTime::from_system_time(source_mtime),
+        )
+        .unwrap();
+        assert!(
+            destination_matches(&source, &destination, &SkipPolicy::SizeMtime).unwrap(),
+            "SizeMtime trusts size+mtime by design - the documented risk, not a bug"
+        );
+        assert!(
+            !destination_matches(&source, &destination, &SkipPolicy::SizeMtimeHash).unwrap(),
+            "SizeMtimeHash must catch a same-length impostor"
+        );
+
+        // A missing destination is an error, not a silent false.
+        assert!(
+            destination_matches(&source, &tmp.path().join("absent.bin"), &SkipPolicy::Hash)
+                .is_err()
+        );
+        println!("hash_file_hex = {}", hash_file_hex(&source).unwrap());
     }
 
     #[test]
