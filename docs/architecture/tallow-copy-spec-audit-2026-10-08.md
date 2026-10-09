@@ -368,8 +368,18 @@ subset of copied files for every mode the app can request.
 Also confirmed honest: `capabilities()` declares `supports_resume`, `supports_manifest`,
 `supports_security_metadata` and `supports_direct_io` all **false**, matching what the engine does.
 
-Still not covered: the Tauri event plumbing itself (the `emit` calls and the worker thread in
-`run_native_execution`). Driving it needs an `AppHandle<Wry>` - Tauri's mock runtime is a different
-runtime parameter, and making the trait runtime-generic would break its object safety - so it is
-reachable only in a running app, which the icon fix has now at least made possible.
+Still not covered initially: the Tauri event plumbing (the `emit` calls and the worker thread in
+`run_native_execution`). Driving it needed an `AppHandle<Wry>` - Tauri's mock runtime is a different
+runtime parameter, and making the trait runtime-generic would break its object safety.
+
+That is now closed by a port rather than a mock: the worker takes `Arc<dyn JobHost>` - one method to
+emit a payload, one to record completion, one to record failure - which the app implements over its
+Tauri handle and managed `JobStore`, and which a test implements with a recorder. The worker is
+synchronous itself (the spawn happens in `execute`), so a test runs the whole execution and asserts
+the event sequence, the payloads, and the terminal state with no display and no webview. App crate
+suite: **31 passed / 0 failed**.
+
+What is still unverified is only the app's *window*: real rendering, real user interaction, and the
+glue in `execute` that wraps the handle and spawns the thread. The icon fix is what made running the
+app possible at all if that is ever wanted.
 

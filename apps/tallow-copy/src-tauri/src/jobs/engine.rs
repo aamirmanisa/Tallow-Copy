@@ -16,13 +16,56 @@ use crate::jobs::types::{
 };
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 use tallow_copy_engine as native;
 use tauri::{Emitter, Manager};
 
 pub type EngineAppHandle = tauri::AppHandle;
+
+/// The execution path's whole view of its host: where progress events go, and how a job's terminal
+/// state is recorded.
+///
+/// The app implements this over its Tauri handle and the store it manages. Tests implement it with
+/// a recorder, which is what makes the execution path itself - the sequence and the payloads of the
+/// events, not merely the arithmetic behind them - verifiable with no display and no webview. It
+/// exists because taking a concrete `AppHandle` is what kept this code out of test builds entirely.
+pub trait JobHost: Send + Sync {
+    fn emit_json(&self, event: &str, payload: serde_json::Value);
+    fn complete(&self, job_id: &str);
+    fn fail(&self, job_id: &str);
+}
+
+/// Serialise and hand off. A payload that fails to serialise is dropped rather than emitted as a
+/// lie; every type used here serialises.
+fn emit<T: serde::Serialize>(host: &dyn JobHost, event: &str, payload: T) {
+    match serde_json::to_value(payload) {
+        Ok(value) => host.emit_json(event, value),
+        Err(error) => crate::diagnostics::log_error(format!(
+            "job event {event} not emitted: payload did not serialise: {error}"
+        )),
+    }
+}
+
+/// The real host: Tauri's event channel and the `JobStore` registered on the app.
+struct TauriJobHost {
+    app: tauri::AppHandle,
+}
+
+impl JobHost for TauriJobHost {
+    fn emit_json(&self, event: &str, payload: serde_json::Value) {
+        let _ = self.app.emit(event, payload);
+    }
+
+    fn complete(&self, job_id: &str) {
+        let _ = self.app.state::<JobStore>().complete_job(job_id);
+    }
+
+    fn fail(&self, job_id: &str) {
+        let _ = self.app.state::<JobStore>().fail_job(job_id);
+    }
+}
 
 /// Adapter boundary between Tauri commands and the copy implementation.
 ///
@@ -199,14 +242,15 @@ impl CopyEngine for NativeTallowEngine {
                 native_plan.job.threads,
                 native_plan.job.verify
             ));
-            let _ = app.emit(EVENT_JOB_STARTED, &record);
+            let host: Arc<dyn JobHost> = Arc::new(TauriJobHost { app: app.clone() });
+            emit(&*host, EVENT_JOB_STARTED, &record);
             let control = native::CopyControl::new();
             if let Ok(mut controls) = native_controls().lock() {
                 controls.insert(record.job_id.clone(), control.clone());
             }
             let background_record = record.clone();
             thread::spawn(move || {
-                run_native_execution(app, background_record, native_plan, control)
+                run_native_execution(host, background_record, native_plan, control)
             });
             Ok(planned_with_state(record, JobState::Running))
         } else {
@@ -392,7 +436,7 @@ fn app_plan_details_from_native(
 }
 
 fn run_native_execution(
-    app: tauri::AppHandle,
+    host: Arc<dyn JobHost>,
     record: JobRecord,
     native_plan: native::CopyPlan,
     control: native::CopyControl,
@@ -412,8 +456,7 @@ fn run_native_execution(
         native::CopyProgressKind::FileStarted => {
             let file = active_file_from_native_event(&event, 0);
             active_files.insert(file.path.clone(), file.clone());
-            let _ = app.emit(
-                EVENT_JOB_FILE_STARTED,
+            emit(&*host, EVENT_JOB_FILE_STARTED,
                 JobFileEvent {
                     job_id: record.job_id.clone(),
                     plan_id: record.plan_id.clone(),
@@ -437,7 +480,7 @@ fn run_native_execution(
                     started_at.elapsed().as_secs_f64(),
                     active_files.values().cloned().collect(),
                 );
-                let _ = app.emit(EVENT_JOB_PROGRESS, progress);
+                emit(&*host, EVENT_JOB_PROGRESS, progress);
             }
             if last_progress_log.elapsed() >= Duration::from_secs(1) {
                 last_progress_log = Instant::now();
@@ -454,8 +497,7 @@ fn run_native_execution(
         }
         native::CopyProgressKind::FileFinished => {
             let file = active_file_from_native_event(&event, event.bytes_total);
-            let _ = app.emit(
-                EVENT_JOB_FILE_FINISHED,
+            emit(&*host, EVENT_JOB_FILE_FINISHED,
                 JobFileEvent {
                     job_id: record.job_id.clone(),
                     plan_id: record.plan_id.clone(),
@@ -472,7 +514,7 @@ fn run_native_execution(
                 started_at.elapsed().as_secs_f64(),
                 active_files.values().cloned().collect(),
             );
-            let _ = app.emit(EVENT_JOB_PROGRESS, progress);
+            emit(&*host, EVENT_JOB_PROGRESS, progress);
         }
         native::CopyProgressKind::FileSkipped => {
             let progress = progress_from_native_event(
@@ -484,7 +526,7 @@ fn run_native_execution(
                 started_at.elapsed().as_secs_f64(),
                 active_files.values().cloned().collect(),
             );
-            let _ = app.emit(EVENT_JOB_PROGRESS, progress);
+            emit(&*host, EVENT_JOB_PROGRESS, progress);
         }
         native::CopyProgressKind::FileDeleted => {
             let progress = progress_from_native_event(
@@ -496,7 +538,7 @@ fn run_native_execution(
                 started_at.elapsed().as_secs_f64(),
                 active_files.values().cloned().collect(),
             );
-            let _ = app.emit(EVENT_JOB_PROGRESS, progress);
+            emit(&*host, EVENT_JOB_PROGRESS, progress);
         }
         native::CopyProgressKind::Error => {
             let file = active_file_from_native_event(&event, event.bytes_done);
@@ -506,8 +548,7 @@ fn run_native_execution(
                     "native event error job_id={} category={:?} path={:?} message={}",
                     record.job_id, error.category, error.path, error.message
                 ));
-                let _ = app.emit(
-                    EVENT_JOB_ERROR,
+                emit(&*host, EVENT_JOB_ERROR,
                     JobRuntimeErrorEvent {
                         job_id: record.job_id.clone(),
                         plan_id: record.plan_id.clone(),
@@ -527,8 +568,7 @@ fn run_native_execution(
             "native report error job_id={} category={:?} path={:?} message={}",
             record.job_id, error.category, error.path, error.message
         ));
-        let _ = app.emit(
-            EVENT_JOB_ERROR,
+        emit(&*host, EVENT_JOB_ERROR,
             JobRuntimeErrorEvent {
                 job_id: record.job_id.clone(),
                 plan_id: record.plan_id.clone(),
@@ -544,14 +584,14 @@ fn run_native_execution(
     let phase = if cancelled {
         JobPhase::Cancelled
     } else if report.errors.is_empty() {
-        let _ = app.state::<JobStore>().complete_job(&record.job_id);
+        host.complete(&record.job_id);
         JobPhase::Completed
     } else {
-        let _ = app.state::<JobStore>().fail_job(&record.job_id);
+        host.fail(&record.job_id);
         JobPhase::Failed
     };
     let progress = progress_from_report(&record, &report, phase.clone(), elapsed_seconds);
-    let _ = app.emit(EVENT_JOB_PROGRESS, &progress);
+    emit(&*host, EVENT_JOB_PROGRESS, &progress);
 
     if phase == JobPhase::Completed {
         crate::diagnostics::log_info(format!(
@@ -564,8 +604,7 @@ fn run_native_execution(
             report.deleted_files,
             report.worker_threads_used
         ));
-        let _ = app.emit(
-            EVENT_JOB_COMPLETED,
+        emit(&*host, EVENT_JOB_COMPLETED,
             summary_from_report(&record, &report, elapsed_seconds),
         );
     } else if phase == JobPhase::Cancelled {
@@ -573,7 +612,7 @@ fn run_native_execution(
             "native execution cancelled job_id={}",
             record.job_id
         ));
-        let _ = app.emit(EVENT_JOB_CANCELLED, &progress);
+        emit(&*host, EVENT_JOB_CANCELLED, &progress);
     } else {
         crate::diagnostics::log_error(format!(
             "native execution failed job_id={} errors={} elapsed={elapsed_seconds:.3}s",
@@ -1087,5 +1126,153 @@ mod tests {
         );
         assert!(!job_error.message.is_empty());
         println!("engine error mapped to category {:?}", job_error.category);
+    }
+    /// A host that records instead of emitting, and whose store is a real one - so the execution
+    /// path can be run to completion, events and terminal state included, with no display.
+    struct RecordingHost {
+        events: std::sync::Mutex<Vec<(String, serde_json::Value)>>,
+        store: crate::jobs::store::JobStore,
+    }
+
+    impl RecordingHost {
+        fn new(store: crate::jobs::store::JobStore) -> Self {
+            Self {
+                events: std::sync::Mutex::new(Vec::new()),
+                store,
+            }
+        }
+
+        fn names(&self) -> Vec<String> {
+            self.events
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(name, _)| name.clone())
+                .collect()
+        }
+
+        fn payloads(&self, name: &str) -> Vec<serde_json::Value> {
+            self.events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(event, _)| event == name)
+                .map(|(_, payload)| payload.clone())
+                .collect()
+        }
+    }
+
+    impl super::JobHost for RecordingHost {
+        fn emit_json(&self, event: &str, payload: serde_json::Value) {
+            self.events
+                .lock()
+                .unwrap()
+                .push((event.to_string(), payload));
+        }
+
+        fn complete(&self, job_id: &str) {
+            let _ = self.store.complete_job(job_id);
+        }
+
+        fn fail(&self, job_id: &str) {
+            let _ = self.store.fail_job(job_id);
+        }
+    }
+
+    #[test]
+    fn the_execution_path_emits_its_whole_event_sequence_and_records_the_outcome() {
+        use crate::jobs::store::JobStore;
+        use crate::jobs::types::{
+            JobPhase, JobState, EVENT_JOB_COMPLETED, EVENT_JOB_ERROR, EVENT_JOB_FILE_FINISHED,
+            EVENT_JOB_FILE_STARTED, EVENT_JOB_PROGRESS,
+        };
+        use std::sync::Arc;
+
+        let scratch = Scratch::new("host");
+        let src = scratch.join("src");
+        let dst = scratch.join("dst");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("a.txt"), b"alpha").unwrap();
+        fs::write(src.join("b.bin"), vec![9u8; 4096]).unwrap();
+
+        let store = JobStore::default();
+        let req = real_request(&src, &dst);
+        let plan = native::plan(native_job_from_request(&req)).unwrap();
+        let (ops, totals, risk) = app_plan_details_from_native(&req, &plan);
+        let planned = store.plan_job_with_details(req.clone(), ops, totals, risk).unwrap();
+        let record = store.get_job(&planned.plan_id).expect("stored record");
+
+        // The real glue marks the job running before the worker starts (that is what `execute`
+        // does before it spawns); a worker completion of a still-Planned job is refused by the
+        // store, which is how this test found the ordering it must mirror.
+        assert_eq!(
+            store.execute_job(&record.job_id).expect("running").state,
+            JobState::Running
+        );
+        let recorder = Arc::new(RecordingHost::new(store));
+        let host: Arc<dyn super::JobHost> = recorder.clone();
+        // This is the body the spawned worker runs, and it is synchronous itself - so the whole
+        // sequence is asserted with no thread to wait on.
+        super::run_native_execution(
+            host.clone(),
+            record.clone(),
+            plan,
+            native::CopyControl::new(),
+        );
+
+        let names = recorder.names();
+        for expected in [
+            EVENT_JOB_FILE_STARTED,
+            EVENT_JOB_FILE_FINISHED,
+            EVENT_JOB_PROGRESS,
+            EVENT_JOB_COMPLETED,
+        ] {
+            assert!(
+                names.iter().any(|name| name == expected),
+                "expected a {expected} event, got {names:?}"
+            );
+        }
+        assert!(
+            !names.iter().any(|name| name == EVENT_JOB_ERROR),
+            "a clean copy must emit no error event: {names:?}"
+        );
+        assert_eq!(
+            names.last().map(String::as_str),
+            Some(EVENT_JOB_COMPLETED),
+            "the run must finish with the completion event: {names:?}"
+        );
+        assert_eq!(
+            names.iter().filter(|name| *name == EVENT_JOB_FILE_STARTED).count(),
+            2,
+            "one file-started event per file: {names:?}"
+        );
+
+        // The per-file events name the files that were touched.
+        let started = serde_json::to_string(&recorder.payloads(EVENT_JOB_FILE_STARTED)).unwrap();
+        assert!(started.contains("a.txt") && started.contains("b.bin"), "{started}");
+
+        // Every progress payload keeps the invariant that the UI counter cannot exceed its total.
+        for payload in recorder.payloads(EVENT_JOB_PROGRESS) {
+            let copied = payload["filesCopied"].as_u64().unwrap_or(0);
+            let total = payload["filesTotal"].as_u64().unwrap_or(u64::MAX);
+            assert!(
+                copied <= total,
+                "progress claimed {copied} of {total}: {payload}"
+            );
+        }
+
+        // The completion payload carries the engine's numbers, and the phase as the app serialises it.
+        let completed = recorder.payloads(EVENT_JOB_COMPLETED).pop().expect("completed payload");
+        assert_eq!(completed["filesCopied"], 2);
+        assert_eq!(completed["bytesCopied"], 5 + 4096);
+        assert_eq!(completed["phase"], serde_json::to_value(JobPhase::Completed).unwrap());
+
+        // And the outcome reached the store through the same port the app implements.
+        assert_eq!(
+            recorder.store.get_job(&record.job_id).unwrap().state,
+            JobState::Completed,
+            "the terminal transition must be recorded, not just announced"
+        );
+        assert_eq!(fs::read(dst.join("a.txt")).unwrap(), b"alpha");
     }
 }
