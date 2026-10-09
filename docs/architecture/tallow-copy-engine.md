@@ -202,3 +202,45 @@ whatever a caller asked for, *including the engine's own default of `Strict`*. T
 `BestEffort` explicitly (its long-standing warn-and-continue contract), which is why nothing in the
 product could notice. `CopyJob::copy` still defaults to `Strict`, now truthfully. Pinned by
 `strict_stops_at_the_first_failure_while_best_effort_finishes_the_tree`.
+
+
+## The CLI's thread count is derived too (2026-10-08)
+
+`delta-sync` used to default to eight workers. Eight is right for exactly one measured case and wrong
+for the others, so the default is now `-j 0` (derive), resolved through
+`recommended_threads_for_tree_path`:
+
+| Case | Measured | Chosen |
+| --- | --- | --- |
+| Local tree of small files | 440 MiB/s at 1 thread, 801 at 4, 868 at 8 | 4 (the 4 -> 8 gain is ~8% and 8 was slower for large files) |
+| Local large files | 3,556 MiB/s at 1 thread vs 581 at 8 | 1 |
+| CIFS/SMB | 47.2 MB/s at 1 stream vs 35.1 at 4 | 1 |
+| WAN | 25.20 MB/s at 2 streams vs 13.27 at 1 | 2 |
+
+The path class answers the last three; the first needs to know what the tree holds, which is what the
+planner already computes for a `CopyPlan`. `delta-sync` has no plan, so it uses `probe_small_files`:
+a bounded probe that examines at most `SMALL_FILE_PROBE_ENTRIES` (4096) entries and stops as soon as it
+has seen `BUNDLE_MIN_SMALL_FILES` (64) of them. Answering "is this a large-file tree?" must not cost a
+full walk of a large-file tree, so the budget is an argument (`probe_small_files_within`) and is tested
+rather than trusted. The probe does not follow links: it is a scheduling probe, not a security
+boundary, but it must not traverse out of the tree it was pointed at.
+
+An explicit `-j N` still wins untouched.
+
+## Platform: Linux is the primary target
+
+The engine and the CLI are developed, measured and verified on Linux, and that is the only platform
+they are claimed for.
+
+- **Verified here:** the buffered copier, the kernel fast paths (`FICLONE` reflink, `copy_file_range`,
+  `SEEK_DATA`/`SEEK_HOLE` sparse handling), path-class classification from `statfs` magic numbers
+  (including SMB's `fe534d42`), and every number quoted in this document.
+- **Present but NOT verified:** the `#[cfg(windows)]` blocks in the CLI, the remaining Windows-first
+  assumptions in the app (the diagnostics path was made platform-correct on 2026-10-08), the macOS
+  paths, and the Windows harnesses in the benchmark protocol. They compile; nothing here has ever run
+  them. Their presence is not support.
+- **The app ships Linux bundles** (`deb`, `AppImage`). A Windows build would need an explicit
+  `--bundles msi`/`nsis` and is untested.
+
+So a Windows or macOS defect report is a report against an unsupported configuration, and the honest
+answer is "unverified" rather than "should work".

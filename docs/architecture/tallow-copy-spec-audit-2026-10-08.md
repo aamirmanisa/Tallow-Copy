@@ -534,3 +534,26 @@ Two environment traps made this look impossible first, and both are worth keepin
 Recipe: `xvfb-run -a --server-args="-screen 0 1440x900x24" bash -c 'export GDK_BACKEND=x11
 LIBGL_ALWAYS_SOFTWARE=1; unset WAYLAND_DISPLAY; ./target/debug/tallow-copy & sleep 25;
 ffmpeg -f x11grab -video_size 1440x900 -i "$DISPLAY" -frames:v 1 out.png'`.
+
+
+## Platform scope: Linux primary (2026-10-08)
+
+Decided: Linux is the primary and only verified target. The capability table previously listed x86-64
+Windows as primary, which was never true of the work - the Windows paths compile but have never been
+run, and the benchmark protocol's Windows harnesses are explicitly unverified. The table and the app
+README now say Linux primary with Windows/macOS marked best-effort and unverified. The app's bundle
+targets changed from "all" to `deb` + `AppImage`, with the PNG icon listed (a Linux bundle cannot use
+the .ico), so a `tauri build` produces something installable rather than attempting every platform's
+bundler. This is a scope statement, not a portability claim: an unverified platform's bug report is a
+report against an unsupported configuration.
+
+
+Verified the Linux bundle rather than assuming it: `npx tauri build --bundles deb` produced
+`Tallow Copy_0.1.0_amd64.deb` (3,242,734 bytes) whose `ar` members are `debian-binary`,
+`control.tar.gz` and `data.tar.gz`, whose control file names Package `tallow-copy`, Version `0.1.0`,
+Architecture `amd64` and Depends `libwebkit2gtk-4.1-0, libgtk-3-0`, and whose payload ships
+`usr/bin/tallow-copy`, a `.desktop` entry and hicolor icons. The first attempt failed for an
+environment reason worth noting: the local `@tauri-apps/cli` was missing its Linux native binding (the
+npm optional-dependencies bug), fixed with `npm i --no-save @tauri-apps/cli-linux-x64-gnu@<version>`.
+**AppImage remains configured but unverified**: its bundler downloads `linuxdeploy`/`appimagetool`,
+neither of which is installed here.
