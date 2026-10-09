@@ -10904,7 +10904,40 @@ impl Interpreter {
                 };
             }
             // fs.write_base64(path, base64_string) — decode base64 and write binary
-            "fs.write_base64" | "fs.write_bytes" => {
+            "fs.write_bytes" => {
+                // Declared as taking `Bytes`, and `Bytes` is a real runtime value. This name used to be
+                // aliased to write_base64, so a script passing the very `Bytes` its declaration
+                // promised had them rendered as "<bytes:N bytes>" and failed to decode - writing nothing
+                // while looking like a caller error. Raw bytes and the old base64-string form both work.
+                let path = positional
+                    .first()
+                    .map(|v| v.as_string())
+                    .unwrap_or_default();
+                let data = match positional.get(1) {
+                    Some(Value::Bytes(bytes)) => bytes.clone(),
+                    Some(Value::String(encoded)) => {
+                        use base64::Engine;
+                        match base64::engine::general_purpose::STANDARD.decode(encoded.as_bytes()) {
+                            Ok(bytes) => bytes,
+                            Err(e) => {
+                                return Err(RuntimeError::Error(format!(
+                                    "fs.write_bytes: expected bytes, or a base64 string: {e}"
+                                )))
+                            }
+                        }
+                    }
+                    _ => {
+                        return Err(RuntimeError::Error(
+                            "fs.write_bytes: expected bytes as second argument".to_string(),
+                        ))
+                    }
+                };
+                return match std::fs::write(&path, &data) {
+                    Ok(()) => Ok(Value::Ok(Box::new(Value::Int(data.len() as i128)))),
+                    Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                };
+            }
+            "fs.write_base64" => {
                 let path = positional
                     .first()
                     .map(|v| v.as_string())
