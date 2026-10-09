@@ -474,3 +474,13 @@ mod tests {
         assert!(plan.risk_summary.requires_review);
     }
 }
+
+// A compile-time proof, not a test: the production accessor's return type IS the property that matters
+// (a stub here would mean the app ships a simulated engine). A `#[test]` cannot assert this, because in
+// test builds the accessor deliberately returns the simulated engine and the native type is not in
+// scope - so the check runs on every production build instead, where it cannot be skipped.
+#[cfg(not(test))]
+const _PRODUCTION_USES_THE_NATIVE_ENGINE: fn() = || {
+    let engine: &NativeTallowEngine = copy_engine();
+    let _ = engine.capabilities();
+};
