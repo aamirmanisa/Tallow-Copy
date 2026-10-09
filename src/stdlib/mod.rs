@@ -352,6 +352,10 @@ pub fn is_registered_module(module: &str) -> bool {
         | "TransferStream" | "ErasureCode" | "NetworkPath" | "Peer" | "Swarm" | "Dht"
         | "Manifest" | "TransferCode" | "Relay" | "MultiTransfer" | "TransferCompress"
         | "ParallelConfig" | "BandwidthConfig" | "WatchSession"
+        // Native copy engine binding (audit item 6, 2026-10-08). Registered here as well as in
+        // the dispatch match: `tallow doctor --stdlib-drift` resolves a module prefix through
+        // THIS list, so a module missing from it is reported unreachable even though calls work.
+        | "copyengine" | "CopyEngine"
         // Jobs module (roadmap #3 stage 1, 2026-09-05)
         | "jobs" | "Jobs"
     )
