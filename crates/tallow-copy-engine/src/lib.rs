@@ -544,7 +544,13 @@ pub enum LinkPolicy {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ErrorPolicy {
+    /// Record a file that fails and carry on with the rest of the tree. The failure lands in
+    /// `CopyReport::errors`, and the caller decides what that means (the CLI exits 5 when the list
+    /// is non-empty) - the destination is as complete as the tree allowed.
     BestEffort,
+    /// Stop the job at the first failure. The error is recorded exactly as in `BestEffort`, but the
+    /// remaining files are never attempted, so a Strict run can leave the destination partly
+    /// populated. Callers still learn the job failed from `CopyReport::errors` being non-empty.
     Strict,
 }
 
@@ -1236,6 +1242,9 @@ where
 
     let copy_started = std::time::Instant::now();
     let mut report = CopyReport::default();
+    // ErrorPolicy was declared, settable and never read: the engine behaved as BestEffort
+    // whatever a caller chose, including its own default of Strict. This path honours it now.
+    let strict = plan.job.error_policy == ErrorPolicy::Strict;
     let mut files_done = 0_u64;
     let mut aggregate_bytes_done = 0_u64;
     // One buffer for the whole job, sized per file on first use. Allocating a fresh
@@ -1254,6 +1263,11 @@ where
     let resume = matches!(plan.job.mode, CopyMode::Resume);
 
     for action in &plan.actions {
+        // ErrorPolicy::Strict ends the run at the first failure: the push sites inside this
+        // loop record the error, and this is where the next action stops being attempted.
+        if strict && !report.errors.is_empty() {
+            break;
+        }
         if control.is_cancelled() {
             let error = cancelled_error(Some(action.destination.clone()));
             progress(with_aggregate(
@@ -1510,6 +1524,7 @@ where
 {
     let copy_started = std::time::Instant::now();
     let mut report = CopyReport::default();
+
     let mut files_done = 0_u64;
     let mut aggregate_bytes_done = 0_u64;
 
@@ -1819,7 +1834,15 @@ fn execute_copy_actions_in_parallel<F>(
     drop(sender);
 
     let mut active_copy_bytes = HashMap::<PathBuf, u64>::new();
+    // ErrorPolicy::Strict cancels the worker pool when a file fails instead of draining
+    // the queue; the check is inside the collector loop below.
+    let strict = plan.job.error_policy == ErrorPolicy::Strict;
     for message in receiver {
+        // Strict: a worker reported a failure, so cancel the pool and stop collecting.
+        if strict && !report.errors.is_empty() {
+            control.cancel();
+            break;
+        }
         match message {
             WorkerMessage::Progress(mut event) => {
                 event.files_done = *files_done;
@@ -4099,5 +4122,66 @@ mod tests {
                 "{policy:?} must see differing files as differing"
             );
         }
+    }
+    #[test]
+    fn strict_stops_at_the_first_failure_while_best_effort_finishes_the_tree() {
+        // `ErrorPolicy` was declared, settable and never read: the engine behaved as BestEffort no
+        // matter what a caller asked for, including its own default of Strict. These pin both halves
+        // of the contract the enum now documents.
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("source");
+        fs::create_dir_all(&source).unwrap();
+        // Named to sort first, so "the first failure" is a known file rather than a race.
+        let unreadable = source.join("000-unreadable.bin");
+        fs::write(&unreadable, vec![1u8; 2048]).unwrap();
+        for index in 0..12 {
+            fs::write(source.join(format!("file-{index:02}.bin")), vec![index as u8; 4096]).unwrap();
+        }
+        let mode_000 = std::os::unix::fs::PermissionsExt::from_mode(0o000);
+        fs::set_permissions(&unreadable, mode_000).unwrap();
+
+        // One worker: the sequential path, so which file stops the run is deterministic.
+        let mut best_effort = CopyJob::copy(&source, &tmp.path().join("best-effort"));
+        best_effort.threads = 1;
+        best_effort.error_policy = ErrorPolicy::BestEffort;
+        let report = execute(&plan(best_effort).unwrap());
+        assert!(
+            !report.errors.is_empty(),
+            "the unreadable file must be reported"
+        );
+        for index in 0..12 {
+            assert!(
+                tmp.path().join(format!("best-effort/file-{index:02}.bin")).exists(),
+                "BestEffort must carry on: file-{index:02} is missing"
+            );
+        }
+
+        let mut strict = CopyJob::copy(&source, &tmp.path().join("strict"));
+        strict.threads = 1;
+        strict.error_policy = ErrorPolicy::Strict;
+        let report = execute(&plan(strict).unwrap());
+        assert!(
+            !report.errors.is_empty(),
+            "Strict still reports the failure - the caller learns from this list"
+        );
+        let attempted = (0..12)
+            .filter(|index| tmp.path().join(format!("strict/file-{index:02}.bin")).exists())
+            .count();
+        assert!(
+            attempted < 12,
+            "Strict must stop at the first failure, but all {attempted} files were copied"
+        );
+
+        // And the parallel path (the collector) must stop the pool the same way.
+        let mut parallel = CopyJob::copy(&source, &tmp.path().join("parallel"));
+        parallel.threads = 4;
+        parallel.error_policy = ErrorPolicy::Strict;
+        let report = execute(&plan(parallel).unwrap());
+        assert!(!report.errors.is_empty(), "the parallel path must report the failure");
+        assert!(
+            report.copied_files < 12,
+            "the worker pool must be cancelled, not run to completion: copied {}",
+            report.copied_files
+        );
     }
 }

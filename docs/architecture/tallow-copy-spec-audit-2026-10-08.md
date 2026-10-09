@@ -484,3 +484,22 @@ the log command did not exist was simply wrong (it had been checked with a lower
 which cannot match clap's CamelCase variant). The claim is corrected there and the collision is why
 this one is called `verify-transfer`.
 
+## Inert policy knob: `ErrorPolicy` (2026-10-08)
+
+Sweeping every policy enum against its uses found one that was declared, settable and never read:
+`ErrorPolicy`. Three references existed in the entire engine - the enum, the struct field, and the
+default value - so every job behaved as `BestEffort` regardless of what a caller chose, including the
+engine's own default of `Strict`. The CLI's copy arm sets `BestEffort` explicitly, so the command line
+could never have exposed it; an embedder asking for `Strict` got `BestEffort` in silence, which is the
+same failure mode the `--vss` refusal exists to prevent.
+
+Fixed by implementing the policy rather than refusing it: both the sequential loop and the parallel
+collector stop when `Strict` meets its first error (the collector cancels the pool), and the enum
+finally carries doc comments describing both behaviours. `cargo test -p tallow-copy-engine` 35 passed,
+including a new test that pins both halves with a mode-`000` file named to sort first.
+
+Method note: the CLI-side sweep used the compiler as the authority instead of name matching - a flag
+bound and never read is an unused-variable warning, and none of the 151 flags produced one (the
+warnings that do exist are pre-existing `src/browser/*`). That found nothing; the enum sweep found
+this. A binding read *only* into a no-op field would pass the compiler check, which is how
+`error_policy` stayed invisible.
