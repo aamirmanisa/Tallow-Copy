@@ -201,13 +201,24 @@ The architecture doc already states the intended split: *Tallow scripts own poli
 orchestration; Rust owns scanning, planning, byte movement, verification, metadata and I/O.* That
 split is currently aspirational, because `.tl` cannot reach the engine's plan/execute at all.
 
-**Stage 1 — expose the engine to `.tl` (the real gap).**
-Add a thin binding (a new `src/stdlib/copy_engine.rs`, this time a *binding*, not the third
-copy implementation deleted earlier this session) that maps a `.tl`-visible job record onto
-`CopyJob`, calls `plan()`, returns the plan, and executes it — mirroring what the desktop app
-already does. Declare the types in `stdlib/transfer.tl` (`CopyJob`, the five policies, `CopyPlan`,
-`CopyAction`, `CopyReport`, `CopyError`). This is low-risk: the engine's API is stable, covered by
-38 package tests plus the 15-test policy suite, and the app proves the call path.
+**Stage 1 — expose the engine to `.tl` (the real gap). — DONE 2026-10-08.**
+`src/stdlib/copy_engine.rs` binds `CopyEngine.plan` / `.execute` / `.copy`; the types
+(`CopyEnginePlan`, `CopyEngineAction`, `CopyEngineReport`) are declared in `stdlib/transfer.tl`.
+The plan crosses the boundary as an ordinary value, so Tallow can inspect it (actions, totals,
+policies) before deciding to execute, and **no engine state is parked between calls** — the plan
+record is rebuilt into a `CopyJob`/`CopyPlan` on the way back in, where the engine re-validates
+every policy, so a hand-written plan cannot smuggle past what a Rust caller would be refused.
+
+Verified end to end by `tests/copy_engine_binding.rs` (4 tests through real Tallow source against
+a real temp directory): plan inspection, execution with the bytes checked on disk, a dry run that
+writes nothing, an unsupported policy refused, and an unknown policy name refused with the valid
+values listed. `tallow doctor --stdlib-drift` covers the declaration surface.
+
+Pitfall worth knowing before adding another stdlib module: a new capitalized module needs **three**
+registrations, and missing any one produces a confusing "undefined variable: <Module>" instead of
+a routing error — the dispatch arm in `src/stdlib/mod.rs`, the `__module_<Name>__` namespace arm
+in `src/interp.rs` (the one that makes `CopyEngine.plan(...)` parse as a namespace method call),
+and the declarations in `stdlib/*.tl`.
 
 **Stage 2 — move orchestration to `.tl`.**
 Port `scripts/nixe-workstation-to-nas.tl` (already Tallow, already dogfooded) from shelling out

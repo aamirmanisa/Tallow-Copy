@@ -10,12 +10,16 @@ verification, metadata, journals, and platform I/O.
 - One implementation shared by `copy.file`, `copy.dir`,
   `transfer.fast_copy`, `transfer.fast_copy_dir`, CLI `copy`, CLI
   `delta-sync`, and the Tauri Tallow Copy app.
-  **Not yet true (verified 2026-10-08):** `plan()`/`execute()` are driven by the Tauri app and
-  this crate's own tests only. The `.tl` surface and the CLI route through
-  `src/stdlib/transfer.rs`, which carries its own planners (`twoway_compute_plan`, `delta_scan`)
-  and duplicated skip/verify semantics - the >1 GiB lazy-hash defect fixed in October 2026
-  existed in both copies. Consolidation is tracked in
-  `docs/architecture/tallow-copy-spec-audit-2026-10-08.md` section 6.
+  **Partly true (verified 2026-10-08).** What is true now: `CopyEngine.plan` / `CopyEngine.execute`
+  / `CopyEngine.copy` (declared in `stdlib/transfer.tl`, bound in `src/stdlib/copy_engine.rs`)
+  drive the engine's `plan()` and `execute()` from Tallow, and a script can inspect the plan -
+  the actions, the totals, the policies - before executing it. See
+  `tests/copy_engine_binding.rs`.
+  What is still not true: `FileCopy.copy`, `FileCopy.copy_dir` and CLI `copy`/`delta-sync` keep
+  their own planners in `src/stdlib/transfer.rs` (`twoway_compute_plan`, `delta_scan`), with
+  duplicated skip/verify semantics - the >1 GiB lazy-hash defect fixed in October 2026 existed in
+  both copies. Consolidating those is tracked in
+  `docs/architecture/tallow-copy-spec-audit-2026-10-08.md` section 6 (stages 2-3).
 - Bounded-memory data movement for large files.
 - Honest policies for skip, verify, metadata, links, and error handling.
 - Structured plans and reports that can power CLI, Tallow scripts, Tauri UI,
