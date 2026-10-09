@@ -533,3 +533,34 @@ fn cli_help_lists_the_governance_flags() {
         assert!(text.contains(flag), "help should document {flag}");
     }
 }
+
+// ── The sync's own state file must never travel as content ──────────────────
+
+#[test]
+fn the_sync_state_database_is_not_copied_to_the_peer() {
+    let scratch = Scratch::new("sync-state-db");
+    let source = scratch.join("source");
+    let target = scratch.join("target");
+    make_tree(&source, 2);
+    // The two-way sync's state database, living in the source tree.
+    write(&source.join(".tallow-sync.db"), b"");
+    fs::create_dir_all(&target).expect("create target");
+
+    let out = tallow(&[
+        Path::new("delta-sync"),
+        source.as_path(),
+        target.as_path(),
+    ]);
+    assert_eq!(code(&out), 0, "{}", combined(&out));
+
+    assert!(
+        target.join("f0.bin").is_file(),
+        "the content files must still be copied: {}",
+        combined(&out)
+    );
+    assert!(
+        !target.join(".tallow-sync.db").exists(),
+        "the sync's own state database must not be shipped to the peer: {}",
+        combined(&out)
+    );
+}

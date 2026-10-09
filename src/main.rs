@@ -3097,6 +3097,19 @@ fn real_main() -> anyhow::Result<()> {
             // symlinks_preserve: emit symlinks as FileInfo entries (recreate on target)
             // follow_symlinks:   resolve symlinks and emit as regular files
             #[allow(clippy::too_many_arguments)]
+            /// Files that are the sync's OWN bookkeeping and must never travel as content.
+            ///
+            /// `.tallow-sync.db` is the two-way sync state database. The engine's own scanner
+            /// (`transfer.rs::collect_paths_recursive`) excludes it and its WAL/SHM siblings; this
+            /// scan did not, so a source tree containing one had it counted and COPIED to the peer
+            /// as if it were data.
+            fn is_sync_bookkeeping(file_name: &str) -> bool {
+                matches!(
+                    file_name,
+                    ".tallow-sync.db" | ".tallow-sync.db-shm" | ".tallow-sync.db-wal"
+                )
+            }
+
             fn walk_dir_parallel(
                 base: &std::path::Path,
                 dir: &std::path::Path,
@@ -3149,6 +3162,9 @@ fn real_main() -> anyhow::Result<()> {
                             if meta.is_file() {
                                 let file_name =
                                     path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                                if is_sync_bookkeeping(file_name) {
+                                    return;
+                                }
                                 if exclude_patterns.iter().any(|p| glob_match(p, file_name)) {
                                     return;
                                 }
@@ -3208,6 +3224,9 @@ fn real_main() -> anyhow::Result<()> {
                         );
                     } else if lmeta.is_file() {
                         let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                        if is_sync_bookkeeping(file_name) {
+                            return;
+                        }
                         if exclude_patterns.iter().any(|p| glob_match(p, file_name)) {
                             return;
                         }
@@ -3293,6 +3312,9 @@ fn real_main() -> anyhow::Result<()> {
                             if meta.is_file() {
                                 let file_name =
                                     path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                                if is_sync_bookkeeping(file_name) {
+                                    continue;
+                                }
                                 if exclude_patterns.iter().any(|p| glob_match(p, file_name)) {
                                     continue;
                                 }
@@ -3350,6 +3372,9 @@ fn real_main() -> anyhow::Result<()> {
                         );
                     } else if lmeta.is_file() {
                         let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                        if is_sync_bookkeeping(file_name) {
+                            continue;
+                        }
                         if exclude_patterns.iter().any(|p| glob_match(p, file_name)) {
                             continue;
                         }
