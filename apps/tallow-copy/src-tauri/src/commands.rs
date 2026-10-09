@@ -340,6 +340,7 @@ mod tests {
             delete_policy: DeletePolicy::Review,
             resume: false,
             stop_on_error: false,
+            manifest_path: None,
         }
     }
 

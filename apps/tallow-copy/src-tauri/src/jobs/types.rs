@@ -153,6 +153,10 @@ pub struct JobRequest {
     /// Stop the transfer at the first error instead of recording it and continuing.
     #[serde(default)]
     pub stop_on_error: bool,
+    /// The manifest a `manifest` verification job is checked against, as the operator gave it. That mode
+    /// is refused without one: a manifest check with no manifest verifies nothing.
+    #[serde(default)]
+    pub manifest_path: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -479,6 +483,7 @@ mod tests {
             delete_policy: DeletePolicy::Review,
             resume: false,
             stop_on_error: false,
+            manifest_path: None,
         };
 
         let value = serde_json::to_value(request).expect("request should serialize");
@@ -516,6 +521,7 @@ mod tests {
                 delete_policy: DeletePolicy::Never,
                 resume: false,
                 stop_on_error: false,
+                manifest_path: None,
             },
             effective_threads: 4,
             bundling_hint: None,

@@ -77,6 +77,7 @@ export interface JobOptions {
   followSymlinks: boolean;
   resume: boolean;
   stopOnError: boolean;
+  manifestPath: string;
 }
 
 export interface JobStoreState {
@@ -122,6 +123,7 @@ const defaultOptions: JobOptions = {
   followSymlinks: false,
   resume: false,
   stopOnError: false,
+  manifestPath: "",
 };
 
 const initialState: JobStoreState = {
@@ -170,6 +172,7 @@ export function jobRequestFromState(state: JobStoreState): JobRequest {
     deletePolicy: state.options.deletePolicy,
     resume: state.options.resume,
     stopOnError: state.options.stopOnError,
+    manifestPath: state.options.manifestPath.trim() || null,
   };
 }
 
@@ -435,6 +438,7 @@ class JobStore {
           deletePolicy: request.deletePolicy,
           resume: this.state.options.resume,
           stopOnError: this.state.options.stopOnError,
+          manifestPath: this.state.options.manifestPath,
           includeHidden: request.filters.includeHidden,
           followSymlinks: request.filters.followSymlinks,
         },

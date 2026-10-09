@@ -32,7 +32,8 @@ type FileRow = {
 
 type Setting =
   | { id: string; label: string; kind: "switch"; enabled: boolean }
-  | { id: string; label: string; kind: "select"; value: string; options: string[] };
+  | { id: string; label: string; kind: "select"; value: string; options: string[] }
+  | { id: string; label: string; kind: "text"; value: string; placeholder: string };
 
 type SidebarItem = {
   id: string;
@@ -105,6 +106,13 @@ const settings: Setting[] = [
   { id: "deletes", label: "Mirror deletes", kind: "switch", enabled: false },
   { id: "resume", label: "Resume partial files", kind: "switch", enabled: false },
   { id: "stopOnError", label: "Stop on error", kind: "switch", enabled: false },
+  {
+    id: "manifestPath",
+    label: "Manifest path",
+    kind: "text",
+    value: "",
+    placeholder: "Used by manifest verify",
+  },
   {
     id: "buffer",
     label: "Buffer",
@@ -859,6 +867,9 @@ function settingValue(setting: Setting, state: JobStoreState): string | boolean 
   if (setting.id === "stopOnError") {
     return state.options.stopOnError;
   }
+  if (setting.id === "manifestPath") {
+    return state.options.manifestPath;
+  }
   if (setting.id === "deletes") {
     return state.options.deletePolicy !== "never";
   }
@@ -931,6 +942,22 @@ function renderSetting(setting: Setting, state: JobStoreState): string {
           aria-pressed="${enabled ? "true" : "false"}"
         ></button>
       </div>
+    `;
+  }
+
+  if (setting.kind === "text") {
+    return `
+      <label class="rp-setting">
+        <span class="rp-setting-label">${escapeHtml(setting.label)}</span>
+        <input
+          class="rp-input"
+          type="text"
+          value="${escapeHtml(String(value))}"
+          placeholder="${escapeHtml(setting.placeholder)}"
+          data-setting-id="${escapeHtml(setting.id)}"
+          aria-label="${escapeHtml(setting.label)}"
+        />
+      </label>
     `;
   }
 
@@ -1341,6 +1368,8 @@ function handleSettingChange(id: string, value: string | boolean): void {
     jobStore.setOption("resume", Boolean(value));
   } else if (id === "stopOnError") {
     jobStore.setOption("stopOnError", Boolean(value));
+  } else if (id === "manifestPath") {
+    jobStore.setOption("manifestPath", String(value));
   } else if (id === "backend") {
     jobStore.setOption("backendMode", value as BackendMode);
   } else if (id === "metadata") {
@@ -1444,6 +1473,15 @@ function bindInteractions(root: HTMLElement): () => void {
       const settingId = toggle.dataset.settingId;
       if (settingId) {
         handleSettingChange(settingId, !toggle.classList.contains("on"));
+      }
+    });
+  });
+
+  root.querySelectorAll<HTMLInputElement>(".rp-input").forEach((input) => {
+    input.addEventListener("change", () => {
+      const settingId = input.dataset.settingId;
+      if (settingId) {
+        handleSettingChange(settingId, input.value);
       }
     });
   });
