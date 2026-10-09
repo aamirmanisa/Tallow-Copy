@@ -522,6 +522,26 @@ impl CopyJob {
     }
 }
 
+/// The policy that is really executed for a verification request. `CopyMode::Verify` with
+/// `VerifyPolicy::None` asks for verification by the mode itself, so it verifies by full
+/// content hash; every other combination maps 1:1. Mode is folded in here rather than left to
+/// each call site, so a Copy job with `None` can never accidentally verify everything.
+fn effective_verify_policy(job: &CopyJob) -> VerifyPolicy {
+    match (&job.verify, &job.mode) {
+        (VerifyPolicy::None, CopyMode::Verify) => VerifyPolicy::FullHash,
+        (policy, _) => policy.clone(),
+    }
+}
+
+/// A copy action's reason with the verification execution will really perform appended, so a
+/// plan never advertises more - or less - than `execute` does.
+fn copy_reason(job: &CopyJob, reason: &str) -> String {
+    match job.verify {
+        VerifyPolicy::None => reason.to_string(),
+        ref policy => format!("{reason}; verify ({policy:?}) after copy"),
+    }
+}
+
 /// Reject policy combinations this build cannot honour. Everything selectable through the
 /// API - including whatever the desktop app maps onto it - either does something real or
 /// fails loudly here, instead of being accepted and quietly ignored. Called from `plan()` and
@@ -708,12 +728,13 @@ where
     // zero-filled buffer per file cost up to buffer_size/file_size of pure memset on
     // trees of small files (a 4 KiB file behind a 32 MiB buffer: 8192x).
     let mut reuse_buffer: Vec<u8> = Vec::new();
-    // Any policy other than None asks for verification; Manifest is refused inside
-    // verify_after_copy rather than being silently ignored.
-    let verify_enabled = !matches!(plan.job.verify, VerifyPolicy::None);
+    // The policy that will really run: CopyMode::Verify with the default None policy still
+    // verifies, by full hash. Manifest is refused inside verify_after_copy.
+    let policy = effective_verify_policy(&plan.job);
+    let verify_enabled = !matches!(policy, VerifyPolicy::None);
     // Only the whole-file policies can reuse the hash produced during the copy.
     let hash_source = matches!(
-        plan.job.verify,
+        policy,
         VerifyPolicy::FullHash | VerifyPolicy::ReadAfterWrite
     );
     let resume = matches!(plan.job.mode, CopyMode::Resume);
@@ -816,7 +837,7 @@ where
                             verify_after_copy(
                                 source,
                                 &action.destination,
-                                &plan.job.verify,
+                                &policy,
                                 outcome.source_hash.as_deref(),
                                 &mut report,
                             );
@@ -876,7 +897,7 @@ where
                     report.errors.push(error);
                     continue;
                 };
-                verify_after_copy(source, &action.destination, &plan.job.verify, None, &mut report);
+                verify_after_copy(source, &action.destination, &policy, None, &mut report);
                 files_done += 1;
                 aggregate_bytes_done = aggregate_bytes_done.saturating_add(action.bytes);
                 progress(with_aggregate(
@@ -1083,7 +1104,13 @@ fn process_non_copy_action<F>(
                 report.errors.push(error);
                 return;
             };
-            verify_after_copy(source, &action.destination, &plan.job.verify, None, report);
+            verify_after_copy(
+                source,
+                &action.destination,
+                &effective_verify_policy(&plan.job),
+                None,
+                report,
+            );
             *files_done += 1;
             *aggregate_bytes_done = (*aggregate_bytes_done).saturating_add(action.bytes);
             progress(with_aggregate(
@@ -1194,9 +1221,10 @@ fn execute_copy_actions_in_parallel<F>(
 
     // Computed once, outside the worker loop: the workers need `hash_source`/`resume`, and
     // the collector needs `verify_enabled` to decide whether to verify a finished file.
-    let verify_enabled = !matches!(plan.job.verify, VerifyPolicy::None);
+    let policy = effective_verify_policy(&plan.job);
+    let verify_enabled = !matches!(policy, VerifyPolicy::None);
     let hash_source = matches!(
-        plan.job.verify,
+        policy,
         VerifyPolicy::FullHash | VerifyPolicy::ReadAfterWrite
     );
     let resume = matches!(plan.job.mode, CopyMode::Resume);
@@ -1310,7 +1338,7 @@ fn execute_copy_actions_in_parallel<F>(
                             verify_after_copy(
                                 source,
                                 &action.destination,
-                                &plan.job.verify,
+                                &policy,
                                 outcome.source_hash.as_deref(),
                                 &mut *report,
                             );
@@ -1568,7 +1596,7 @@ fn plan_file(
             destination: destination.to_path_buf(),
             relative_path: relative_path.to_path_buf(),
             bytes,
-            reason: "destination missing".to_string(),
+            reason: copy_reason(job, "destination missing"),
         }
     } else {
         let destination_meta = fs::metadata(destination).map_err(|err| {
@@ -1597,7 +1625,10 @@ fn plan_file(
                     destination: destination.to_path_buf(),
                     relative_path: relative_path.to_path_buf(),
                     bytes,
-                    reason: "destination appears unchanged; verify requested".to_string(),
+                    reason: format!(
+                        "destination appears unchanged; verify requested ({:?})",
+                        effective_verify_policy(job)
+                    ),
                 }
             } else {
                 CopyAction {
@@ -1616,7 +1647,7 @@ fn plan_file(
                 destination: destination.to_path_buf(),
                 relative_path: relative_path.to_path_buf(),
                 bytes,
-                reason: "changed by skip policy".to_string(),
+                reason: copy_reason(job, "changed by skip policy"),
             }
         }
     };
@@ -2618,6 +2649,69 @@ mod tests {
         let err = verify_sampled_hash(&source, &destination).unwrap_err();
         assert!(matches!(err.category, CopyErrorCategory::VerifyMismatch));
         assert!(err.message.contains("sampled hash mismatch"), "{}", err.message);
+    }
+
+    #[test]
+    fn verify_mode_without_a_policy_still_verifies_by_full_hash() {
+        // CopyMode::Verify asks for verification by itself, so the default VerifyPolicy::None
+        // must not mean "verify nothing". Before effective_verify_policy this combination
+        // planned a Verify action and performed none - a plan advertising skipped work.
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("src.bin");
+        let destination = tmp.path().join("dst.bin");
+        fs::write(&source, b"identical").unwrap();
+        fs::write(&destination, b"identical").unwrap();
+        let mtime = fs::metadata(&source).unwrap().modified().unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&destination)
+            .unwrap()
+            .set_modified(mtime)
+            .unwrap();
+
+        let mut job = CopyJob::copy(&source, &destination);
+        job.mode = CopyMode::Verify;
+        assert!(
+            matches!(job.verify, VerifyPolicy::None),
+            "the default policy is the point of this test"
+        );
+        let matching_plan = plan(job).unwrap();
+        assert!(
+            matching_plan
+                .actions
+                .iter()
+                .any(|action| matches!(action.kind, CopyActionKind::Verify)),
+            "Verify mode must plan a Verify action: {:?}",
+            matching_plan.actions.iter().map(|a| &a.kind).collect::<Vec<_>>()
+        );
+        let report = execute(&matching_plan);
+        assert_eq!(
+            report.verified_files, 1,
+            "Verify mode with no explicit policy must still verify"
+        );
+        assert!(report.errors.is_empty(), "errors: {:?}", report.errors);
+
+        // And it is a real full-hash check: same size, same mtime, different bytes must fail.
+        let mut job = CopyJob::copy(&source, &destination);
+        job.mode = CopyMode::Verify;
+        let impostor_plan = plan(job).unwrap();
+        fs::write(&destination, b"differnt!").unwrap(); // same length as "identical"
+        fs::File::options()
+            .write(true)
+            .open(&destination)
+            .unwrap()
+            .set_modified(mtime)
+            .unwrap();
+        let report = execute(&impostor_plan);
+        assert_eq!(report.verified_files, 0, "a same-size impostor must not verify");
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|error| matches!(error.category, CopyErrorCategory::VerifyMismatch)),
+            "expected a VerifyMismatch, got {:?}",
+            report.errors
+        );
     }
 
     #[test]
