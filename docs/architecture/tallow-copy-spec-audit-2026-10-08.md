@@ -321,7 +321,7 @@ work depends on them today.
 | 2 | Fix the three capability/spec inaccuracies (F2 sync, F3 refusal column, F10 counts/flags) | Removes claims a reader cannot trust | S |
 | 3 | Delete or implement the `perf_copy_engine` smoke reference (F6) | Removes a check that cannot run | S |
 | 4 | Add the POSIX baseline + path-class gates and the change-detection precondition (F8, F9) | Makes the protocol executable where the work happens | M |
-| 5 | Implement path normalisation or amend pipeline step 1 (F4) | Correctness for `..`/relative/symlinked parents | M |
+| 5 | Implement path normalisation or amend pipeline step 1 (F4) | **Done (2026-10-08)**: `normalise_path` runs inside `plan()` - absolute, `.`/`..` collapsed lexically, trailing slashes gone, symlinked PARENTS resolved via canonicalize (nearest existing ancestor for a not-yet-existing destination), final component left to `LinkPolicy`. Verified by two engine tests and a real CLI copy through `./inner/../inner` into `out/./nested/../flat/`. | M |
 | 6 | Stage 1 `.tl` binding of plan/execute | Closes the architecture's stated split; enables §6 stages 2-4 | M |
 | 7 | Clone/range fast paths (`copy_file_range`, `FICLONE`) + io_uring evaluation (F5) | **Done for the fast paths, measured 8.7x on a same-filesystem 512 MiB copy** (2,088 -> 18,202 MB/s); io_uring still not evaluated | L |
 | 8 | Stream count derived from path class (LAN = 1, WAN = 2) | **Done (2026-10-08)**: `recommended_threads` + `threads = 0` = auto in the `.tl` binding; SMB detected by both magics after a live mount corrected the first attempt | S |

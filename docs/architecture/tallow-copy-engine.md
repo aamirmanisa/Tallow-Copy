@@ -91,9 +91,15 @@ recommended action. UI and CLI code should not parse raw OS error strings.
 
 ## Execution Pipeline
 
-1. Validate paths (existence is checked symlink-aware). **Normalisation is NOT performed**:
-   relative paths, `..` segments and trailing slashes are used as given, and the engine's only
-   `canonicalize` call lives in the `follow` loop guard. Callers must normalise.
+1. **Normalise** and validate paths (existence is checked symlink-aware). Normalisation is
+   performed by `plan()` through `normalise_path`, so every caller gets it: paths become absolute,
+   `.` and `..` are collapsed lexically, trailing slashes go, and symlinked PARENT directories are
+   resolved through `canonicalize` (walking up to the nearest existing ancestor for a destination
+   that does not exist yet). The FINAL component is deliberately NOT resolved - whether a symlink
+   is followed, recreated or skipped is `LinkPolicy`'s decision, and `Preserve` exists to copy a
+   link as a link. Nothing on disk is touched: this is lexical work plus a parent lookup. Pinned by
+   `paths_are_normalised_before_planning` and
+   `symlinked_parents_are_resolved_but_the_final_component_is_left_alone`.
 2. Scan source and destination metadata.
 3. Build a typed plan using the requested skip and mirror policies.
 4. Execute actions through a bounded-memory file copy path.
