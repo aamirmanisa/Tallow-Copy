@@ -324,23 +324,14 @@ fn delta_scan(args: &[Value]) -> StdlibResult {
     Ok(Value::Array(entries))
 }
 
-/// BLAKE3 of a file, streamed in 1 MiB blocks. Reading the whole file into memory
-/// (or skipping the hash entirely for files over a size threshold) meant large files
-/// were either an OOM risk or silently never content-compared.
+/// BLAKE3 of a file, streamed - delegated to the engine, the single owner of this algorithm.
+///
+/// This used to be a second implementation, and the two copies drifted: the one here carried a
+/// size+mtime shortcut that skipped hashing large files entirely, so a content change preserving
+/// size and mtime was invisible. Duplicating the algorithm was the defect; delegating is the fix.
+/// The `transfer.delta_scan:` prefix stays because callers surface it verbatim.
 fn hash_path_streaming(path: &Path) -> Result<String, String> {
-    let mut file = std::fs::File::open(path)
-        .map_err(|e| format!("transfer.delta_scan: open '{}': {}", path.display(), e))?;
-    let mut hasher = blake3::Hasher::new();
-    let mut buffer = vec![0_u8; 1024 * 1024];
-    loop {
-        let read = std::io::Read::read(&mut file, &mut buffer)
-            .map_err(|e| format!("transfer.delta_scan: read '{}': {}", path.display(), e))?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buffer[..read]);
-    }
-    Ok(hasher.finalize().to_hex().to_string())
+    tallow_copy_engine::hash_file_hex(path).map_err(|err| format!("transfer.delta_scan: {err}"))
 }
 
 fn scan_dir_recursive(dir: &Path, entries: &mut Vec<Value>) -> Result<(), String> {
