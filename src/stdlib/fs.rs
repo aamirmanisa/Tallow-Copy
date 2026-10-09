@@ -49,6 +49,19 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
         "stat" => Some(do_stat(args)),
         "temp_file" => Some(do_temp_file(args)),
 
+        // Declared in stdlib/fs.tl but never bound, so every one of these was a runtime error the
+        // moment a script called it: `undefined function: fs.<name>`. Found by probing each declared
+        // native rather than by reading the declaration list, because static matching cannot tell a
+        // bound name from an unbound one here (aliases, inline interpreter handling, method dispatch).
+        "file_size" => Some(do_file_size(args)),
+        "append_file" => Some(do_append_file(args)),
+        "create_file" => Some(do_create_file(args)),
+        "delete_file" => Some(do_delete_file(args)),
+        "remove_dir" => Some(do_remove_dir(args)),
+        "remove_dir_all" => Some(do_remove_dir_all(args)),
+        "read_lines" => Some(do_read_lines(args)),
+        "temp_dir" => Some(do_temp_dir(args)),
+
         // Filesystem watching
         "watch" => Some(do_watch(args)),
         "watch_poll" => Some(do_watch_poll(args)),
@@ -138,6 +151,95 @@ fn do_write_file(args: Vec<Value>) -> StdlibResult {
         }
     }
     std::fs::write(&path, &content).map(|_| Value::Nil).map_err(|e| format!("fs.write_file: {e}"))
+}
+
+/// Resolve the first argument as a path, the way every other fs native does.
+fn path_arg(args: &[Value], who: &str) -> Result<String, String> {
+    match args.first() {
+        Some(Value::String(s)) => Ok(s.clone()),
+        _ => Err(format!("fs.{who}: expected string path argument")),
+    }
+}
+
+fn do_file_size(args: Vec<Value>) -> StdlibResult {
+    let path = path_arg(&args, "file_size")?;
+    std::fs::metadata(&path)
+        .map(|meta| Value::Int(meta.len() as i128))
+        .map_err(|e| format!("fs.file_size: {e}"))
+}
+
+fn do_append_file(args: Vec<Value>) -> StdlibResult {
+    let path = path_arg(&args, "append_file")?;
+    let content = match args.get(1) {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("fs.append_file: expected string content as second argument".into()),
+    };
+    if let Some(parent) = std::path::Path::new(&path).parent() {
+        if !parent.as_os_str().is_empty() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+    }
+    use std::io::Write;
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .and_then(|mut file| file.write_all(content.as_bytes()))
+        .map(|_| Value::Nil)
+        .map_err(|e| format!("fs.append_file: {e}"))
+}
+
+fn do_create_file(args: Vec<Value>) -> StdlibResult {
+    let path = path_arg(&args, "create_file")?;
+    if let Some(parent) = std::path::Path::new(&path).parent() {
+        if !parent.as_os_str().is_empty() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+    }
+    std::fs::File::create(&path)
+        .map(|_| Value::Nil)
+        .map_err(|e| format!("fs.create_file: {e}"))
+}
+
+fn do_delete_file(args: Vec<Value>) -> StdlibResult {
+    let path = path_arg(&args, "delete_file")?;
+    std::fs::remove_file(&path)
+        .map(|_| Value::Nil)
+        .map_err(|e| format!("fs.delete_file: {e}"))
+}
+
+fn do_remove_dir(args: Vec<Value>) -> StdlibResult {
+    let path = path_arg(&args, "remove_dir")?;
+    std::fs::remove_dir(&path)
+        .map(|_| Value::Nil)
+        .map_err(|e| format!("fs.remove_dir: {e}"))
+}
+
+fn do_remove_dir_all(args: Vec<Value>) -> StdlibResult {
+    let path = path_arg(&args, "remove_dir_all")?;
+    std::fs::remove_dir_all(&path)
+        .map(|_| Value::Nil)
+        .map_err(|e| format!("fs.remove_dir_all: {e}"))
+}
+
+fn do_read_lines(args: Vec<Value>) -> StdlibResult {
+    let path = path_arg(&args, "read_lines")?;
+    std::fs::read_to_string(&path)
+        .map(|text| {
+            Value::Array(
+                text.lines()
+                    .map(|line| Value::String(line.to_string()))
+                    .collect(),
+            )
+        })
+        .map_err(|e| format!("fs.read_lines: {e}"))
+}
+
+fn do_temp_dir(args: Vec<Value>) -> StdlibResult {
+    let _ = args;
+    Ok(Value::String(
+        std::env::temp_dir().to_string_lossy().into_owned(),
+    ))
 }
 
 fn do_rename(args: Vec<Value>) -> StdlibResult {
@@ -415,5 +517,33 @@ mod tests {
             Value::String(s) => assert_eq!(s, "async fallback test"),
             _ => panic!("expected String"),
         }
+    }
+
+    #[test]
+    fn declared_fs_natives_are_bound_and_round_trip() {
+        // stdlib/fs.tl declared natives that had no binding at all, so a script only found out at
+        // runtime: "undefined function: fs.file_size". Each one below is now exercised end to end, so
+        // the declaration and the binding cannot drift apart silently again.
+        let dir = std::env::temp_dir().join(format!("tallow-fs-natives-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("round.txt");
+        let path = |p: &std::path::Path| Value::String(p.to_string_lossy().into_owned());
+
+        assert!(dispatch("create_file", vec![path(&file)]).is_some());
+        assert!(dispatch("append_file", vec![path(&file), Value::String("a\n".into())]).is_some());
+        assert!(dispatch("append_file", vec![path(&file), Value::String("b\n".into())]).is_some());
+        match dispatch("read_lines", vec![path(&file)]) {
+            Some(Ok(Value::Array(lines))) => assert_eq!(lines.len(), 2, "two appended lines"),
+            other => panic!("read_lines: {other:?}"),
+        }
+        match dispatch("file_size", vec![path(&file)]) {
+            Some(Ok(Value::Int(size))) => assert_eq!(size, 4, "a\\nb\\n is four bytes"),
+            other => panic!("file_size: {other:?}"),
+        }
+        assert!(dispatch("temp_dir", vec![]).is_some());
+        assert!(dispatch("delete_file", vec![path(&file)]).is_some());
+        assert!(!file.exists(), "delete_file must remove the file");
+        assert!(dispatch("remove_dir_all", vec![path(&dir)]).is_some());
+        assert!(!dir.exists(), "remove_dir_all must remove the tree");
     }
 }
