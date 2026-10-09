@@ -593,3 +593,94 @@ fn the_vss_flag_is_refused_rather_than_ignored() {
         combined(&out)
     );
 }
+
+#[test]
+fn a_symlinked_directory_inside_the_destination_cannot_delete_outside_it() {
+    // The catastrophe this pins: mirror walks the destination looking for entries to delete. If that
+    // walk followed a symlinked directory, an orphaned link inside the target would turn into
+    // deletions somewhere else on the disk entirely. The walk uses lstat on purpose - this test is
+    // what stops a future refactor to a following `fs::metadata()` from going unnoticed.
+    let scratch = Scratch::new("mirror-symlink-escape");
+    let source = scratch.join("source");
+    let destination = scratch.join("destination");
+    let outside = scratch.join("outside");
+    fs::create_dir_all(&source).unwrap();
+    fs::create_dir_all(&destination).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    write(&source.join("keep.txt"), b"keep");
+    write(&destination.join("keep.txt"), b"keep");
+    write(&outside.join("precious.txt"), b"not yours to delete");
+    std::os::unix::fs::symlink(&outside, destination.join("escape")).unwrap();
+
+    let out = tallow(&[
+        Path::new("delta-sync"),
+        source.as_path(),
+        destination.as_path(),
+        Path::new("--mirror"),
+    ]);
+    assert_eq!(code(&out), 0, "{}", combined(&out));
+
+    assert!(
+        outside.join("precious.txt").exists(),
+        "mirror followed a symlinked directory out of the destination and deleted outside it"
+    );
+    assert!(
+        !destination.join("escape").exists(),
+        "the orphaned link is a destination entry with no source counterpart, so it is deleted"
+    );
+    assert!(source.join("keep.txt").exists(), "the source is never touched");
+}
+
+#[test]
+fn an_orphaned_symlink_to_a_file_is_removed_as_a_link() {
+    // Deleting the link must not delete its target - the other half of the same safety property.
+    let scratch = Scratch::new("mirror-orphan-link");
+    let source = scratch.join("source");
+    let destination = scratch.join("destination");
+    let outside = scratch.join("outside");
+    fs::create_dir_all(&source).unwrap();
+    fs::create_dir_all(&destination).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    write(&source.join("keep.txt"), b"keep");
+    write(&destination.join("keep.txt"), b"keep");
+    write(&outside.join("target.txt"), b"survive me");
+    std::os::unix::fs::symlink(outside.join("target.txt"), destination.join("link.txt")).unwrap();
+
+    let out = tallow(&[
+        Path::new("delta-sync"),
+        source.as_path(),
+        destination.as_path(),
+        Path::new("--mirror"),
+    ]);
+    assert_eq!(code(&out), 0, "{}", combined(&out));
+    assert!(!destination.join("link.txt").exists(), "the orphaned link should be deleted");
+    assert!(
+        outside.join("target.txt").exists(),
+        "removing a link must never remove what it points at"
+    );
+}
+
+#[test]
+fn mirror_deletes_only_inside_the_destination() {
+    let scratch = Scratch::new("mirror-containment");
+    let source = scratch.join("source");
+    let destination = scratch.join("destination");
+    fs::create_dir_all(&source).unwrap();
+    fs::create_dir_all(&destination).unwrap();
+    write(&source.join("keep.txt"), b"keep");
+    write(&destination.join("keep.txt"), b"keep");
+    write(&destination.join("stale.txt"), b"gone");
+    let sibling = scratch.join("outside.txt");
+    write(&sibling, b"a file next to the destination");
+
+    let out = tallow(&[
+        Path::new("delta-sync"),
+        source.as_path(),
+        destination.as_path(),
+        Path::new("--mirror"),
+    ]);
+    assert_eq!(code(&out), 0, "{}", combined(&out));
+    assert!(!destination.join("stale.txt").exists(), "an orphan inside the target is deleted");
+    assert!(sibling.exists(), "nothing outside the destination may be deleted");
+    assert!(source.join("keep.txt").exists(), "the source is never touched");
+}
