@@ -1318,8 +1318,8 @@ function renderNeedsReviewView(state: JobStoreState): string {
             <section class="report-empty" aria-labelledby="review-empty-title">
               <div class="pr-empty-icon" aria-hidden="true">${icon("check", { size: 24 })}</div>
               <div>
-                <h2 id="review-empty-title">Nothing needs review</h2>
-                <p>Recoverable runtime errors and review-required plan items will appear here.</p>
+                <h2 id="review-empty-title">No runtime errors to review</h2>
+                <p>Recoverable runtime errors and review-required plan items appear here. Audit findings above are a comparison, not a queue.</p>
               </div>
               <button class="tool-btn primary" type="button" data-command-id="return-console">
                 ${icon("activity", { size: 13 })}

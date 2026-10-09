@@ -185,6 +185,18 @@ test.describe("Tallow Copy visual layout", () => {
     await captureViewport(page, testInfo, "plan-review.png");
   });
 
+  test("the empty review queue does not read as a clean audit", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 820 });
+    await page.goto("/");
+    await seedState(page);
+
+    await page.locator('[data-sidebar-id="needs-review"]').click();
+    // The word "Nothing needs review" used to sit under an audit report that had just found
+    // differences, which reads as a contradiction. The banner speaks for the queue, so it says so.
+    await expect(page.locator("#review-empty-title")).toHaveText("No runtime errors to review");
+    await expect(page.locator(".report-empty p")).toContainText("not a queue");
+  });
+
   test("needs review renders non-destructive actions", async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1280, height: 820 });
     await page.goto("/");
