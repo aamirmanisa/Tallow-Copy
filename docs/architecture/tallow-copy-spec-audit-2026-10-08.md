@@ -555,5 +555,25 @@ Architecture `amd64` and Depends `libwebkit2gtk-4.1-0, libgtk-3-0`, and whose pa
 `usr/bin/tallow-copy`, a `.desktop` entry and hicolor icons. The first attempt failed for an
 environment reason worth noting: the local `@tauri-apps/cli` was missing its Linux native binding (the
 npm optional-dependencies bug), fixed with `npm i --no-save @tauri-apps/cli-linux-x64-gnu@<version>`.
-**AppImage remains configured but unverified**: its bundler downloads `linuxdeploy`/`appimagetool`,
-neither of which is installed here.
+**AppImage: built and verified - but not by `npx tauri build --bundles appimage` on this host.**
+`Tallow_Copy-x86_64.AppImage` (109,300,216 bytes, a static-pie ELF) was produced and checked. Its payload
+extracts to `AppRun`, `apprun-hooks`, `AppRun.wrapped`, `Tallow Copy.desktop`, `tallow-copy.png` /
+`Tallow Copy.png` and `usr/` holding the 13,359,393-byte binary and 175 deployed libraries; the desktop
+entry names Exec `tallow-copy`, StartupWMClass `tallow-copy` and the correct icon. Run on a test X display
+(`GDK_BACKEND=x11`, Xvfb `:99`) it renders the full console - title "Tallow Copy - Production Transfer
+Console", roughly 950x680, matching the window verified from the deb - with Mirror deletes and Full hash
+verify off by default. The capture was deleted after being read.
+
+Tauri's own invocation fails before that, and its message misleads: `failed to run linuxdeploy`.
+`linuxdeploy --version` runs fine here and libfuse2 is present, so this is neither FUSE nor a failure to
+start. The bundle aborts inside linuxdeploy, whose **bundled `strip` cannot read `.relr.dyn` sections**
+(RELR relative relocations, which modern system libraries use): `Strip call failed: ... unknown type
+[0x13] section '.relr.dyn'` for each library it stages. Tauri pins a linuxdeploy built 2024-07-26; the
+current build (369, 2026-10-01) handles them, so bundling succeeds when that linuxdeploy is invoked
+directly, with the plugin directory pointed at Tauri's downloads:
+
+    LINUXDEPLOY_PLUGIN_DIR=~/.cache/tauri linuxdeploy --appdir "Tallow Copy.AppDir" --plugin gtk --output appimage
+
+`APPIMAGE_EXTRACT_AND_RUN=1` does not help - the pinned tool is executed, not mounted - recorded here so
+the next person does not spend the attempt. Nothing was wrong with the application; the defect is in the
+pinned packaging tool.

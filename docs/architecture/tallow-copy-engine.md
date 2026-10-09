@@ -239,7 +239,8 @@ they are claimed for.
   assumptions in the app (the diagnostics path was made platform-correct on 2026-10-08), the macOS
   paths, and the Windows harnesses in the benchmark protocol. They compile; nothing here has ever run
   them. Their presence is not support.
-- **The app ships Linux bundles** (`deb`, `AppImage`). A Windows build would need an explicit
+- **The app ships Linux bundles** (`deb`, `AppImage`) - both built and verified (see the bundle
+  section of `tallow-copy-spec-audit-2026-10-08.md` for the packaging-tool caveat). A Windows build would need an explicit
   `--bundles msi`/`nsis` and is untested.
 
 So a Windows or macOS defect report is a report against an unsupported configuration, and the honest
