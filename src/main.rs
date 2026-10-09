@@ -2495,9 +2495,6 @@ fn real_main() -> anyhow::Result<()> {
             return Ok(());
         }
         Command::Copy { ref src, ref dst } => {
-            use rayon::prelude::*;
-            use std::sync::Mutex;
-            use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
             use tallow::interp::Value;
 
             // ── S3 URL routing ─────────────────────────────────────────────
@@ -2646,175 +2643,101 @@ fn real_main() -> anyhow::Result<()> {
             let src_path = std::path::PathBuf::from(src);
             let dst_path = std::path::PathBuf::from(dst);
             let src_meta = std::fs::metadata(&src_path);
-            let dst_is_dir = std::fs::metadata(&dst_path)
-                .map(|m| m.is_dir())
-                .unwrap_or(false);
-
             // If source is a directory, or destination is a directory → parallel delta sync
             let src_is_dir = src_meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
-            if src_is_dir || (dst_is_dir && src_is_dir) {
-                eprintln!(
-                    "Directory detected — using parallel fast-path sync (mtime+size comparison)"
-                );
-                let start = std::time::Instant::now();
-                let src_path = std::path::PathBuf::from(src.as_str());
-                let dst_path = std::path::PathBuf::from(dst.as_str());
+            if src_is_dir {
+                // Directory copy → the engine's plan/execute, the same implementation the desktop
+                // app and the .tl surface drive. This branch used to walk the tree, apply its own
+                // size+mtime comparison and copy file by file: a third copy of the skip rule, with
+                // no verification, no phase timings and none of the engine's kernel fast paths.
+                eprintln!("Directory detected — planning through the copy engine");
 
-                struct FileInfo {
-                    rel: std::path::PathBuf,
-                    size: u64,
-                    mtime: u64,
-                }
+                let mut job = tallow_copy_engine::CopyJob::copy(&src_path, &dst_path);
+                // Every policy is set EXPLICITLY to what this command already did, so this change
+                // swaps the engine, not the contract:
+                //   skip     = mtime+size    the comparison the old output named
+                //   metadata = timestamps    the old copy preserved mtimes exactly (verified:
+                //                            nanosecond-identical), and the skip rule depends on
+                //                            it - DataOnly would break re-run skipping
+                //   errors   = best effort   the old loop warned and kept going
+                //   verify   = none          this command has never verified
+                job.skip = tallow_copy_engine::SkipPolicy::SizeMtime;
+                job.metadata = tallow_copy_engine::MetadataPolicy::Timestamps;
+                job.error_policy = tallow_copy_engine::ErrorPolicy::BestEffort;
+                // 0 = derive the stream count from the measured path class, instead of a fixed pool.
+                job.threads = 0;
 
-                fn walk_copy_parallel(
-                    base: &std::path::Path,
-                    dir: &std::path::Path,
-                    out: &Mutex<Vec<FileInfo>>,
-                ) {
-                    use rayon::prelude::*;
-                    let top: Vec<std::fs::DirEntry> = match std::fs::read_dir(dir) {
-                        Ok(rd) => rd.filter_map(|e| e.ok()).collect(),
-                        Err(_) => return,
-                    };
-                    top.par_iter().for_each(|entry| {
-                        let path = entry.path();
-                        let meta = match entry.metadata() {
-                            Ok(m) => m,
-                            Err(_) => return,
-                        };
-                        if meta.is_symlink() {
-                            return;
-                        }
-                        if meta.is_dir() {
-                            walk_copy_subtree(base, &path, out);
-                        } else if meta.is_file() {
-                            let rel = path.strip_prefix(base).unwrap_or(&path).to_path_buf();
-                            let mtime = meta
-                                .modified()
-                                .ok()
-                                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                                .map(|d| d.as_nanos() as u64)
-                                .unwrap_or(0);
-                            out.lock().unwrap().push(FileInfo {
-                                rel,
-                                size: meta.len(),
-                                mtime,
-                            });
-                        }
-                    });
-                }
-
-                fn walk_copy_subtree(
-                    base: &std::path::Path,
-                    dir: &std::path::Path,
-                    out: &Mutex<Vec<FileInfo>>,
-                ) {
-                    let entries = match std::fs::read_dir(dir) {
-                        Ok(e) => e,
-                        Err(_) => return,
-                    };
-                    for entry in entries.filter_map(|e| e.ok()) {
-                        let path = entry.path();
-                        let meta = match entry.metadata() {
-                            Ok(m) => m,
-                            Err(_) => continue,
-                        };
-                        if meta.is_symlink() {
-                            continue;
-                        }
-                        if meta.is_dir() {
-                            walk_copy_subtree(base, &path, out);
-                        } else if meta.is_file() {
-                            let rel = path.strip_prefix(base).unwrap_or(&path).to_path_buf();
-                            let mtime = meta
-                                .modified()
-                                .ok()
-                                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                                .map(|d| d.as_nanos() as u64)
-                                .unwrap_or(0);
-                            out.lock().unwrap().push(FileInfo {
-                                rel,
-                                size: meta.len(),
-                                mtime,
-                            });
-                        }
+                let plan = match tallow_copy_engine::plan(job) {
+                    Ok(plan) => plan,
+                    Err(err) => {
+                        eprintln!("error: {err}");
+                        std::process::exit(exit_codes::IO_ERROR);
                     }
-                }
-
-                eprint!("Scanning... ");
-                let files_mutex: Mutex<Vec<FileInfo>> = Mutex::new(Vec::new());
-                walk_copy_parallel(&src_path, &src_path, &files_mutex);
-                let files: Vec<FileInfo> = files_mutex.into_inner().unwrap();
-                let total = files.len();
+                };
+                let total = plan
+                    .actions
+                    .iter()
+                    .filter(|action| action.kind == tallow_copy_engine::CopyActionKind::Copy)
+                    .count();
                 eprintln!("{total} files");
 
-                // Batch mkdir
-                {
-                    let mut dirs_needed: std::collections::HashSet<std::path::PathBuf> =
-                        std::collections::HashSet::new();
-                    for fi in &files {
-                        if let Some(p) = dst_path.join(&fi.rel).parent() {
-                            dirs_needed.insert(p.to_path_buf());
-                        }
-                    }
-                    for d in &dirs_needed {
-                        let _ = std::fs::create_dir_all(d);
-                    }
+                let start = std::time::Instant::now();
+                // With nothing to copy the engine still emits completion events, and a progress
+                // bar counting those reads as a fake 1/1 - so say plainly what happened instead.
+                let nothing_to_do = total == 0;
+                if nothing_to_do {
+                    eprintln!("  nothing to copy — the destination is already up to date");
                 }
-
-                let at_copied = AtomicUsize::new(0);
-                let at_skipped = AtomicUsize::new(0);
-                let at_bytes = AtomicU64::new(0);
-                let at_checked = AtomicUsize::new(0);
-                let copy_start = std::time::Instant::now();
-
-                files.par_iter().for_each(|fi| {
-                    let sf = src_path.join(&fi.rel);
-                    let df = dst_path.join(&fi.rel);
-                    let needs_copy = match std::fs::metadata(&df) {
-                        Ok(dm) => {
-                            let dst_mt = dm.modified().ok()
-                                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                                .map(|d| d.as_nanos() as u64).unwrap_or(0);
-                            dm.len() != fi.size || dst_mt != fi.mtime
-                        }
-                        Err(_) => true,
-                    };
-                    if needs_copy {
-                        if let Some(p) = df.parent() { let _ = std::fs::create_dir_all(p); }
-                        match tallow::stdlib::transfer::copy_file_with_fallback(&sf, &df) {
-                            Ok(n) => { at_copied.fetch_add(1, Ordering::Relaxed); at_bytes.fetch_add(n, Ordering::Relaxed); }
-                            Err(e) => { if at_copied.load(Ordering::Relaxed) < 5 { eprintln!("  WARN: {}: {}", fi.rel.display(), e); } }
-                        }
-                    } else { at_skipped.fetch_add(1, Ordering::Relaxed); }
-
-                    let checked = at_checked.fetch_add(1, Ordering::Relaxed) + 1;
-                    if total > 0 && (checked % 100 == 0 || checked == total) {
-                        let cop = at_copied.load(Ordering::Relaxed);
-                        let skp = at_skipped.load(Ordering::Relaxed);
-                        let pct = (checked as f64 / total as f64 * 100.0) as usize;
+                let report = tallow_copy_engine::execute_with_progress(&plan, |event| {
+                    if nothing_to_do {
+                        return;
+                    }
+                    let done = event.files_done;
+                    let all = event.files_total.max(1);
+                    if done % 100 == 0 || done == all {
+                        let pct = (done as f64 / all as f64 * 100.0) as usize;
                         let filled = pct * 30 / 100;
                         let bar: String = "█".repeat(filled) + &"░".repeat(30 - filled);
-                        let elapsed = copy_start.elapsed().as_secs_f64();
-                        let rate = if elapsed > 0.0 { checked as f64 / elapsed } else { 0.0 };
-                        let eta = if checked > 0 { elapsed / checked as f64 * (total - checked) as f64 } else { 0.0 };
-                        eprint!("\r  [{bar}] {pct:3}% | {checked}/{total} | {cop} copied, {skp} skipped | {rate:.0} files/s | ETA {eta:.0}s  ");
+                        let elapsed = start.elapsed().as_secs_f64();
+                        let rate = if elapsed > 0.0 { done as f64 / elapsed } else { 0.0 };
+                        let moved = event.aggregate_bytes_done as f64 / 1_048_576.0;
+                        eprint!(
+                            "\r  [{bar}] {pct:3}% | {done}/{all} | {moved:.1} MB | {rate:.0} files/s  "
+                        );
                     }
                 });
 
-                let elapsed = start.elapsed().as_secs_f64();
-                let final_copied = at_copied.load(Ordering::Relaxed);
-                let final_skipped = at_skipped.load(Ordering::Relaxed);
-                let final_bytes = at_bytes.load(Ordering::Relaxed);
-                let mb = final_bytes as f64 / 1_048_576.0;
-                eprintln!(
-                    "\r  [{}] 100% | DONE                                                      ",
-                    "█".repeat(30)
-                );
+                let elapsed = report.timings.total_ms() as f64 / 1000.0;
+                let mb = report.bytes_copied as f64 / 1_048_576.0;
+                if !nothing_to_do {
+                    eprintln!(
+                        "\r  [{}] 100% | DONE                                                      ",
+                        "█".repeat(30)
+                    );
+                }
                 eprintln!(
                     "  Copied: {} files ({:.1} MB) | Skipped: {} | Time: {:.1}s",
-                    final_copied, mb, final_skipped, elapsed
+                    report.copied_files, mb, report.skipped_files, elapsed
                 );
+                eprintln!(
+                    "  phases: plan {}ms | copy {}ms (verify {}ms inside) | workers {}",
+                    report.timings.plan_ms,
+                    report.timings.copy_ms,
+                    report.timings.verify_ms,
+                    report.worker_threads_used
+                );
+                if !report.errors.is_empty() {
+                    // The old loop printed up to five warnings and still exited 0. A copy that
+                    // failed is not a success: report them and exit non-zero.
+                    let shown = report.errors.len().min(10);
+                    for err in report.errors.iter().take(shown) {
+                        eprintln!("  ERROR: {err}");
+                    }
+                    if report.errors.len() > shown {
+                        eprintln!("  ... and {} more", report.errors.len() - shown);
+                    }
+                    std::process::exit(exit_codes::IO_ERROR);
+                }
             } else {
                 // Single file copy (original behavior)
                 let result = tallow::stdlib::transfer::dispatch(

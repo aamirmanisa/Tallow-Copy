@@ -245,6 +245,23 @@ with the rebuilt one - identical on all four lines. The empty file's digest is t
 empty-input vector, so the hasher is externally confirmed rather than self-referential. Still
 outstanding below.
 
+**`tallow copy` now runs the engine's plan/execute (2026-10-08).** The local directory branch used
+to carry its own tree walk, its own `len != size || mtime != mtime` comparison (a third copy of
+`SkipPolicy::SizeMtime`) and its own per-file copy loop. It now builds a `CopyJob`, plans, and
+executes - so the CLI gains the engine's policies, phase timings, kernel fast paths and the
+path-class stream count, and one fewer implementation of walking and skipping exists.
+
+Every policy is pinned to what the command already did, verified against a before/after run rather
+than assumed: `skip = SizeMtime` (the comparison its output named), `metadata = Timestamps`,
+`error_policy = BestEffort`, `verify = None`. The metadata choice came from the BASELINE, not from
+reading the code: the old copy preserved mtimes nanosecond-exactly (run 2 skipped all 3 files), and
+the engine's `CopyJob::copy` default is `DataOnly` - adopting the default would have silently
+broken re-run skipping.
+
+Two behaviour changes, both intentional and both flagged: the engine creates empty directories the
+old walk skipped (`diff -r` is now clean), and a failed copy reports its errors and exits non-zero
+(previously `WARN` plus exit 0).
+
 **The rest of stage 3 is scoped, not started.**
 Doing this needs three things the engine does not have, and the order matters because reversing it
 regresses `delta-sync`:
