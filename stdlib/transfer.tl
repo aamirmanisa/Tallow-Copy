@@ -98,6 +98,20 @@ fn Transfer.verify_transfer(source: String, target: String, verify: String = "si
 }
 
 /// Create a transfer manifest (JSON) for verification
+/// Record a tree in the transfer manifest format at `out`, returning how many entries were written.
+/// The format belongs to the engine, so a manifest written from a script is the one `tallow
+/// manifest-verify`, the app's manifest verification and the CLI all read.
+fn Transfer.manifest_create(root: String, out: String) -> i64 {
+    // native: manifest entries written
+}
+
+/// Check a tree against a manifest, read-only, returning a JSON report with `checked`, `clean`,
+/// `missing`, `changed` and `extra`. `extra` is reported and never acted on: a manifest records what
+/// was sent and is not an authority to delete anything.
+fn Transfer.manifest_check(root: String, manifest: String) -> String {
+    // native: JSON report of the tree against the manifest
+}
+
 fn Transfer.manifest(root_hash: String, size: i64, chunks: []ChunkInfo) -> String {
     // native: JSON manifest string
 }
