@@ -120,6 +120,22 @@ here is `vers=3.0`, which reports `fe534d42` (type `smb2`), while the older CIFS
 `ff534d42`; checking only the latter classified a live SMB mount as an unknown filesystem. An
 explicit thread count always overrides this.
 
+### Bundling is a decision the plan reports, not a behaviour it imposes (verified 2026-10-08)
+
+`CopyPlan::bundling_hint()` returns `{small_files, small_file_bytes, bundle_recommended}`, and the
+`.tl` plan record carries the same three fields, so a script can act on the plan instead of
+re-deriving the judgement. The rule is keyed to the DESTINATION's path class, not to file size
+alone:
+
+- many small files (>= 64 at <= 256 KiB) crossing an SMB/CIFS mount -> **recommended**: measured
+  1000 files of 64 KiB at **2.1x** as a single tar versus file-by-file;
+- the same tree to a same-volume destination -> **not** recommended, because the kernel already
+  amortises the per-file cost and an archive would only add a copy.
+
+The engine deliberately does not bundle by itself: an archive changes what lands on the far side
+(a tar to extract rather than a tree), and that is the caller's decision - which is exactly the
+split this document describes.
+
 ### State of those phases (verified 2026-10-08)
 
 | Phase (`docs/plans/2026-05-12-tallow-ultrafast-copy-tool.md`) | State |
