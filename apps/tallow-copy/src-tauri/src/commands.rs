@@ -261,6 +261,8 @@ mod tests {
             thread_count: 4,
             buffer_size_bytes: 1_048_576,
             delete_policy: DeletePolicy::Review,
+            resume: false,
+            stop_on_error: false,
         }
     }
 

@@ -86,6 +86,10 @@ export interface JobRequest {
   threadCount: number;
   bufferSizeBytes: number;
   deletePolicy: DeletePolicy;
+  /** Continue interrupted files from their partial siblings. Copy mode only. */
+  resume: boolean;
+  /** Stop the whole transfer at the first error instead of recording it and continuing. */
+  stopOnError: boolean;
 }
 
 export interface PlannedOperation {
@@ -121,6 +125,10 @@ export interface RiskSummary {
 export interface JobPlan {
   planId: string;
   request: JobRequest;
+  /** The worker count the engine will actually use, after derivation (0 in the request means derive). */
+  effectiveThreads: number;
+  /** Where bundling small files would be faster than copying them one by one. */
+  bundlingHint?: string | null;
   operations: PlannedOperation[];
   totals: PlanTotals;
   riskSummary: RiskSummary;

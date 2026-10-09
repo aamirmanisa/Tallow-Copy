@@ -52,14 +52,23 @@ impl JobStore {
         request: JobRequest,
         operations: Vec<crate::jobs::types::PlannedOperation>,
         totals: PlanTotals,
-        risk_summary: RiskSummary,
+        mut risk_summary: RiskSummary,
     ) -> Result<JobPlan, CommandError> {
         self.validate_job_request(&request)?;
 
         let plan_id = self.next_plan_id()?;
+        let effective_threads = crate::jobs::engine::effective_thread_count(&request);
+        let hint = crate::jobs::engine::bundling_hint(&request);
+        // Surface the recommendation through the warnings the UI already renders, so it reaches the
+        // operator instead of staying inside the engine.
+        if let Some(text) = &hint {
+            risk_summary.warnings.push(text.clone());
+        }
         let plan = JobPlan {
             plan_id: plan_id.clone(),
             request,
+            effective_threads,
+            bundling_hint: hint,
             operations,
             totals,
             risk_summary,

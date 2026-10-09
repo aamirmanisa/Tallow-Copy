@@ -69,6 +69,8 @@ export interface JobOptions {
   deletePolicy: DeletePolicy;
   includeHidden: boolean;
   followSymlinks: boolean;
+  resume: boolean;
+  stopOnError: boolean;
 }
 
 export interface JobStoreState {
@@ -102,11 +104,16 @@ const defaultOptions: JobOptions = {
   verifyMode: "size",
   metadataMode: "timestamps",
   backendMode: "auto",
-  threadCount: 16,
+  // 0 means derive from the source tree and path class. The engine is measured to need different counts
+  // at the two ends (small-file trees want more, large files and CIFS want fewer), so the default is a
+  // derivation rather than a constant.
+  threadCount: 0,
   bufferSizeBytes: 33_554_432,
   deletePolicy: "never",
   includeHidden: false,
   followSymlinks: false,
+  resume: false,
+  stopOnError: false,
 };
 
 const initialState: JobStoreState = {
@@ -152,6 +159,8 @@ export function jobRequestFromState(state: JobStoreState): JobRequest {
     threadCount: state.options.threadCount,
     bufferSizeBytes: state.options.bufferSizeBytes,
     deletePolicy: state.options.deletePolicy,
+    resume: state.options.resume,
+    stopOnError: state.options.stopOnError,
   };
 }
 
@@ -415,6 +424,8 @@ class JobStore {
           threadCount: request.threadCount,
           bufferSizeBytes: request.bufferSizeBytes,
           deletePolicy: request.deletePolicy,
+          resume: this.state.options.resume,
+          stopOnError: this.state.options.stopOnError,
           includeHidden: request.filters.includeHidden,
           followSymlinks: request.filters.followSymlinks,
         },

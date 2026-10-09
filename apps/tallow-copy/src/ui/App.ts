@@ -100,6 +100,8 @@ const toolbarModes: Array<{ id: TransferMode; label: string }> = [
 const settings: Setting[] = [
   { id: "hash", label: "Full hash verify", kind: "switch", enabled: true },
   { id: "deletes", label: "Mirror deletes", kind: "switch", enabled: false },
+  { id: "resume", label: "Resume partial files", kind: "switch", enabled: false },
+  { id: "stopOnError", label: "Stop on error", kind: "switch", enabled: false },
   {
     id: "buffer",
     label: "Buffer",
@@ -107,7 +109,7 @@ const settings: Setting[] = [
     value: "32 MB",
     options: ["8 MB", "32 MB", "128 MB"],
   },
-  { id: "threads", label: "Threads", kind: "select", value: "16", options: ["8", "16", "32"] },
+  { id: "threads", label: "Threads", kind: "select", value: "auto", options: ["auto", "8", "16", "32"] },
   { id: "backend", label: "Backend", kind: "select", value: "Auto", options: ["Auto", "Thread Pool"] },
   {
     id: "metadata",
@@ -589,7 +591,11 @@ function renderToolbar(state: JobStoreState): string {
           .join("")}
       </div>
       <div class="engine-chip">${escapeHtml(state.options.backendMode.toUpperCase())} &middot; ${
-        state.options.threadCount
+        state.options.threadCount === 0
+          ? state.currentPlan?.effectiveThreads === undefined
+            ? "auto"
+            : `auto \u2192 ${state.currentPlan.effectiveThreads}`
+          : state.options.threadCount
       } workers</div>
     </div>
   `;
@@ -835,6 +841,12 @@ function settingValue(setting: Setting, state: JobStoreState): string | boolean 
   if (setting.id === "hash") {
     return state.options.verifyMode === "full_hash";
   }
+  if (setting.id === "resume") {
+    return state.options.resume;
+  }
+  if (setting.id === "stopOnError") {
+    return state.options.stopOnError;
+  }
   if (setting.id === "deletes") {
     return state.options.deletePolicy !== "never";
   }
@@ -842,6 +854,10 @@ function settingValue(setting: Setting, state: JobStoreState): string | boolean 
     return String(state.options.bufferSizeBytes);
   }
   if (setting.id === "threads") {
+    if (state.options.threadCount === 0) {
+      const resolved = state.currentPlan?.effectiveThreads;
+      return resolved === undefined ? "Auto" : `Auto (${resolved} workers)`;
+    }
     return String(state.options.threadCount);
   }
   if (setting.id === "backend") {
@@ -1273,7 +1289,11 @@ function handleSettingChange(id: string, value: string | boolean): void {
   } else if (id === "buffer") {
     jobStore.setOption("bufferSizeBytes", Number(value));
   } else if (id === "threads") {
-    jobStore.setOption("threadCount", Number(value));
+    jobStore.setOption("threadCount", value === "auto" ? 0 : Number(value));
+  } else if (id === "resume") {
+    jobStore.setOption("resume", Boolean(value));
+  } else if (id === "stopOnError") {
+    jobStore.setOption("stopOnError", Boolean(value));
   } else if (id === "backend") {
     jobStore.setOption("backendMode", value as BackendMode);
   } else if (id === "metadata") {
