@@ -420,3 +420,15 @@ That is why the comparison is quoted as the range 4.2-5.8x rather than a single 
 (`src/runtime/io_uring_runtime.rs`, feature `io-uring-backend`) is not reusable by the engine in any
 case: the engine crate is standalone and publishable, so it must not depend on the `tallow` crate;
 io_uring there would mean a new optional dependency in the engine itself.
+
+## Derived worker count now follows the tree (2026-10-08)
+
+The io_uring sweep above produced this as a side finding: many-small-file copies scale with
+concurrency (440 -> 801 -> 868 MiB/s at 1 / 4 / 8 threads) while the auto thread derivation knew
+only the path class, and returned 1 for a local volume. `threads = 0` is now resolved by `plan`
+through `recommended_threads_for_plan` (baseline, raised to `SMALL_FILE_THREADS` = 4, capped by the
+machine, when the plan found >= 64 small files on a local volume), so the plan carries the count
+that will be used and every caller - CLI, `.tl` binding, app - reports the same number. Large-file
+plans and explicit counts are untouched. Verified end to end: `workers 4` on 80 x 4 KiB files,
+`workers 1` on a single 8 MiB file, and the `.tl` binding test reads the derived value back.
+
