@@ -520,8 +520,10 @@ enum Command {
         /// Mirror mode: delete target files not present in source
         #[arg(long)]
         mirror: bool,
-        /// Number of parallel threads (default: 8; 0 = derive it from the measured path class)
-        #[arg(long, short = 'j', default_value = "8")]
+        /// Number of parallel threads (default: 0 = derive it from the path class and the source
+        /// tree: one for a local volume of large files or over CIFS, two over the WAN, four for a
+        /// local tree of many small files)
+        #[arg(long, short = 'j', default_value = "0")]
         threads: usize,
         /// Exclude file patterns (e.g., *.log *.tmp)
         #[arg(long = "exclude", short = 'x')]
@@ -2984,8 +2986,11 @@ fn real_main() -> anyhow::Result<()> {
             // The default stays 8 because changing it would silently alter existing callers'
             // behaviour; this makes the measured answer available without deciding for them.
             let threads = if _threads == 0 {
-                let derived = tallow_copy_engine::recommended_threads(source, target);
-                eprintln!("  (threads derived from the path class: {derived})");
+                let derived = tallow_copy_engine::recommended_threads_for_tree_path(source, target);
+                let small = tallow_copy_engine::probe_small_files(source);
+                eprintln!(
+                    "  (threads derived: {derived} - path class plus {small} small file(s) in the source tree)"
+                );
                 derived
             } else {
                 _threads
