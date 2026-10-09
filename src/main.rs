@@ -4559,10 +4559,41 @@ fn real_main() -> anyhow::Result<()> {
 
                 let at_deleted = AtomicUsize::new(0);
                 let at_del_errs = AtomicUsize::new(0);
+                let at_excluded = AtomicUsize::new(0);
+
+                // An entry can be missing from `src_rel_set` for a reason other than "the source does
+                // not have it": exclusions and the sync bookkeeping filter it OUT of the scan. Mirror
+                // deletes target entries the SOURCE does not have, so those must be kept - otherwise
+                // `--exclude '*.log' --mirror` deletes every log file on the target, which is both
+                // destructive and a contradiction of what the command documents.
+                fn keeps_target_entry(
+                    rel: &std::path::Path,
+                    exclude_patterns: &[String],
+                    exclude_dirs: &[String],
+                ) -> bool {
+                    let name = rel.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                    if is_sync_bookkeeping(name) {
+                        return true;
+                    }
+                    if exclude_patterns.iter().any(|pattern| glob_match(pattern, name)) {
+                        return true;
+                    }
+                    rel.components().any(|component| {
+                        component
+                            .as_os_str()
+                            .to_str()
+                            .map(|part| exclude_dirs.iter().any(|dir| dir == part))
+                            .unwrap_or(false)
+                    })
+                }
 
                 thread_pool.install(|| {
                     target_rels.par_iter().for_each(|rel| {
                         if !src_rel_set.contains(rel) {
+                            if keeps_target_entry(rel, exclude_patterns, exclude_dirs) {
+                                at_excluded.fetch_add(1, Ordering::Relaxed);
+                                return;
+                            }
                             let full = dst_path.join(rel);
                             if dry_run {
                                 at_deleted.fetch_add(1, Ordering::Relaxed);
@@ -4582,23 +4613,32 @@ fn real_main() -> anyhow::Result<()> {
 
                 let deleted = at_deleted.load(Ordering::Relaxed);
                 let del_errors = at_del_errs.load(Ordering::Relaxed);
+                let excluded_kept = at_excluded.load(Ordering::Relaxed);
 
                 // Clean empty directories on target (sequential — fast, structural cleanup)
                 if !dry_run && deleted > 0 {
-                    fn remove_empty_dirs(dir: &std::path::Path) {
+                    fn remove_empty_dirs(dir: &std::path::Path, exclude_dirs: &[String]) {
                         let entries = match std::fs::read_dir(dir) {
                             Ok(e) => e,
                             Err(_) => return,
                         };
                         for entry in entries.filter_map(|e| e.ok()) {
                             let path = entry.path();
-                            if path.is_dir() {
-                                remove_empty_dirs(&path);
+                            if !path.is_dir() {
+                                continue;
+                            }
+                            remove_empty_dirs(&path, exclude_dirs);
+                            let excluded = path
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .map(|name| exclude_dirs.iter().any(|dir| dir == name))
+                                .unwrap_or(false);
+                            if !excluded {
                                 let _ = std::fs::remove_dir(&path);
                             }
                         }
                     }
-                    remove_empty_dirs(&dst_path);
+                    remove_empty_dirs(&dst_path, exclude_dirs);
                 }
 
                 eprintln!(
@@ -4610,6 +4650,12 @@ fn real_main() -> anyhow::Result<()> {
                         String::new()
                     }
                 );
+                if excluded_kept > 0 {
+                    eprintln!(
+                        "  Kept: {excluded_kept} excluded entr{} (in the source, filtered out of the scan)",
+                        if excluded_kept == 1 { "y" } else { "ies" }
+                    );
+                }
                 if dry_run && deleted > 0 {
                     eprintln!("  (dry run -- no files were actually deleted)");
                 }
