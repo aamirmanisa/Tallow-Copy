@@ -567,6 +567,9 @@ pub struct CopyJob {
     pub threads: usize,
     pub buffer_size_bytes: usize,
     pub dry_run: bool,
+    /// The manifest a `VerifyPolicy::Manifest` job is checked against. Required for that policy: without
+    /// it the policy would verify nothing, which is the same as not verifying at all.
+    pub manifest: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1047,6 +1050,7 @@ impl CopyJob {
             threads: 1,
             buffer_size_bytes: DEFAULT_BUFFER_SIZE_BYTES,
             dry_run: false,
+            manifest: None,
         }
     }
 }
@@ -1095,11 +1099,24 @@ fn validate_policies(job: &CopyJob) -> Result<(), CopyError> {
     }
 
     if matches!(job.verify, VerifyPolicy::Manifest) {
-        return Err(unsupported(
-            Some(job.source.clone()),
-            "verify policy Manifest is not implemented in this build; select FullHash, \
-             SampledHash or Size",
-        ));
+        let Some(manifest) = job.manifest.as_ref() else {
+            return Err(unsupported(
+                Some(job.source.clone()),
+                "verify policy Manifest needs a manifest to check the result against; give one, or \
+                 select FullHash, SampledHash or Size",
+            ));
+        };
+        // Read and parse it up front: a manifest that cannot be read or understood is refused before
+        // the transfer rather than discovered after it, and the failure is then about the manifest
+        // instead of about the data that was copied perfectly well.
+        let text = fs::read_to_string(manifest).map_err(|err| {
+            manifest_error(
+                Some(manifest.clone()),
+                format!("cannot read manifest: {err}"),
+                CopyErrorCategory::Io,
+            )
+        })?;
+        parse_manifest(&text)?;
     }
 
     Ok(())
@@ -1290,7 +1307,25 @@ where
     execute_with_control(plan, &CopyControl::new(), progress)
 }
 
+/// Run a plan, then apply the checks that belong to the finished result rather than to any one file.
+///
+/// The wrapper exists so every route out of a transfer - serial, parallel, or an early return -
+/// gets the same treatment; honouring the manifest policy on some paths only would be worse than not
+/// offering it.
 pub fn execute_with_control<F>(
+    plan: &CopyPlan,
+    control: &CopyControl,
+    progress: F,
+) -> CopyReport
+where
+    F: FnMut(CopyProgressEvent),
+{
+    let mut report = execute_with_control_inner(plan, control, progress);
+    apply_manifest_verification(plan, control, &mut report);
+    report
+}
+
+fn execute_with_control_inner<F>(
     plan: &CopyPlan,
     control: &CopyControl,
     mut progress: F,
@@ -2746,6 +2781,56 @@ const VERIFY_SAMPLE_WINDOW_COUNT: u64 = 3;
 
 /// Applies a verification outcome to the report: a match counts as a verified file, and
 /// anything else is an error. A mismatch never "un-copies" the file.
+/// Check a finished transfer against the manifest it was told to verify against.
+///
+/// After the transfer rather than per file, because a manifest names everything that was sent -
+/// including files the copy skipped as already in sync, which a per-file check never sees. `extra`
+/// entries are reported by `verify_manifest` and are deliberately not errors: a manifest records what
+/// was sent and is not an authority to delete anything.
+fn apply_manifest_verification(plan: &CopyPlan, control: &CopyControl, report: &mut CopyReport) {
+    if !matches!(plan.job.verify, VerifyPolicy::Manifest) {
+        return;
+    }
+    if plan.job.dry_run {
+        // A dry run writes nothing, so every manifest entry would be reported missing - a report about
+        // the run that did not happen rather than about the data.
+        return;
+    }
+    let Some(manifest) = plan.job.manifest.as_ref() else {
+        // `plan` refuses this combination, so reaching here means a plan built by hand. Say so rather
+        // than reporting a verification that never happened.
+        report.errors.push(manifest_error(
+            Some(plan.job.destination.clone()),
+            "manifest verification was requested but no manifest was given; nothing was checked"
+                .to_string(),
+            CopyErrorCategory::InvalidInput,
+        ));
+        return;
+    };
+    if control.is_cancelled() {
+        // A cancelled transfer has nothing worth checking, and calling every un-copied file a mismatch
+        // would blame the data for stopping early.
+        return;
+    }
+    match verify_manifest(&plan.job.destination, manifest) {
+        Ok(check) => {
+            report.verified_files += check.checked as u64;
+            for path in check.missing.iter().chain(check.changed.iter()) {
+                report.errors.push(CopyError {
+                    category: CopyErrorCategory::VerifyMismatch,
+                    path: Some(PathBuf::from(path)),
+                    message: format!(
+                        "manifest verification failed: {path} does not match the manifest"
+                    ),
+                    retryable: true,
+                    recommended_action: "re-transfer the file".to_string(),
+                });
+            }
+        }
+        Err(error) => report.errors.push(error),
+    }
+}
+
 fn apply_verify_result(result: Result<(), CopyError>, report: &mut CopyReport) {
     match result {
         Ok(()) => report.verified_files += 1,
@@ -2798,16 +2883,11 @@ fn verify_after_copy_inner(
         VerifyPolicy::SampledHash => {
             apply_verify_result(verify_sampled_hash(source, destination), report);
         }
-        // Unreachable through plan()/execute(), which refuse Manifest up front; kept so a
-        // future caller reaching verification directly still cannot get a silent downgrade.
-        VerifyPolicy::Manifest => apply_verify_result(
-            Err(unsupported(
-                Some(destination.to_path_buf()),
-                "verify policy Manifest is not implemented in this build (it would silently be a \
-                 full hash); select FullHash, SampledHash or Size",
-            )),
-            report,
-        ),
+        // Nothing per file: a manifest names what was sent - including files this copy skipped as
+        // already in sync, which a per-file check would never look at - so the check is one pass over
+        // the result, in `apply_manifest_verification`. Doing nothing here is not a silent downgrade:
+        // that pass always runs for this policy.
+        VerifyPolicy::Manifest => {}
     }
 }
 
@@ -3506,6 +3586,76 @@ pub fn audit_trees(
         }
     }
     Ok(audit)
+}
+
+#[cfg(test)]
+mod manifest_policy_tests {
+    use super::*;
+    use tempfile::tempdir;
+    use std::fs;
+
+    #[test]
+    fn manifest_verification_checks_a_finished_transfer_against_the_manifest() {
+        let source = tempdir().expect("source");
+        let target = tempdir().expect("target");
+        fs::write(source.path().join("a.txt"), "alpha").unwrap();
+        fs::write(source.path().join("b.txt"), "beta").unwrap();
+        let manifest = source.path().join("manifest.tsv");
+        let entries = create_manifest(source.path(), &manifest).expect("create manifest");
+        assert_eq!(entries, 2);
+
+        let mut job = CopyJob::copy(source.path(), target.path());
+        job.verify = VerifyPolicy::Manifest;
+        job.manifest = Some(manifest.clone());
+        let planned = plan(job).expect("a manifest job plans");
+        // Pin the two preconditions, so a failure below is about the check and not about the job.
+        assert_eq!(planned.job.verify, VerifyPolicy::Manifest);
+        assert!(planned.job.manifest.is_some(), "the manifest must survive planning");
+        // Isolate the wiring from the verification: does the check itself find the two files?
+        let direct = verify_manifest(target.path(), planned.job.manifest.as_ref().unwrap())
+            .expect("direct verify");
+        assert_eq!(direct.checked, 2, "the manifest names both copied files");
+        let report = execute(&planned);
+        assert!(
+            report.errors.is_empty(),
+            "a faithful copy must verify: {:?}",
+            report.errors
+        );
+        assert_eq!(report.verified_files, 2, "the manifest pass checked both files");
+    }
+
+    #[test]
+    fn manifest_verification_names_a_file_that_does_not_match() {
+        let source = tempdir().expect("source");
+        let target = tempdir().expect("target");
+        fs::write(source.path().join("a.txt"), "alpha").unwrap();
+        // A manifest that disagrees with the file about to be sent: the check must catch it rather than
+        // trusting the copy to be honest.
+        let manifest = source.path().join("manifest.tsv");
+        fs::write(
+            &manifest,
+            "# nixe manifest v1\na.txt\t5\taaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        )
+        .unwrap();
+
+        let mut job = CopyJob::copy(source.path(), target.path());
+        job.verify = VerifyPolicy::Manifest;
+        job.manifest = Some(manifest);
+        let report = execute(&plan(job).expect("plan"));
+        assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
+        assert_eq!(report.errors[0].category, CopyErrorCategory::VerifyMismatch);
+    }
+
+    #[test]
+    fn a_manifest_job_without_a_manifest_is_refused_before_it_starts() {
+        let source = tempdir().expect("source");
+        let target = tempdir().expect("target");
+        fs::write(source.path().join("a.txt"), "alpha").unwrap();
+        let mut job = CopyJob::copy(source.path(), target.path());
+        job.verify = VerifyPolicy::Manifest;
+        let error = plan(job).expect_err("a manifest policy without a manifest verifies nothing");
+        assert_eq!(error.category, CopyErrorCategory::Unsupported);
+    }
 }
 
 #[cfg(test)]
