@@ -8,19 +8,17 @@ use crate::interp::Value;
 /// Result type for all stdlib dispatch functions.
 pub type StdlibResult = Result<Value, String>;
 
-pub mod browser;
 pub mod algos;
+pub mod browser;
 pub mod compress;
 pub mod copy;
 pub mod crypto;
-#[cfg(feature = "stealth-http")]
-pub mod stealth_http;
 pub mod deals;
 pub mod docs;
 pub mod edgar;
 pub mod env;
-pub mod filter;
 pub mod filings;
+pub mod filter;
 pub mod forensics;
 pub mod fs;
 pub mod gama_api;
@@ -41,83 +39,89 @@ pub mod platform;
 pub mod process;
 pub mod rand;
 pub mod regex;
+#[cfg(feature = "stealth-http")]
+pub mod stealth_http;
 pub mod sync;
 pub mod time;
 pub mod transfer;
+// ── Native copy engine binding (audit item 6, 2026-10-08): lets a Tallow script plan a copy
+// job, inspect the plan, then execute it. A binding over `crates/tallow-copy-engine`, not a
+// second implementation. ──
+pub mod azure_app_proxy;
+pub mod azure_phish;
+pub mod azure_sql;
+pub mod beehiiv;
+pub mod copy_engine;
+pub mod cxense;
+pub mod escalation;
+pub mod ghost;
+pub mod jwt;
+pub mod legal;
+pub mod medium;
+pub mod oauth;
+pub mod secrets;
+pub mod sso;
+pub mod substack;
 pub mod transfer_net;
 pub mod url;
-pub mod beehiiv;
-pub mod medium;
-pub mod substack;
-pub mod cxense;
 pub mod wordpress;
-pub mod ghost;
-pub mod oauth;
-pub mod jwt;
-pub mod sso;
-pub mod legal;
-pub mod secrets;
-pub mod escalation;
-pub mod azure_app_proxy;
-pub mod azure_sql;
-pub mod azure_phish;
 // ── FIX12 stdlib triage: orphaned modules registered (2026-08-27) ──
+pub mod agent;
+pub mod agentic;
+pub mod captcha;
+pub mod cli;
+pub mod cloud;
+pub mod config;
+pub mod cookie_jar;
+pub mod csrf;
 pub mod csv;
 pub mod curves;
 pub mod decimal;
-pub mod finance;
-pub mod fred;
-pub mod ohlcv;
-pub mod options;
-pub mod technical;
-pub mod orders;
-pub mod portfolio2;
-pub mod positions;
-pub mod sentiment;
-pub mod timeseries;
-pub mod yahoo;
-pub mod markdown;
-pub mod agent;
-pub mod agentic;
-pub mod cli;
-pub mod config;
+pub mod detection;
 pub mod email;
-pub mod test;
-pub mod captcha;
-pub mod cookie_jar;
-pub mod csrf;
 pub mod extract;
-pub mod mime;
-pub mod otp;
+pub mod finance;
 pub mod fingerprint;
 pub mod frame;
+pub mod fred;
 pub mod graphql;
+pub mod iot;
+pub mod markdown;
+pub mod mime;
 pub mod ocr;
+pub mod ohlcv;
+pub mod options;
+pub mod orders;
+pub mod otel;
+pub mod otp;
+pub mod path_util;
 pub mod pdf;
+pub mod pec;
+pub mod portfolio2;
+pub mod positions;
 pub mod rate_limit;
 pub mod request_queue;
+pub mod safety;
 pub mod scenarios;
+pub mod sentiment;
 pub mod session;
+pub mod technical;
+pub mod test;
+pub mod timeseries;
 pub mod tls_profile;
 pub mod turnstile;
 pub mod warmup;
 pub mod ws;
-pub mod cloud;
-pub mod detection;
-pub mod iot;
-pub mod otel;
-pub mod pec;
-pub mod safety;
-pub mod path_util;
+pub mod yahoo;
 // ── FIX13 stdlib registration: last 3 honest-marked modules (2026-08-27) ──
-pub mod heston;
-pub mod spotify;
 pub mod db;
 pub mod db_support;
+pub mod heston;
+pub mod spotify;
 // ── Research modules (2026-09-04): recordlink, sourcegrade, geocode ──
+pub mod geocode;
 pub mod recordlink;
 pub mod sourcegrade;
-pub mod geocode;
 // ── Entity resolution / record linkage (roadmap #4, 2026-09-05) ──
 pub mod entity;
 // ── Provenance module (2026-09-05): collection-level provenance + grading ──
@@ -142,6 +146,9 @@ pub fn dispatch(module: &str, function: &str, args: Vec<Value>) -> Option<Stdlib
         "browser" => browser::dispatch(function, args),
         "compress" => compress::dispatch(function, args),
         "copy" => copy::dispatch(function, args),
+        // Native copy engine. Lowercase carries the common path (the interpreter normalises
+        // module names before its first lookup); exact case is the retry.
+        "copyengine" | "CopyEngine" => copy_engine::dispatch(function, args),
         "crypto" => crypto::dispatch(function, args),
         "deals" => deals::dispatch(function, args),
         "docs" => docs::dispatch(function, args),
@@ -307,7 +314,8 @@ pub fn dispatch(module: &str, function: &str, args: Vec<Value>) -> Option<Stdlib
 /// (FIX12 triage added 56 modules to the router but not to interp.rs's
 /// hardcoded lowercase-namespace list — this is the single source of truth).
 pub fn is_registered_module(module: &str) -> bool {
-    matches!(module,
+    matches!(
+        module,
         // Core + original modules
         "algos" | "browser" | "compress" | "copy" | "crypto" | "deals" | "docs" | "edgar"
         | "env" | "filter" | "filings" | "forensics" | "fs" | "gama_api" | "html" | "http"
@@ -345,7 +353,8 @@ pub fn is_registered_module(module: &str) -> bool {
         | "Manifest" | "TransferCode" | "Relay" | "MultiTransfer" | "TransferCompress"
         | "ParallelConfig" | "BandwidthConfig" | "WatchSession"
         // Jobs module (roadmap #3 stage 1, 2026-09-05)
-        | "jobs" | "Jobs")
+        | "jobs" | "Jobs"
+    )
 }
 
 /// Dispatch a method call on a stdlib object type.
@@ -363,7 +372,7 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
             "FileInfo" => fs::dispatch_method(object, method, args),
             "FilterFileInfo" | "FilterProfile" | "FilterResult" | "FilterPredicate" => {
                 filter::dispatch_method(object, method, args)
-            },
+            }
             "FsWatcher" => fs::dispatch_method(object, method, args),
             "HtmlDocument" => html::dispatch_method(object, method, args),
             "HtmlElement" => html::dispatch_method(object, method, args),
@@ -424,10 +433,11 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
             "ExcelWorkbook" | "ExcelSheet" | "WordDocument" | "DocElement" => {
                 docs::dispatch_method(object, method, args)
             }
-            "BrowserSurfaceManifest" | "BrowserSurfaceEntry" | "BrowserPipeTransportStatus"
-            | "BrowserFallbackBoundary" | "BrowserFallbackServiceStatus" => {
-                browser::dispatch_method(object, method, args)
-            }
+            "BrowserSurfaceManifest"
+            | "BrowserSurfaceEntry"
+            | "BrowserPipeTransportStatus"
+            | "BrowserFallbackBoundary"
+            | "BrowserFallbackServiceStatus" => browser::dispatch_method(object, method, args),
             "MeshNode" | "PeerInfo" => mesh::dispatch_method(object, method, args),
             "GrpcServer" => net::dispatch_method(object, method, args),
             "GrpcClient" => net::dispatch_method(object, method, args),
@@ -450,10 +460,8 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
             // SecretStore struct methods (set/get/delete/list/export)
             "SecretStore" => secrets::dispatch_method(object, method, args),
             // Phase 7 — Sync engine file sync structs
-            "SyncPair" | "SyncStatus" | "SyncFileEntry" | "MeshConfig"
-            | "Resolution" | "SyncHistoryEntry" => {
-                sync::dispatch_method(object, method, args)
-            }
+            "SyncPair" | "SyncStatus" | "SyncFileEntry" | "MeshConfig" | "Resolution"
+            | "SyncHistoryEntry" => sync::dispatch_method(object, method, args),
             // FIX12 stdlib triage: orphaned modules registered (2026-08-27)
             "Alert" | "Playbook" => agent::dispatch_method(object, method, args),
             "App" | "Command" | "Context" | "Flag" => cli::dispatch_method(object, method, args),

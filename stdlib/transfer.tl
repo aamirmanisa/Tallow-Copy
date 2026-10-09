@@ -110,6 +110,70 @@ fn FileCopy.copy_dir(src: String, dst: String) -> CopyStats {
 }
 
 // ══════════════════════════════════════════════════════════════════
+// CopyEngine — the native copy engine: plan, inspect, execute
+//
+// Unlike FileCopy above, these functions expose the engine's plan as data, so a script can
+// decide whether to execute it. Policy names are validated by the engine, not by the script.
+// ══════════════════════════════════════════════════════════════════
+
+struct CopyEngineAction {
+    kind: String,
+    source: String,
+    destination: String,
+    relative_path: String,
+    bytes: i64,
+    reason: String,
+}
+
+struct CopyEnginePlan {
+    source: String,
+    destination: String,
+    mode: String,
+    skip: String,
+    verify: String,
+    metadata: String,
+    links: String,
+    errors: String,
+    threads: i64,
+    dry_run: bool,
+    total_files: i64,
+    total_bytes: i64,
+    skipped_files: i64,
+    delete_files: i64,
+    plan_ms: i64,
+    actions: []CopyEngineAction,
+}
+
+struct CopyEngineReport {
+    copied_files: i64,
+    skipped_files: i64,
+    verified_files: i64,
+    deleted_files: i64,
+    bytes_copied: i64,
+    worker_threads_used: i64,
+    plan_ms: i64,
+    copy_ms: i64,
+    verify_ms: i64,
+    total_ms: i64,
+    errors: []String,
+}
+
+/// Plan a copy job without moving any bytes, and return the plan for inspection
+fn CopyEngine.plan(source: String, destination: String, mode: String = "copy", skip: String = "size_mtime", verify: String = "none", metadata: String = "data_only", links: String = "skip", errors: String = "strict", threads: i64 = 1, dry_run: bool = false) -> CopyEnginePlan {
+    // native: tallow_copy_engine::plan
+}
+
+/// Execute a plan returned by CopyEngine.plan (policies are re-validated by the engine)
+fn CopyEngine.execute(plan: CopyEnginePlan) -> CopyEngineReport {
+    // native: tallow_copy_engine::execute
+}
+
+/// Plan and execute in one call
+fn CopyEngine.copy(source: String, destination: String, mode: String = "copy", skip: String = "size_mtime", verify: String = "none", metadata: String = "data_only", links: String = "skip", errors: String = "strict", threads: i64 = 1, dry_run: bool = false) -> CopyEngineReport {
+    // native: plan + execute
+}
+
+// ══════════════════════════════════════════════════════════════════
 // FileVault — AES-256-GCM file encryption with Argon2id key derivation
 // ══════════════════════════════════════════════════════════════════
 

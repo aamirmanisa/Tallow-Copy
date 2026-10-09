@@ -330,9 +330,9 @@ impl fmt::Debug for ChannelHandle {
 impl ChannelHandle {
     pub fn new(capacity: Option<usize>) -> Self {
         let (s, r) = match capacity {
-            Some(0) => channel::bounded(0),       // synchronous (rendezvous)
-            Some(n) => channel::bounded(n),        // buffered
-            None => channel::unbounded(),           // unbuffered
+            Some(0) => channel::bounded(0), // synchronous (rendezvous)
+            Some(n) => channel::bounded(n), // buffered
+            None => channel::unbounded(),   // unbuffered
         };
         ChannelHandle {
             sender: s,
@@ -646,9 +646,7 @@ impl Value {
                 Value::Int(len)
             }
             Value::Private(inner) | Value::Secret(inner) => inner.len(),
-            Value::Channel(ch) => {
-                Value::Int(ch.receiver.len() as i128)
-            }
+            Value::Channel(ch) => Value::Int(ch.receiver.len() as i128),
             _ => Value::Int(0),
         }
     }
@@ -1836,6 +1834,8 @@ impl Interpreter {
                     // Phase 55: TallowTransfer sentinels
                     "Transfer" => Ok(Value::String("__module_Transfer__".to_string())),
                     "FileCopy" => Ok(Value::String("__module_FileCopy__".to_string())),
+                    // Native copy engine binding (audit item 6, 2026-10-08)
+                    "CopyEngine" => Ok(Value::String("__module_CopyEngine__".to_string())),
                     "FileVault" => Ok(Value::String("__module_FileVault__".to_string())),
                     "DeltaSync" => Ok(Value::String("__module_DeltaSync__".to_string())),
                     "Compress" => Ok(Value::String("__module_Compress__".to_string())),
@@ -2033,15 +2033,25 @@ impl Interpreter {
                                 "beehiiv" => Ok(Value::String("__module_beehiiv__".to_string())),
                                 "medium" => Ok(Value::String("__module_medium__".to_string())),
                                 "substack" => Ok(Value::String("__module_substack__".to_string())),
-                                "wordpress" => Ok(Value::String("__module_wordpress__".to_string())),
+                                "wordpress" => {
+                                    Ok(Value::String("__module_wordpress__".to_string()))
+                                }
                                 "ghost" => Ok(Value::String("__module_ghost__".to_string())),
                                 "oauth" => Ok(Value::String("__module_oauth__".to_string())),
                                 "jwt" => Ok(Value::String("__module_jwt__".to_string())),
                                 "sso" => Ok(Value::String("__module_sso__".to_string())),
-                                "escalation" => Ok(Value::String("__module_escalation__".to_string())),
-                                "azure_app_proxy" => Ok(Value::String("__module_azure_app_proxy__".to_string())),
-                                "azure_sql" => Ok(Value::String("__module_azure_sql__".to_string())),
-                                "azure_phish" => Ok(Value::String("__module_azure_phish__".to_string())),
+                                "escalation" => {
+                                    Ok(Value::String("__module_escalation__".to_string()))
+                                }
+                                "azure_app_proxy" => {
+                                    Ok(Value::String("__module_azure_app_proxy__".to_string()))
+                                }
+                                "azure_sql" => {
+                                    Ok(Value::String("__module_azure_sql__".to_string()))
+                                }
+                                "azure_phish" => {
+                                    Ok(Value::String("__module_azure_phish__".to_string()))
+                                }
                                 "deals" => Ok(Value::String("__module_deals__".to_string())),
                                 "edgar" => Ok(Value::String("__module_edgar__".to_string())),
                                 "filings" => Ok(Value::String("__module_filings__".to_string())),
@@ -2060,7 +2070,10 @@ impl Interpreter {
                                 // (Extract, CAPTCHA, Markdown, ...) while the
                                 // router registers lowercase keys — resolve via
                                 // lowercase fallback (roadmap #1, 2026-09-04).
-                                name if crate::stdlib::is_registered_module(&name.to_ascii_lowercase()) => {
+                                name if crate::stdlib::is_registered_module(
+                                    &name.to_ascii_lowercase(),
+                                ) =>
+                                {
                                     Ok(Value::String(format!(
                                         "__module_{}__",
                                         name.to_ascii_lowercase()
@@ -2838,7 +2851,7 @@ impl Interpreter {
                     _ => {
                         return Err(RuntimeError::Error(
                             "spawn: first argument must be a function name".into(),
-                        ))
+                        ));
                     }
                 };
 
@@ -2850,7 +2863,8 @@ impl Interpreter {
                     .ok_or_else(|| RuntimeError::UndefinedFn(fn_name.clone()))?;
 
                 let fn_name_for_spawn = fn_name.clone();
-                let fn_params: Vec<String> = fn_decl.params.iter().map(|p| p.name.clone()).collect();
+                let fn_params: Vec<String> =
+                    fn_decl.params.iter().map(|p| p.name.clone()).collect();
                 let fn_body = fn_decl.body.clone();
 
                 // Serialize args to bytes for thread-safe transfer.
@@ -2858,10 +2872,7 @@ impl Interpreter {
                 let mut args_bytes: Vec<Vec<u8>> = Vec::new();
                 for arg in &evaluated_args {
                     let bytes = crate::agent_comm::value_to_channel_bytes(arg).map_err(|e| {
-                        RuntimeError::Error(format!(
-                            "spawn: failed to serialize argument: {}",
-                            e
-                        ))
+                        RuntimeError::Error(format!("spawn: failed to serialize argument: {}", e))
                     })?;
                     args_bytes.push(bytes);
                 }
@@ -2874,10 +2885,7 @@ impl Interpreter {
                     // Deserialize args from bytes
                     let evaluated_args: Vec<Value> = args_bytes
                         .iter()
-                        .map(|b| {
-                            crate::agent_comm::channel_bytes_to_value(b)
-                                .unwrap_or(Value::Nil)
-                        })
+                        .map(|b| crate::agent_comm::channel_bytes_to_value(b).unwrap_or(Value::Nil))
                         .collect();
 
                     // Wrapped in catch_unwind to prevent panic propagation
@@ -3019,10 +3027,10 @@ impl Interpreter {
                             // Receive the value from the winning receiver
                             let val = oper.recv(&receivers[idx]).unwrap_or(Value::Nil);
 
-                        // Bind to variable if named
-                        if let Some(var_name) = var {
-                            env.define(var_name.clone(), val);
-                        }
+                            // Bind to variable if named
+                            if let Some(var_name) = var {
+                                env.define(var_name.clone(), val);
+                            }
 
                             // Execute the case body
                             return self.eval_expr(body, env);
@@ -3545,7 +3553,12 @@ impl Interpreter {
                                 &agent_id, &url, "GET",
                             );
                             if let Some(ref store) = self.idempotency_store {
-                                let _ = store.record(&idem_key, &body_for_cache, status as i32, Some(24));
+                                let _ = store.record(
+                                    &idem_key,
+                                    &body_for_cache,
+                                    status as i32,
+                                    Some(24),
+                                );
                             }
                         }
                         // Return a struct-like value with status, body, etc.
@@ -8357,8 +8370,7 @@ impl Interpreter {
                 match pool {
                     Ok(p) => {
                         let arc = std::sync::Arc::new(p);
-                        let handle =
-                            TOR_POOL.get_or_init(|| std::sync::Mutex::new(None));
+                        let handle = TOR_POOL.get_or_init(|| std::sync::Mutex::new(None));
                         *handle.lock().unwrap() = Some(arc);
                         return Ok(Value::Struct {
                             name: "TorPool".to_string(),
@@ -8366,13 +8378,17 @@ impl Interpreter {
                                 ("instances".to_string(), Value::Int(instances as i128)),
                                 (
                                     "rotation".to_string(),
-                                    Value::String(match rotation {
-                                        crate::tor::RotationPolicy::PerRequest => "per_request",
-                                        crate::tor::RotationPolicy::PerBatch(_) => "per_batch",
-                                        crate::tor::RotationPolicy::Manual => "manual",
-                                        crate::tor::RotationPolicy::PerDuration(_) => "per_duration",
-                                    }
-                                    .to_string()),
+                                    Value::String(
+                                        match rotation {
+                                            crate::tor::RotationPolicy::PerRequest => "per_request",
+                                            crate::tor::RotationPolicy::PerBatch(_) => "per_batch",
+                                            crate::tor::RotationPolicy::Manual => "manual",
+                                            crate::tor::RotationPolicy::PerDuration(_) => {
+                                                "per_duration"
+                                            }
+                                        }
+                                        .to_string(),
+                                    ),
                                 ),
                                 ("status".to_string(), Value::String("running".to_string())),
                             ],
@@ -8383,10 +8399,7 @@ impl Interpreter {
                             name: "TorPool".to_string(),
                             fields: vec![
                                 ("instances".to_string(), Value::Int(0)),
-                                (
-                                    "status".to_string(),
-                                    Value::String(format!("error: {e:?}")),
-                                ),
+                                ("status".to_string(), Value::String(format!("error: {e:?}"))),
                             ],
                         });
                     }
@@ -8606,8 +8619,7 @@ impl Interpreter {
                     None
                 } else {
                     let h = blake3::hash(proxy.as_bytes());
-                    let bytes: [u8; 8] =
-                        h.as_bytes()[..8].try_into().unwrap_or([0u8; 8]);
+                    let bytes: [u8; 8] = h.as_bytes()[..8].try_into().unwrap_or([0u8; 8]);
                     Some(u64::from_le_bytes(bytes))
                 };
 
@@ -8652,7 +8664,11 @@ impl Interpreter {
                     context_id.clone(),
                     persona_seed,
                     Some(context_id.clone()),
-                    if proxy.is_empty() { None } else { Some(proxy.clone()) },
+                    if proxy.is_empty() {
+                        None
+                    } else {
+                        Some(proxy.clone())
+                    },
                     Some(coherent_tz.clone()),
                 );
 
@@ -12594,23 +12610,17 @@ impl Interpreter {
                         _ => None,
                     })
                     .ok_or_else(|| {
-                        RuntimeError::TypeError(
-                            "SyncChannel missing Channel handle".to_string(),
-                        )
+                        RuntimeError::TypeError("SyncChannel missing Channel handle".to_string())
                     })?;
 
                 return match method {
                     "send" => match handle.send(args.into_iter().next().unwrap_or(Value::Nil)) {
                         Ok(()) => Ok(Value::Nil),
-                        Err(e) => {
-                            Ok(Value::Err(Box::new(Value::String(format!("send: {e}")))))
-                        }
+                        Err(e) => Ok(Value::Err(Box::new(Value::String(format!("send: {e}"))))),
                     },
                     "recv" => match handle.recv() {
                         Ok(val) => Ok(val),
-                        Err(e) => {
-                            Ok(Value::Err(Box::new(Value::String(format!("recv: {e}")))))
-                        }
+                        Err(e) => Ok(Value::Err(Box::new(Value::String(format!("recv: {e}"))))),
                     },
                     "try_recv" => match handle.try_recv() {
                         Ok(val) => Ok(val),
@@ -12996,8 +13006,7 @@ impl Interpreter {
                             let ct_str = inner.as_string();
                             let colon_pos = ct_str.find(':').ok_or_else(|| {
                                 RuntimeError::Error(
-                                    "Encrypted.decrypt: invalid mpc ciphertext format"
-                                        .to_string(),
+                                    "Encrypted.decrypt: invalid mpc ciphertext format".to_string(),
                                 )
                             })?;
                             let nonce_hex = &ct_str[..colon_pos];
@@ -13035,16 +13044,19 @@ impl Interpreter {
                             let aes_key = aes_gcm::Key::<Aes256Gcm>::from_slice(&key_bytes);
                             let cipher = Aes256Gcm::new(aes_key);
                             let nonce = Nonce::from_slice(&nonce_bytes);
-                            let plaintext = cipher.decrypt(nonce, ct_bytes.as_ref()).map_err(|e| {
-                                RuntimeError::Error(format!(
-                                    "Encrypted.decrypt: AES-GCM decryption failed: {e}"
-                                ))
-                            })?;
-                            return Ok(Value::String(String::from_utf8(plaintext).map_err(|e| {
-                                RuntimeError::Error(format!(
-                                    "Encrypted.decrypt: invalid UTF-8 in plaintext: {e}"
-                                ))
-                            })?));
+                            let plaintext =
+                                cipher.decrypt(nonce, ct_bytes.as_ref()).map_err(|e| {
+                                    RuntimeError::Error(format!(
+                                        "Encrypted.decrypt: AES-GCM decryption failed: {e}"
+                                    ))
+                                })?;
+                            return Ok(Value::String(String::from_utf8(plaintext).map_err(
+                                |e| {
+                                    RuntimeError::Error(format!(
+                                        "Encrypted.decrypt: invalid UTF-8 in plaintext: {e}"
+                                    ))
+                                },
+                            )?));
                         }
                         return Ok(inner);
                     }
@@ -13784,9 +13796,7 @@ impl Interpreter {
                 if let Value::Channel(ch) = object {
                     return match ch.recv() {
                         Ok(val) => Ok(val),
-                        Err(_) => Ok(Value::Err(Box::new(Value::String(
-                            "channel closed".into(),
-                        )))),
+                        Err(_) => Ok(Value::Err(Box::new(Value::String("channel closed".into())))),
                     };
                 }
                 unreachable!()
@@ -15758,35 +15768,33 @@ impl Interpreter {
                             // Direct fetch — actually route through the selected
                             // proxy so the request egresses from the pool IP.
                             let url_str = url.as_string();
-                            let resp_result: Result<
-                                ureq::http::Response<ureq::Body>,
-                                ureq::Error,
-                            > = match proxy {
-                                Some(proxy_str) => {
-                                    // Normalize scheme-less entries ("host:port")
-                                    // to http:// like stdlib/net.rs does.
-                                    let proxy_url = if proxy_str.contains("://") {
-                                        proxy_str
-                                    } else {
-                                        format!("http://{proxy_str}")
-                                    };
-                                    match ureq::Proxy::new(&proxy_url) {
-                                        Ok(proxy) => ureq::Agent::config_builder()
-                                            .proxy(Some(proxy))
-                                            .build()
-                                            .new_agent()
-                                            .get(&url_str)
-                                            .call(),
-                                        Err(e) => {
-                                            results.push(Value::Err(Box::new(Value::String(
-                                                format!("IPPool proxy config: {e}"),
-                                            ))));
-                                            continue;
+                            let resp_result: Result<ureq::http::Response<ureq::Body>, ureq::Error> =
+                                match proxy {
+                                    Some(proxy_str) => {
+                                        // Normalize scheme-less entries ("host:port")
+                                        // to http:// like stdlib/net.rs does.
+                                        let proxy_url = if proxy_str.contains("://") {
+                                            proxy_str
+                                        } else {
+                                            format!("http://{proxy_str}")
+                                        };
+                                        match ureq::Proxy::new(&proxy_url) {
+                                            Ok(proxy) => ureq::Agent::config_builder()
+                                                .proxy(Some(proxy))
+                                                .build()
+                                                .new_agent()
+                                                .get(&url_str)
+                                                .call(),
+                                            Err(e) => {
+                                                results.push(Value::Err(Box::new(Value::String(
+                                                    format!("IPPool proxy config: {e}"),
+                                                ))));
+                                                continue;
+                                            }
                                         }
                                     }
-                                }
-                                None => ureq::get(&url_str).call(),
-                            };
+                                    None => ureq::get(&url_str).call(),
+                                };
                             match resp_result {
                                 Ok(r) => {
                                     let status = r.status().as_u16() as i128;
@@ -15841,8 +15849,10 @@ impl Interpreter {
                                 // - one init-script registration call to reduce CDP round trips
                                 // - hard cap setup timeout so page creation cannot stall navigation
                                 let mut setup_client = page.client.clone();
-                                setup_client.timeout =
-                                    std::cmp::min(page.timeout, std::time::Duration::from_millis(750));
+                                setup_client.timeout = std::cmp::min(
+                                    page.timeout,
+                                    std::time::Duration::from_millis(750),
+                                );
                                 // Do not enable Fetch domain interception here. Without a
                                 // dedicated Fetch.requestPaused handler, requests can stall and
                                 // hang page navigation in some Chromium builds.
@@ -15939,8 +15949,9 @@ impl Interpreter {
                         // call fails fast with an honest error instead of the
                         // historical silent Tor-9050 default (3 slow attempts
                         // against a daemon that is usually not running).
-                        let env_proxy: Option<String> =
-                            std::env::var("TALLOW_PROXY").ok().filter(|s| !s.trim().is_empty());
+                        let env_proxy: Option<String> = std::env::var("TALLOW_PROXY")
+                            .ok()
+                            .filter(|s| !s.trim().is_empty());
                         let env_tor = std::env::var_os("TALLOW_TOR").is_some();
                         let explicit_choice =
                             egress.proxy.is_some() || egress.tor.is_some() || egress.tier.is_some();
@@ -15949,7 +15960,11 @@ impl Interpreter {
                             || (!explicit_choice && env_tor);
                         let wants_direct = egress_tier == "direct";
                         let force_proxy: Option<String> = egress.proxy.clone().or_else(|| {
-                            if wants_direct { None } else { env_proxy.clone() }
+                            if wants_direct {
+                                None
+                            } else {
+                                env_proxy.clone()
+                            }
                         });
 
                         // B4 fail-fast #1 — no egress source anywhere.
@@ -16025,7 +16040,8 @@ impl Interpreter {
                         // call through it (tier from the map, else URL shape).
                         if let Some(proxy_url) = &force_proxy {
                             let ptier = proxy_tier_from_str(egress_tier).unwrap_or_else(|| {
-                                if proxy_url.contains("127.0.0.1") || proxy_url.contains("localhost")
+                                if proxy_url.contains("127.0.0.1")
+                                    || proxy_url.contains("localhost")
                                 {
                                     crate::browser::proxy::ProxyTier::Tor
                                 } else if proxy_url.starts_with("http") {
@@ -16194,19 +16210,14 @@ impl Interpreter {
                                 let steps: Vec<Value> = report
                                     .steps
                                     .iter()
-                                    .map(|s| {
-                                        Value::Struct {
-                                            name: "AntibotResolveStep".to_string(),
-                                            fields: vec![
-                                                ("engine".to_string(), Value::String(s.engine.clone())),
-                                                (
-                                                    "available".to_string(),
-                                                    Value::Bool(s.available),
-                                                ),
-                                                ("ran".to_string(), Value::Bool(s.ran)),
-                                                ("note".to_string(), Value::String(s.note.clone())),
-                                            ],
-                                        }
+                                    .map(|s| Value::Struct {
+                                        name: "AntibotResolveStep".to_string(),
+                                        fields: vec![
+                                            ("engine".to_string(), Value::String(s.engine.clone())),
+                                            ("available".to_string(), Value::Bool(s.available)),
+                                            ("ran".to_string(), Value::Bool(s.ran)),
+                                            ("note".to_string(), Value::String(s.note.clone())),
+                                        ],
                                     })
                                     .collect();
                                 Ok(Value::Ok(Box::new(Value::Struct {
@@ -16222,10 +16233,7 @@ impl Interpreter {
                                             "attempts".to_string(),
                                             Value::Int(report.attempts as i128),
                                         ),
-                                        (
-                                            "body_hint".to_string(),
-                                            Value::String(report.body_hint),
-                                        ),
+                                        ("body_hint".to_string(), Value::String(report.body_hint)),
                                         ("steps".to_string(), Value::Array(steps)),
                                     ],
                                 })))
@@ -16332,13 +16340,13 @@ impl Interpreter {
                             _ => None,
                         };
                         let result = rt.block_on(async {
-                            let el = page
-                                .query_selector(&selector)
-                                .await?
-                                .ok_or_else(|| crate::browser::BrowserError::ElementNotFound {
+                            let el = page.query_selector(&selector).await?.ok_or_else(|| {
+                                crate::browser::BrowserError::ElementNotFound {
                                     selector: selector.clone(),
-                                })?;
-                            el.wait_for_actionable(std::time::Duration::from_secs(10)).await?;
+                                }
+                            })?;
+                            el.wait_for_actionable(std::time::Duration::from_secs(10))
+                                .await?;
                             el.focus().await?;
                             if clear_first {
                                 el.clear().await?;
@@ -16360,12 +16368,11 @@ impl Interpreter {
                             })?;
                         let selector = args.first().map(|v| v.as_string()).unwrap_or_default();
                         let result = rt.block_on(async {
-                            let el = page
-                                .query_selector(&selector)
-                                .await?
-                                .ok_or_else(|| crate::browser::BrowserError::ElementNotFound {
+                            let el = page.query_selector(&selector).await?.ok_or_else(|| {
+                                crate::browser::BrowserError::ElementNotFound {
                                     selector: selector.clone(),
-                                })?;
+                                }
+                            })?;
                             el.click(crate::browser::ClickOptions::default()).await?;
                             Ok::<(), crate::browser::BrowserError>(())
                         });
@@ -16445,10 +16452,12 @@ impl Interpreter {
                             _ => None,
                         };
                         match rt.block_on(page.wait_for_selector(&selector, timeout)) {
-                            Ok(el) if visible => Ok(Value::Ok(Box::new(Value::BrowserObject(BrowserHandle {
-                                kind: "Element".to_string(),
-                                handle: std::sync::Arc::new(el),
-                            })))),
+                            Ok(el) if visible => {
+                                Ok(Value::Ok(Box::new(Value::BrowserObject(BrowserHandle {
+                                    kind: "Element".to_string(),
+                                    handle: std::sync::Arc::new(el),
+                                }))))
+                            }
                             Ok(_) => Ok(Value::Ok(Box::new(Value::Nil))),
                             Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
                         }
@@ -16559,7 +16568,12 @@ impl Interpreter {
                     }
 
                     ("Page", "save_cookies_to_file") => {
-                        let page = bh.handle.downcast_ref::<crate::browser::Page>().ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let page = bh
+                            .handle
+                            .downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| {
+                                RuntimeError::TypeError("invalid page handle".to_string())
+                            })?;
                         let path = args.first().map(|v| v.as_string()).unwrap_or_default();
                         match rt.block_on(page.save_cookies_to_file(&path)) {
                             Ok(()) => Ok(Value::Ok(Box::new(Value::Nil))),
@@ -16567,9 +16581,17 @@ impl Interpreter {
                         }
                     }
                     ("Page", "load_cookies_from_file") => {
-                        let page = bh.handle.downcast_ref::<crate::browser::Page>().ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let page = bh
+                            .handle
+                            .downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| {
+                                RuntimeError::TypeError("invalid page handle".to_string())
+                            })?;
                         let path = args.first().map(|v| v.as_string()).unwrap_or_default();
-                        let url = args.get(1).map(|v| v.as_string()).unwrap_or_else(|| "https://www.ghraonline.com".to_string());
+                        let url = args
+                            .get(1)
+                            .map(|v| v.as_string())
+                            .unwrap_or_else(|| "https://www.ghraonline.com".to_string());
                         match rt.block_on(page.load_cookies_from_file(&path, &url)) {
                             Ok(()) => Ok(Value::Ok(Box::new(Value::Nil))),
                             Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
@@ -16585,7 +16607,10 @@ impl Interpreter {
                                 RuntimeError::TypeError("invalid page handle".to_string())
                             })?;
                         let cookie_str = args.first().map(|v| v.as_string()).unwrap_or_default();
-                        let url = args.get(1).map(|v| v.as_string()).unwrap_or_else(|| "https://www.ghraonline.com".to_string());
+                        let url = args
+                            .get(1)
+                            .map(|v| v.as_string())
+                            .unwrap_or_else(|| "https://www.ghraonline.com".to_string());
                         match rt.block_on(page.inject_cookies(&cookie_str, &url)) {
                             Ok(()) => Ok(Value::Ok(Box::new(Value::Nil))),
                             Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
@@ -16611,7 +16636,10 @@ impl Interpreter {
                                             ("same_site".to_string(), Value::String(c.same_site)),
                                         ];
                                         if c.expires > 0.0 {
-                                            fields.push(("expires".to_string(), Value::Float(c.expires)));
+                                            fields.push((
+                                                "expires".to_string(),
+                                                Value::Float(c.expires),
+                                            ));
                                         }
                                         Value::Struct {
                                             name: "CdpCookie".to_string(),
@@ -16646,7 +16674,10 @@ impl Interpreter {
                             })?;
                         let header = args.first().map(|v| v.as_string()).unwrap_or_default();
                         let domain = args.get(1).map(|v| v.as_string()).unwrap_or_default();
-                        let path = args.get(2).map(|v| v.as_string()).unwrap_or_else(|| "/".to_string());
+                        let path = args
+                            .get(2)
+                            .map(|v| v.as_string())
+                            .unwrap_or_else(|| "/".to_string());
                         match rt.block_on(page.set_cookies_from_header(&header, &domain, &path)) {
                             Ok(()) => Ok(Value::Ok(Box::new(Value::Nil))),
                             Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
@@ -16679,7 +16710,10 @@ impl Interpreter {
                                 RuntimeError::TypeError("invalid page handle".to_string())
                             })?;
                         let url = args.first().map(|v| v.as_string()).unwrap_or_default();
-                        let method = args.get(1).map(|v| v.as_string()).unwrap_or_else(|| "GET".to_string());
+                        let method = args
+                            .get(1)
+                            .map(|v| v.as_string())
+                            .unwrap_or_else(|| "GET".to_string());
                         let body = args.get(2).map(|v| v.as_string()).unwrap_or_default();
                         match rt.block_on(page.authenticated_request(&url, &method, &body)) {
                             Ok((status, resp_body)) => Ok(Value::Ok(Box::new(Value::Struct {
@@ -16695,7 +16729,12 @@ impl Interpreter {
 
                     // ── DOM Domain (no Runtime.evaluate — bypass WAF monitoring) ──
                     ("Page", "dom_query_selector") => {
-                        let page = bh.handle.downcast_ref::<crate::browser::Page>().ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let page = bh
+                            .handle
+                            .downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| {
+                                RuntimeError::TypeError("invalid page handle".to_string())
+                            })?;
                         let sel = args.first().map(|v| v.as_string()).unwrap_or_default();
                         match rt.block_on(page.dom_query_selector(&sel)) {
                             Ok(id) => Ok(Value::Ok(Box::new(Value::Int(id as i128)))),
@@ -16703,8 +16742,22 @@ impl Interpreter {
                         }
                     }
                     ("Page", "dom_set_attribute") => {
-                        let page = bh.handle.downcast_ref::<crate::browser::Page>().ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
-                        let node_id = args.get(0).and_then(|v| if let Value::Int(i) = v { Some(*i as i64) } else { None }).unwrap_or(0);
+                        let page = bh
+                            .handle
+                            .downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| {
+                                RuntimeError::TypeError("invalid page handle".to_string())
+                            })?;
+                        let node_id = args
+                            .get(0)
+                            .and_then(|v| {
+                                if let Value::Int(i) = v {
+                                    Some(*i as i64)
+                                } else {
+                                    None
+                                }
+                            })
+                            .unwrap_or(0);
                         let name = args.get(1).map(|v| v.as_string()).unwrap_or_default();
                         let value = args.get(2).map(|v| v.as_string()).unwrap_or_default();
                         match rt.block_on(page.dom_set_attribute(node_id, &name, &value)) {
@@ -16713,23 +16766,56 @@ impl Interpreter {
                         }
                     }
                     ("Page", "dom_get_outer_html") => {
-                        let page = bh.handle.downcast_ref::<crate::browser::Page>().ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
-                        let node_id = args.get(0).and_then(|v| if let Value::Int(i) = v { Some(*i as i64) } else { None }).unwrap_or(0);
+                        let page = bh
+                            .handle
+                            .downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| {
+                                RuntimeError::TypeError("invalid page handle".to_string())
+                            })?;
+                        let node_id = args
+                            .get(0)
+                            .and_then(|v| {
+                                if let Value::Int(i) = v {
+                                    Some(*i as i64)
+                                } else {
+                                    None
+                                }
+                            })
+                            .unwrap_or(0);
                         match rt.block_on(page.dom_get_outer_html(node_id)) {
                             Ok(html) => Ok(Value::Ok(Box::new(Value::String(html)))),
                             Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
                         }
                     }
                     ("Page", "dom_focus") => {
-                        let page = bh.handle.downcast_ref::<crate::browser::Page>().ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
-                        let node_id = args.get(0).and_then(|v| if let Value::Int(i) = v { Some(*i as i64) } else { None }).unwrap_or(0);
+                        let page = bh
+                            .handle
+                            .downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| {
+                                RuntimeError::TypeError("invalid page handle".to_string())
+                            })?;
+                        let node_id = args
+                            .get(0)
+                            .and_then(|v| {
+                                if let Value::Int(i) = v {
+                                    Some(*i as i64)
+                                } else {
+                                    None
+                                }
+                            })
+                            .unwrap_or(0);
                         match rt.block_on(page.dom_focus(node_id)) {
                             Ok(()) => Ok(Value::Ok(Box::new(Value::Nil))),
                             Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
                         }
                     }
                     ("Page", "dom_click") => {
-                        let page = bh.handle.downcast_ref::<crate::browser::Page>().ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let page = bh
+                            .handle
+                            .downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| {
+                                RuntimeError::TypeError("invalid page handle".to_string())
+                            })?;
                         let sel = args.first().map(|v| v.as_string()).unwrap_or_default();
                         match rt.block_on(page.dom_click(&sel)) {
                             Ok(()) => Ok(Value::Ok(Box::new(Value::Nil))),
@@ -16737,7 +16823,12 @@ impl Interpreter {
                         }
                     }
                     ("Page", "dom_type") => {
-                        let page = bh.handle.downcast_ref::<crate::browser::Page>().ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let page = bh
+                            .handle
+                            .downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| {
+                                RuntimeError::TypeError("invalid page handle".to_string())
+                            })?;
                         let text = args.first().map(|v| v.as_string()).unwrap_or_default();
                         match rt.block_on(page.dom_type(&text)) {
                             Ok(()) => Ok(Value::Ok(Box::new(Value::Nil))),
@@ -16745,7 +16836,12 @@ impl Interpreter {
                         }
                     }
                     ("Page", "dom_get_title") => {
-                        let page = bh.handle.downcast_ref::<crate::browser::Page>().ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let page = bh
+                            .handle
+                            .downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| {
+                                RuntimeError::TypeError("invalid page handle".to_string())
+                            })?;
                         match rt.block_on(page.dom_get_title()) {
                             Ok(title) => Ok(Value::Ok(Box::new(Value::String(title)))),
                             Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
@@ -16754,7 +16850,12 @@ impl Interpreter {
 
                     // ── State-Level Human Behavior Simulation ──
                     ("Page", "human_click") => {
-                        let page = bh.handle.downcast_ref::<crate::browser::Page>().ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let page = bh
+                            .handle
+                            .downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| {
+                                RuntimeError::TypeError("invalid page handle".to_string())
+                            })?;
                         let sel = args.first().map(|v| v.as_string()).unwrap_or_default();
                         match rt.block_on(page.human_click(&sel)) {
                             Ok(()) => Ok(Value::Ok(Box::new(Value::Nil))),
@@ -16762,7 +16863,12 @@ impl Interpreter {
                         }
                     }
                     ("Page", "human_type") => {
-                        let page = bh.handle.downcast_ref::<crate::browser::Page>().ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let page = bh
+                            .handle
+                            .downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| {
+                                RuntimeError::TypeError("invalid page handle".to_string())
+                            })?;
                         let sel = args.first().map(|v| v.as_string()).unwrap_or_default();
                         let text = args.get(1).map(|v| v.as_string()).unwrap_or_default();
                         match rt.block_on(page.human_type(&sel, &text)) {
@@ -16771,15 +16877,34 @@ impl Interpreter {
                         }
                     }
                     ("Page", "human_scroll") => {
-                        let page = bh.handle.downcast_ref::<crate::browser::Page>().ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
-                        let dist = args.first().and_then(|v| if let Value::Float(f) = v { Some(*f) } else { v.as_string().parse::<f64>().ok() }).unwrap_or(300.0);
+                        let page = bh
+                            .handle
+                            .downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| {
+                                RuntimeError::TypeError("invalid page handle".to_string())
+                            })?;
+                        let dist = args
+                            .first()
+                            .and_then(|v| {
+                                if let Value::Float(f) = v {
+                                    Some(*f)
+                                } else {
+                                    v.as_string().parse::<f64>().ok()
+                                }
+                            })
+                            .unwrap_or(300.0);
                         match rt.block_on(page.human_scroll(dist)) {
                             Ok(()) => Ok(Value::Ok(Box::new(Value::Nil))),
                             Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
                         }
                     }
                     ("Page", "simulate_human_session") => {
-                        let page = bh.handle.downcast_ref::<crate::browser::Page>().ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let page = bh
+                            .handle
+                            .downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| {
+                                RuntimeError::TypeError("invalid page handle".to_string())
+                            })?;
                         match rt.block_on(page.simulate_human_session()) {
                             Ok(()) => Ok(Value::Ok(Box::new(Value::Nil))),
                             Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
@@ -16834,7 +16959,9 @@ impl Interpreter {
                             .ok_or_else(|| {
                                 RuntimeError::TypeError("invalid page handle".to_string())
                             })?;
-                        match rt.block_on(crate::browser::wordfence_bypass::is_wordfence_challenge(page)) {
+                        match rt.block_on(crate::browser::wordfence_bypass::is_wordfence_challenge(
+                            page,
+                        )) {
                             Ok(is_challenge) => Ok(Value::Ok(Box::new(Value::Bool(is_challenge)))),
                             Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
                         }
@@ -16846,7 +16973,9 @@ impl Interpreter {
                             .ok_or_else(|| {
                                 RuntimeError::TypeError("invalid page handle".to_string())
                             })?;
-                        match rt.block_on(crate::browser::wordfence_bypass::bypass_wordfence_challenge(page)) {
+                        match rt.block_on(
+                            crate::browser::wordfence_bypass::bypass_wordfence_challenge(page),
+                        ) {
                             Ok(url) => Ok(Value::Ok(Box::new(Value::String(url)))),
                             Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
                         }
@@ -16859,7 +16988,9 @@ impl Interpreter {
                                 RuntimeError::TypeError("invalid page handle".to_string())
                             })?;
                         let url = args.first().map(|v| v.as_string()).unwrap_or_default();
-                        match rt.block_on(crate::browser::wordfence_bypass::navigate_bypass_wordfence(page, &url)) {
+                        match rt.block_on(
+                            crate::browser::wordfence_bypass::navigate_bypass_wordfence(page, &url),
+                        ) {
                             Ok(final_url) => Ok(Value::Ok(Box::new(Value::String(final_url)))),
                             Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
                         }
@@ -16873,7 +17004,9 @@ impl Interpreter {
                             .ok_or_else(|| {
                                 RuntimeError::TypeError("invalid page handle".to_string())
                             })?;
-                        match rt.block_on(crate::browser::wordpress_auth::wp_extract_rest_nonce(page)) {
+                        match rt
+                            .block_on(crate::browser::wordpress_auth::wp_extract_rest_nonce(page))
+                        {
                             Ok(Some(nonce)) => Ok(Value::Ok(Box::new(Value::Struct {
                                 name: "WpNonce".to_string(),
                                 fields: vec![
@@ -16907,7 +17040,9 @@ impl Interpreter {
                             })?;
                         let username = args.first().map(|v| v.as_string()).unwrap_or_default();
                         let password = args.get(1).map(|v| v.as_string()).unwrap_or_default();
-                        match rt.block_on(crate::browser::wordpress_auth::wp_login(page, &username, &password)) {
+                        match rt.block_on(crate::browser::wordpress_auth::wp_login(
+                            page, &username, &password,
+                        )) {
                             Ok(result) => {
                                 let (kind, detail) = match result {
                                     crate::browser::wordpress_auth::LoginResult::Success { redirect_url } =>
@@ -16937,7 +17072,9 @@ impl Interpreter {
                             .ok_or_else(|| {
                                 RuntimeError::TypeError("invalid page handle".to_string())
                             })?;
-                        match rt.block_on(crate::browser::wordpress_auth::wp_extract_all_nonces(page)) {
+                        match rt
+                            .block_on(crate::browser::wordpress_auth::wp_extract_all_nonces(page))
+                        {
                             Ok(nonces) => {
                                 let vals: Vec<Value> = nonces
                                     .into_iter()
@@ -20497,93 +20634,97 @@ impl Interpreter {
                                 let session =
                                     session.with_coherence(ctx_seed, ctx_fp, ctx_geo, ctx_tz);
                                 Ok(Value::Ok(Box::new(Value::Struct {
-                                name: "SessionData".to_string(),
-                                fields: vec![
-                                    (
-                                        "cookies".to_string(),
-                                        Value::Array(
+                                    name: "SessionData".to_string(),
+                                    fields: vec![
+                                        (
+                                            "cookies".to_string(),
+                                            Value::Array(
+                                                session
+                                                    .cookies
+                                                    .iter()
+                                                    .map(|c| Value::Struct {
+                                                        name: "Cookie".to_string(),
+                                                        fields: vec![
+                                                            (
+                                                                "name".to_string(),
+                                                                Value::String(c.name.clone()),
+                                                            ),
+                                                            (
+                                                                "value".to_string(),
+                                                                Value::String(c.value.clone()),
+                                                            ),
+                                                            (
+                                                                "domain".to_string(),
+                                                                Value::String(c.domain.clone()),
+                                                            ),
+                                                        ],
+                                                    })
+                                                    .collect(),
+                                            ),
+                                        ),
+                                        (
+                                            "local_storage_keys".to_string(),
+                                            Value::Int(
+                                                session
+                                                    .local_storage
+                                                    .values()
+                                                    .map(|v| v.len())
+                                                    .sum::<usize>()
+                                                    as i128,
+                                            ),
+                                        ),
+                                        (
+                                            "session_storage_keys".to_string(),
+                                            Value::Int(
+                                                session
+                                                    .session_storage
+                                                    .values()
+                                                    .map(|v| v.len())
+                                                    .sum::<usize>()
+                                                    as i128,
+                                            ),
+                                        ),
+                                        ("url".to_string(), Value::String(origin)),
+                                        (
+                                            "session_hash".to_string(),
+                                            Value::String(
+                                                blake3::hash(session_name.as_bytes())
+                                                    .to_hex()
+                                                    .to_string()[..16]
+                                                    .to_string(),
+                                            ),
+                                        ),
+                                        (
+                                            "persona_seed".to_string(),
                                             session
-                                                .cookies
-                                                .iter()
-                                                .map(|c| Value::Struct {
-                                                    name: "Cookie".to_string(),
-                                                    fields: vec![
-                                                        (
-                                                            "name".to_string(),
-                                                            Value::String(c.name.clone()),
-                                                        ),
-                                                        (
-                                                            "value".to_string(),
-                                                            Value::String(c.value.clone()),
-                                                        ),
-                                                        (
-                                                            "domain".to_string(),
-                                                            Value::String(c.domain.clone()),
-                                                        ),
-                                                    ],
-                                                })
-                                                .collect(),
+                                                .persona_seed
+                                                .map(|s| Value::Int(s as i128))
+                                                .unwrap_or(Value::Nil),
                                         ),
-                                    ),
-                                    (
-                                        "local_storage_keys".to_string(),
-                                        Value::Int(
+                                        (
+                                            "fingerprint_id".to_string(),
                                             session
-                                                .local_storage
-                                                .values()
-                                                .map(|v| v.len())
-                                                .sum::<usize>()
-                                                as i128,
+                                                .fingerprint_id
+                                                .map(Value::String)
+                                                .unwrap_or(Value::Nil),
                                         ),
-                                    ),
-                                    (
-                                        "session_storage_keys".to_string(),
-                                        Value::Int(
+                                        (
+                                            "proxy_geo".to_string(),
                                             session
-                                                .session_storage
-                                                .values()
-                                                .map(|v| v.len())
-                                                .sum::<usize>()
-                                                as i128,
+                                                .proxy_geo
+                                                .map(Value::String)
+                                                .unwrap_or(Value::Nil),
                                         ),
-                                    ),
-                                    ("url".to_string(), Value::String(origin)),
-                                    (
-                                        "session_hash".to_string(),
-                                        Value::String(
-                                            blake3::hash(session_name.as_bytes())
-                                                .to_hex()
-                                                .to_string()[..16]
-                                                .to_string(),
+                                        (
+                                            "timezone".to_string(),
+                                            session
+                                                .timezone
+                                                .map(Value::String)
+                                                .unwrap_or(Value::Nil),
                                         ),
-                                    ),
-                                    (
-                                        "persona_seed".to_string(),
-                                        session
-                                            .persona_seed
-                                            .map(|s| Value::Int(s as i128))
-                                            .unwrap_or(Value::Nil),
-                                    ),
-                                    (
-                                        "fingerprint_id".to_string(),
-                                        session
-                                            .fingerprint_id
-                                            .map(Value::String)
-                                            .unwrap_or(Value::Nil),
-                                    ),
-                                    (
-                                        "proxy_geo".to_string(),
-                                        session
-                                            .proxy_geo
-                                            .map(Value::String)
-                                            .unwrap_or(Value::Nil),
-                                    ),
-                                    (
-                                        "timezone".to_string(),
-                                        session.timezone.map(Value::String).unwrap_or(Value::Nil),
-                                    ),
-                                ],
-                            })))},
+                                    ],
+                                })))
+                            }
                             Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
                         }
                     }
@@ -22135,8 +22276,9 @@ impl Interpreter {
 
                 // Effective egress: explicit map first, env var as fallback.
                 let env_tor = std::env::var("TALLOW_TOR").map_or(false, |v| v == "1");
-                let env_proxy =
-                    std::env::var("TALLOW_PROXY").ok().filter(|s| !s.trim().is_empty());
+                let env_proxy = std::env::var("TALLOW_PROXY")
+                    .ok()
+                    .filter(|s| !s.trim().is_empty());
                 let tier = egress.tier.as_deref().unwrap_or("");
                 // `tier: "direct"` is an explicit choice of the direct-IP
                 // default: it suppresses the env fallback and the leak warning.
@@ -22267,13 +22409,15 @@ impl Interpreter {
             "BrowserPool.release" => {
                 // Extract pool + page and actually release the browser instance
                 let page = match positional.first() {
-                    Some(Value::BrowserObject(bh)) if bh.kind == "Page" => {
-                        bh.handle.downcast_ref::<crate::browser::Page>()
-                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".into()))
+                    Some(Value::BrowserObject(bh)) if bh.kind == "Page" => bh
+                        .handle
+                        .downcast_ref::<crate::browser::Page>()
+                        .ok_or_else(|| RuntimeError::TypeError("invalid page handle".into())),
+                    _ => {
+                        return Some(Err(RuntimeError::TypeError(
+                            "BrowserPool.release requires a Page".into(),
+                        )));
                     }
-                    _ => return Some(Err(RuntimeError::TypeError(
-                        "BrowserPool.release requires a Page".into(),
-                    ))),
                 };
                 let page = match page {
                     Ok(p) => p,
@@ -22286,9 +22430,9 @@ impl Interpreter {
                         match rt.block_on(pool.release(index)) {
                             Ok(()) => {}
                             Err(e) => {
-                                return Some(Err(RuntimeError::Error(
-                                    format!("pool.release failed: {e}"),
-                                )));
+                                return Some(Err(RuntimeError::Error(format!(
+                                    "pool.release failed: {e}"
+                                ))));
                             }
                         }
                     }
@@ -27721,7 +27865,13 @@ fn call_browser_enterprise_sentinel(
                 .unwrap_or_default();
             let policy_bits = positional
                 .get(1)
-                .and_then(|v| if let Value::Int(i) = v { Some(*i) } else { None })
+                .and_then(|v| {
+                    if let Value::Int(i) = v {
+                        Some(*i)
+                    } else {
+                        None
+                    }
+                })
                 .unwrap_or(crate::browser::scrub::ScrubPolicy::ALL.bits() as i128);
             let policy = crate::browser::scrub::ScrubPolicy::from_bits(policy_bits as u32);
             let report = crate::browser::scrub::scrub_files(
@@ -27738,7 +27888,10 @@ fn call_browser_enterprise_sentinel(
                 fields: vec![
                     ("temp_shredded".into(), Value::Bool(report.temp_shredded)),
                     ("traces_deleted".into(), Value::Bool(report.traces_deleted)),
-                    ("profile_rotated".into(), Value::Bool(report.profile_rotated)),
+                    (
+                        "profile_rotated".into(),
+                        Value::Bool(report.profile_rotated),
+                    ),
                     (
                         "errors".into(),
                         Value::Array(
@@ -31097,7 +31250,6 @@ mod tests {
             Err(payload) => std::panic::resume_unwind(payload),
         }
     }
-
 
     /// Live browser/network tests only run when TALLOW_RUN_BROWSER_LIVE_TESTS is
     /// explicitly enabled (mirrors tests/browser_flow_runtime_integration.rs).
@@ -47496,14 +47648,14 @@ fn main() {
                 .expect("examples/self_host.tl must exist");
             let hello_src = std::fs::read_to_string("examples/hello_simple.tl")
                 .expect("examples/hello_simple.tl must exist");
-    
+
             // Write hello_simple.tl to a temp dir so the self-host compiler can read it
             let tmp_dir = std::env::temp_dir().join("tallow_self_host_test");
             let _ = std::fs::create_dir_all(&tmp_dir);
             let input_path = tmp_dir.join("hello_simple.tl");
             let output_path = tmp_dir.join("hello_simple.ll");
             std::fs::write(&input_path, &hello_src).unwrap();
-    
+
             // Run interpreter on self_host.tl with hello_simple.tl as argument
             let (tokens, lex_errors) = lexer::tokenize(&self_host_src);
             assert!(
@@ -47514,9 +47666,9 @@ fn main() {
             let mut interp = Interpreter::new();
             interp.program_args = vec![input_path.to_string_lossy().to_string()];
             let _result = interp.run(&program);
-    
+
             let output = &interp.output;
-    
+
             // Check for success messages in output
             let has_wrote = output.iter().any(|s| s.contains("Wrote"));
             let has_done = output.iter().any(|s| {
@@ -47530,7 +47682,7 @@ fn main() {
                 "Self-host compiler should produce output or write .ll file. Got: {:?}",
                 output
             );
-    
+
             // If the .ll file was written, verify it contains expected LLVM IR patterns
             if output_path.exists() {
                 let ll_content = std::fs::read_to_string(&output_path).unwrap();
@@ -47551,7 +47703,7 @@ fn main() {
                     "LLVM IR should declare printf"
                 );
             }
-    
+
             // Cleanup
             let _ = std::fs::remove_dir_all(&tmp_dir);
         });
@@ -47565,13 +47717,13 @@ fn main() {
                 .expect("examples/self_host.tl must exist");
             let hello_src = std::fs::read_to_string("examples/hello_simple.tl")
                 .expect("examples/hello_simple.tl must exist");
-    
+
             let tmp_dir = std::env::temp_dir().join("tallow_bootstrap_chain_test");
             let _ = std::fs::create_dir_all(&tmp_dir);
             let input_path = tmp_dir.join("hello_simple.tl");
             let ll_path = tmp_dir.join("hello_simple.ll");
             std::fs::write(&input_path, &hello_src).unwrap();
-    
+
             // Step 1: Run interpreter on self_host.tl
             let (tokens, lex_errors) = lexer::tokenize(&self_host_src);
             assert!(
@@ -47582,7 +47734,7 @@ fn main() {
             let mut interp = Interpreter::new();
             interp.program_args = vec![input_path.to_string_lossy().to_string()];
             let _result = interp.run(&program);
-    
+
             // Step 2: Check .ll file was produced
             if !ll_path.exists() {
                 let output = &interp.output;
@@ -47597,7 +47749,7 @@ fn main() {
                     return;
                 }
             }
-    
+
             // Step 3: Compile with clang (skip if not available)
             let clang_name = if cfg!(target_os = "windows") {
                 "clang.exe"
@@ -47612,20 +47764,20 @@ fn main() {
                 eprintln!("NOTE: clang not found, skipping bootstrap chain compile step");
                 return;
             }
-    
+
             let exe_path = if cfg!(target_os = "windows") {
                 tmp_dir.join("hello_simple.exe")
             } else {
                 tmp_dir.join("hello_simple")
             };
-    
+
             let compile_result = std::process::Command::new(clang_name)
                 .arg(ll_path.to_string_lossy().as_ref())
                 .arg("-o")
                 .arg(exe_path.to_string_lossy().as_ref())
                 .arg("-lm")
                 .output();
-    
+
             match compile_result {
                 Ok(out) if out.status.success() => {
                     // Step 4: Run the compiled binary
@@ -47649,7 +47801,7 @@ fn main() {
                     eprintln!("NOTE: clang execution failed: {}", e);
                 }
             }
-    
+
             // Cleanup
             let _ = std::fs::remove_dir_all(&tmp_dir);
         });
@@ -49400,7 +49552,9 @@ fn main() {
     #[test]
     fn test_otel_exporter_prometheus() {
         if !live_browser_tests_enabled() {
-            eprintln!("skipping prometheus exporter test; set TALLOW_RUN_BROWSER_LIVE_TESTS=1 to enable");
+            eprintln!(
+                "skipping prometheus exporter test; set TALLOW_RUN_BROWSER_LIVE_TESTS=1 to enable"
+            );
             return;
         }
         // Honest behavior: the exporter still requires a configured endpoint
@@ -49999,7 +50153,9 @@ fn main() {
 "#;
         let err = match run_result(src) {
             Err(e) => e.to_string(),
-            Ok(v) => panic!("Tpm.quote() must fail honestly without an openable TPM, got Ok({v:?})"),
+            Ok(v) => {
+                panic!("Tpm.quote() must fail honestly without an openable TPM, got Ok({v:?})")
+            }
         };
         let el = err.to_lowercase();
         assert!(
@@ -50057,7 +50213,9 @@ fn main() {
 "#;
         let err = match run_result(src) {
             Err(e) => e.to_string(),
-            Ok(v) => panic!("Fido2.register() must fail honestly without an authenticator, got Ok({v:?})"),
+            Ok(v) => panic!(
+                "Fido2.register() must fail honestly without an authenticator, got Ok({v:?})"
+            ),
         };
         let el = err.to_lowercase();
         assert!(
@@ -50080,7 +50238,9 @@ fn main() {
 "#;
         let err = match run_result(src) {
             Err(e) => e.to_string(),
-            Ok(v) => panic!("Fido2.register() must fail honestly without an authenticator, got Ok({v:?})"),
+            Ok(v) => panic!(
+                "Fido2.register() must fail honestly without an authenticator, got Ok({v:?})"
+            ),
         };
         let el = err.to_lowercase();
         assert!(
@@ -50104,13 +50264,17 @@ fn main() {
 "#;
         let err = match run_result(src) {
             Err(e) => e.to_string(),
-            Ok(v) => panic!("Hsm.connect() must fail honestly without a PKCS#11 token, got Ok({v:?})"),
+            Ok(v) => {
+                panic!("Hsm.connect() must fail honestly without a PKCS#11 token, got Ok({v:?})")
+            }
         };
         let el = err.to_lowercase();
         assert!(
-            ["pkcs11", "pkcs#11", "token", "slot", "module", "cryptoki", "softhsm"]
-                .iter()
-                .any(|kw| el.contains(kw)),
+            [
+                "pkcs11", "pkcs#11", "token", "slot", "module", "cryptoki", "softhsm"
+            ]
+            .iter()
+            .any(|kw| el.contains(kw)),
             "honest HSM error should mention the missing PKCS#11 resource, got: {err}"
         );
     }
@@ -50135,9 +50299,11 @@ fn main() {
             Err(e) => {
                 let el = e.to_string().to_lowercase();
                 assert!(
-                    ["pkcs11", "pkcs#11", "token", "slot", "module", "cryptoki", "softhsm"]
-                        .iter()
-                        .any(|kw| el.contains(kw)),
+                    [
+                        "pkcs11", "pkcs#11", "token", "slot", "module", "cryptoki", "softhsm"
+                    ]
+                    .iter()
+                    .any(|kw| el.contains(kw)),
                     "honest HSM error should mention the missing PKCS#11 resource, got: {e}"
                 );
             }
@@ -50156,7 +50322,9 @@ fn main() {
 "#;
         let err = match run_result(src) {
             Err(e) => e.to_string(),
-            Ok(v) => panic!("Enclave.attest_remote() must fail honestly without a live enclave, got Ok({v:?})"),
+            Ok(v) => panic!(
+                "Enclave.attest_remote() must fail honestly without a live enclave, got Ok({v:?})"
+            ),
         };
         let el = err.to_lowercase();
         assert!(
@@ -50203,8 +50371,16 @@ fn main() {
         assert_eq!(output[2], "true");
         // SecureBoot.status reads real UEFI efivar state — assert the returned
         // values are proper booleans rather than a hardcoded `true`.
-        assert!(output[3] == "true" || output[3] == "false", "secure_boot_enabled must be a boolean, got {}", output[3]);
-        assert!(output[4] == "true" || output[4] == "false", "chain_valid must be a boolean, got {}", output[4]);
+        assert!(
+            output[3] == "true" || output[3] == "false",
+            "secure_boot_enabled must be a boolean, got {}",
+            output[3]
+        );
+        assert!(
+            output[4] == "true" || output[4] == "false",
+            "chain_valid must be a boolean, got {}",
+            output[4]
+        );
     }
 
     #[test]
@@ -51801,7 +51977,9 @@ fn main() {
     #[test]
     fn test_screenshot_capture_element() {
         if !live_browser_tests_enabled() {
-            eprintln!("skipping screenshot capture_element test; set TALLOW_RUN_BROWSER_LIVE_TESTS=1 to enable");
+            eprintln!(
+                "skipping screenshot capture_element test; set TALLOW_RUN_BROWSER_LIVE_TESTS=1 to enable"
+            );
             return;
         }
         // Without a live browser, capture_element returns an honest empty result
@@ -51826,19 +52004,23 @@ fn main() {
     #[test]
     fn test_screenshot_compare() {
         if !live_browser_tests_enabled() {
-            eprintln!("skipping screenshot compare test; set TALLOW_RUN_BROWSER_LIVE_TESTS=1 to enable");
+            eprintln!(
+                "skipping screenshot compare test; set TALLOW_RUN_BROWSER_LIVE_TESTS=1 to enable"
+            );
             return;
         }
         // Without a live browser, Screenshot.compare fails explicitly rather than
         // fabricating a match percentage.
-        let result = run_result(r#"
+        let result = run_result(
+            r#"
 fn main() {
     let a = Screenshot.capture("https://example.com")
     let b = Screenshot.capture("https://example.com")
     let cmp = Screenshot.compare(a, b, 0.90)
     print(cmp)
 }
-"#);
+"#,
+        );
         match result {
             Ok(v) => {
                 let s = format!("{v:?}").to_lowercase();
@@ -51859,17 +52041,21 @@ fn main() {
     #[test]
     fn test_screenshot_save_baseline() {
         if !live_browser_tests_enabled() {
-            eprintln!("skipping screenshot save_baseline test; set TALLOW_RUN_BROWSER_LIVE_TESTS=1 to enable");
+            eprintln!(
+                "skipping screenshot save_baseline test; set TALLOW_RUN_BROWSER_LIVE_TESTS=1 to enable"
+            );
             return;
         }
         // Without a live browser, save_baseline fails explicitly instead of
         // claiming a baseline was saved.
-        let result = run_result(r#"
+        let result = run_result(
+            r#"
 fn main() {
     let b = Screenshot.save_baseline("homepage")
     print(b)
 }
-"#);
+"#,
+        );
         match result {
             Ok(v) => {
                 let s = format!("{v:?}").to_lowercase();
@@ -52004,7 +52190,10 @@ fn main() {
         // {proxy, tor, stealth, tier} -> EgressSpec; unknown keys ignored;
         // missing/non-map values yield the all-None default.
         let spec = parse_egress_map(Some(&Value::Map(vec![
-            (Value::String("proxy".into()), Value::String("http://egress:8080".into())),
+            (
+                Value::String("proxy".into()),
+                Value::String("http://egress:8080".into()),
+            ),
             (Value::String("tor".into()), Value::Bool(true)),
             (Value::String("stealth".into()), Value::Bool(true)),
             (Value::String("tier".into()), Value::String("TOR".into())),
@@ -52059,8 +52248,14 @@ fn main() {
             vec!["http://egress:8080".to_string()],
             "map proxy must land in PoolConfig.proxies"
         );
-        assert!(cfg.proxy_pool.is_some(), "map proxy must populate the tiered ProxyPool");
-        assert!(cfg.browser_config.stealth, "map stealth must reach BrowserConfig");
+        assert!(
+            cfg.proxy_pool.is_some(),
+            "map proxy must populate the tiered ProxyPool"
+        );
+        assert!(
+            cfg.browser_config.stealth,
+            "map stealth must reach BrowserConfig"
+        );
         assert!(!cfg.tor_enabled, "tor:false in map must not enable Tor");
         assert_eq!(cfg.max_size, 2);
         // resolve_proxy (the cascade that feeds instance launch config) yields
@@ -52069,8 +52264,10 @@ fn main() {
         let rt = get_browser_runtime();
         let resolved = rt.block_on(async { pool.resolve_proxy(0).await });
         assert_eq!(resolved.as_deref(), Some("http://egress:8080"));
-        let launch =
-            crate::browser::BrowserPool::instance_launch_config(&cfg.browser_config, resolved.as_deref());
+        let launch = crate::browser::BrowserPool::instance_launch_config(
+            &cfg.browser_config,
+            resolved.as_deref(),
+        );
         assert_eq!(launch.proxy.as_deref(), Some("http://egress:8080"));
         assert!(launch.stealth);
     }
@@ -52104,8 +52301,14 @@ fn main() {
             .downcast_ref::<crate::browser::BrowserPool>()
             .expect("pool handle downcast");
         let cfg = pool.config_for_test();
-        assert!(cfg.proxies.is_empty(), "direct tier must not inherit TALLOW_PROXY");
-        assert!(cfg.proxy_pool.is_none(), "direct tier must not build a proxy pool");
+        assert!(
+            cfg.proxies.is_empty(),
+            "direct tier must not inherit TALLOW_PROXY"
+        );
+        assert!(
+            cfg.proxy_pool.is_none(),
+            "direct tier must not build a proxy pool"
+        );
         assert!(!cfg.tor_enabled, "direct tier must not inherit TALLOW_TOR");
     }
 
@@ -52137,10 +52340,12 @@ fn main() {
         // egress map params on BrowserPool.create / Page.goto_antibot) must
         // keep the declaration file lexable/parseable for the doc/conformance
         // surface (doctor --stdlib-scraper parses these decls).
-        let source =
-            std::fs::read_to_string("stdlib/browser.tl").expect("read stdlib/browser.tl");
+        let source = std::fs::read_to_string("stdlib/browser.tl").expect("read stdlib/browser.tl");
         let (tokens, lex_errors) = crate::lexer::tokenize(&source);
-        assert!(lex_errors.is_empty(), "lex errors in stdlib/browser.tl: {lex_errors:?}");
+        assert!(
+            lex_errors.is_empty(),
+            "lex errors in stdlib/browser.tl: {lex_errors:?}"
+        );
         let parsed = crate::parser::Parser::parse(tokens);
         assert!(
             parsed.is_ok(),
@@ -52239,7 +52444,9 @@ fn main() {
     #[test]
     fn test_accessibility_audit_run() {
         if !live_browser_tests_enabled() {
-            eprintln!("skipping accessibility audit run test; set TALLOW_RUN_BROWSER_LIVE_TESTS=1 to enable");
+            eprintln!(
+                "skipping accessibility audit run test; set TALLOW_RUN_BROWSER_LIVE_TESTS=1 to enable"
+            );
             return;
         }
         // Without a live browser the audit returns an honest empty report
@@ -52279,7 +52486,9 @@ fn main() {
     #[test]
     fn test_accessibility_audit_get_tree() {
         if !live_browser_tests_enabled() {
-            eprintln!("skipping accessibility audit get_tree test; set TALLOW_RUN_BROWSER_LIVE_TESTS=1 to enable");
+            eprintln!(
+                "skipping accessibility audit get_tree test; set TALLOW_RUN_BROWSER_LIVE_TESTS=1 to enable"
+            );
             return;
         }
         // Without a live browser the accessibility tree is honestly empty.
@@ -52597,17 +52806,21 @@ fn main() {
     #[test]
     fn test_anti_detect_fingerprint() {
         if !live_browser_tests_enabled() {
-            eprintln!("skipping anti-detect fingerprint test; set TALLOW_RUN_BROWSER_LIVE_TESTS=1 to enable");
+            eprintln!(
+                "skipping anti-detect fingerprint test; set TALLOW_RUN_BROWSER_LIVE_TESTS=1 to enable"
+            );
             return;
         }
         // Without a live browser, fingerprint() fails explicitly instead of
         // fabricating 24-bit color depth / 1920x1080 values.
-        let result = run_result(r#"
+        let result = run_result(
+            r#"
 fn main() {
     let fp = AntiDetect.fingerprint()
     print(fp)
 }
-"#);
+"#,
+        );
         match result {
             Ok(v) => {
                 let s = format!("{v:?}").to_lowercase();
@@ -52643,17 +52856,21 @@ fn main() {
     #[test]
     fn test_anti_detect_webrtc_leak_check() {
         if !live_browser_tests_enabled() {
-            eprintln!("skipping anti-detect webrtc leak test; set TALLOW_RUN_BROWSER_LIVE_TESTS=1 to enable");
+            eprintln!(
+                "skipping anti-detect webrtc leak test; set TALLOW_RUN_BROWSER_LIVE_TESTS=1 to enable"
+            );
             return;
         }
         // Without a live browser, webrtc_leak_check fails explicitly instead of
         // reporting a canned "hidden" local IP.
-        let result = run_result(r#"
+        let result = run_result(
+            r#"
 fn main() {
     let result = AntiDetect.webrtc_leak_check()
     print(result)
 }
-"#);
+"#,
+        );
         match result {
             Ok(v) => {
                 let s = format!("{v:?}").to_lowercase();
@@ -52945,7 +53162,9 @@ fn main() {
     #[test]
     fn test_phase54_sentinel_screenshot_full_pipeline() {
         if !live_browser_tests_enabled() {
-            eprintln!("skipping phase54 sentinel screenshot pipeline test; set TALLOW_RUN_BROWSER_LIVE_TESTS=1 to enable");
+            eprintln!(
+                "skipping phase54 sentinel screenshot pipeline test; set TALLOW_RUN_BROWSER_LIVE_TESTS=1 to enable"
+            );
             return;
         }
         // capture()/capture_element() return honest metadata structs (dimensions
@@ -53080,7 +53299,9 @@ fn main() {
     #[test]
     fn test_phase54_sentinel_accessibility_audit() {
         if !live_browser_tests_enabled() {
-            eprintln!("skipping phase54 sentinel accessibility audit test; set TALLOW_RUN_BROWSER_LIVE_TESTS=1 to enable");
+            eprintln!(
+                "skipping phase54 sentinel accessibility audit test; set TALLOW_RUN_BROWSER_LIVE_TESTS=1 to enable"
+            );
             return;
         }
         // run()/get_tree() return honest empty results without a browser
