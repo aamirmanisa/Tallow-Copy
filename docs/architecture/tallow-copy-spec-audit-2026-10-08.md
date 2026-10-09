@@ -33,7 +33,7 @@ literal string. Both were re-run correctly; the corrected results are the ones r
 |---|---|---|
 | Architecture contract | **Partly inaccurate** | Goal 1 ("one implementation shared by…") is not true of the CLI or `.tl`; `sync` mode is not what the table says |
 | Benchmark protocol | **Unrunnable as written here** | Names a test target that does not exist; demands phase timings the report cannot produce; baselines are Windows-only |
-| Capability claims | **Overstated** | "104 Functions" is stale; `audit-transfers` does not exist; `--vss` is parsed and discarded |
+| Capability claims | **Overstated, then corrected** | "104 Functions" was stale (fixed); `audit-transfers` does not exist (documented); `--vss` was parsed and discarded - **now refused with exit 64** instead of silently ignored |
 | Ultrafast-copy plan | **Sound, superseded in part** | Its own 1000x framing is honest; phases 1-4 are largely delivered, 5 is not started |
 | Tauri app plan/design | **Honest, historically stale** | Task 6 still describes a simulated-progress stub; the app now drives the real engine |
 | Language spec | **Not contradicted** | Interpreter-first reality vs an LLVM build spec; relevant only to the integration plan |
@@ -112,8 +112,10 @@ that mechanism as a precondition rather than leave it implied.
 - "TallowTransfer (104 Functions)": the surface declares **121 functions and 91 structs**
   (212 typed items) in `stdlib/transfer.tl`.
 - "`tallow audit-transfers` — show transfer audit log": no such subcommand exists in the CLI.
-- "VSS Locked Files": `Copy { vss: bool }` exists (`main.rs:579`) and is **discarded** —
-  `vss: _vss` (`main.rs:2877`). The flag is accepted and does nothing, the same inert-surface
+- "VSS Locked Files": `DeltaSync { vss: bool }` exists (`main.rs:579`) and WAS **discarded** —
+  `vss: _vss`. **Fixed 2026-10-08:** passing `--vss` now prints why it cannot work and exits 64
+  (USAGE_ERROR) before touching either tree, with a regression test in `sync_safety_guards`.
+  Previously the flag was accepted and did nothing, the same inert-surface
   defect class as the engine's old verify/link policies. `VssCopy` appears nowhere in source.
 - "Air-Gap QR" / "Air-Gap Audio": research documents only. `--copy-acls` is honest: it is
   implemented for Windows and warns loudly when `icacls` is absent.

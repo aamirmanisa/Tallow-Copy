@@ -564,3 +564,32 @@ fn the_sync_state_database_is_not_copied_to_the_peer() {
         combined(&out)
     );
 }
+
+// ── An unimplemented flag must refuse, not silently do nothing ──────────────
+
+#[test]
+fn the_vss_flag_is_refused_rather_than_ignored() {
+    let scratch = Scratch::new("vss-flag");
+    let source = scratch.join("source");
+    let target = scratch.join("target");
+    make_tree(&source, 1);
+    fs::create_dir_all(&target).expect("create target");
+
+    let out = tallow_str(&[
+        "delta-sync",
+        source.to_str().unwrap(),
+        target.to_str().unwrap(),
+        "--vss",
+    ]);
+    assert_eq!(code(&out), USAGE_ERROR, "{}", combined(&out));
+    assert!(
+        combined(&out).contains("--vss is not implemented"),
+        "the refusal must say why: {}",
+        combined(&out)
+    );
+    assert!(
+        !target.join("f0.bin").exists(),
+        "a refused flag must leave the target untouched: {}",
+        combined(&out)
+    );
+}
