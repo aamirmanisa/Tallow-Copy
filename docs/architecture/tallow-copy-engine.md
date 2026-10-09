@@ -182,6 +182,23 @@ split this document describes.
 | 1-2 skeleton, streaming copy, real verification | done |
 | 3 restartable jobs | partial: per-file resume from a deterministic partial sibling; no engine-side journal |
 | 4 metadata fidelity, links, sparse | done (`SEEK_DATA`/`SEEK_HOLE`) |
-| 5 scheduler and fast I/O backends | **partly started (2026-10-08)**: the engine's copier now tries reflink (`FICLONE`) and `copy_file_range` before its buffered loop, with the same chunking, progress and cancellation granularity as that loop. Measured on btrfs: 512 MiB through the engine at 2,088 MB/s buffered vs 18,202 MB/s with the kernel paths, **8.7x**. `io_uring` is still not evaluated. A job in resume mode never takes a fast path: a reflink is atomic, so an interruption could leave neither a finished file nor a resumable partial. `TALLOW_COPY_DISABLE_FAST_PATH=1` forces the buffered path for measurement or as a workaround. |
-| 6 Tallow API and compiled parity | partial: the `.tl` surface exists but cannot reach `plan()`/`execute()` (see goal 1 above) |
+| 5 scheduler and fast I/O backends | **partly started (2026-10-08)**: the engine's copier now tries reflink (`FICLONE`) and `copy_file_range` before its buffered loop, with the same chunking, progress and cancellation granularity as that loop. Measured on btrfs: 512 MiB through the engine at 2,088 MB/s buffered vs 18,202 MB/s with the kernel paths, **8.7x**. `io_uring` was **evaluated and declined** (2026-10-08): the buffered loop plateaus at 256 KiB-1 MiB, gets *worse* with larger buffers, and does not improve with threads, so syscall cost is not the bottleneck; the kernel fast path is 4.2-5.8x faster. See the audit document. A job in resume mode never takes a fast path: a reflink is atomic, so an interruption could leave neither a finished file nor a resumable partial. `TALLOW_COPY_DISABLE_FAST_PATH=1` forces the buffered path for measurement or as a workaround. |
+| 6 Tallow API and compiled parity | done for this engine: the `.tl` surface reaches `plan()`/`execute()` through the binding (`tests/copy_engine_binding.rs`), including the derived worker count |
 | 7 benchmark harness | Linux smoke exists (`crates/tallow-copy-engine/tests/perf_copy_engine.rs`); the protocol's Windows harnesses have never been run on this hardware |
+
+## Error policy: BestEffort and Strict
+
+`CopyJob::error_policy` decides what happens after a file fails, and it is honoured by both execution
+paths. A caller learns the job failed from `CopyReport::errors` being non-empty (the CLI exits 5).
+
+- `BestEffort` records the failure and copies the rest of the tree, so the destination is as complete
+  as the tree allowed.
+- `Strict` records the failure and stops: the sequential loop ends before the next action, and the
+  parallel collector cancels the worker pool instead of draining its queue, so a Strict run can leave
+  the destination only partly populated.
+
+This knob was previously declared, defaulted and never read - every job behaved as `BestEffort`
+whatever a caller asked for, *including the engine's own default of `Strict`*. The CLI sets
+`BestEffort` explicitly (its long-standing warn-and-continue contract), which is why nothing in the
+product could notice. `CopyJob::copy` still defaults to `Strict`, now truthfully. Pinned by
+`strict_stops_at_the_first_failure_while_best_effort_finishes_the_tree`.
