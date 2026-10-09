@@ -493,7 +493,7 @@ enum Command {
         /// Mirror mode: delete target files not present in source
         #[arg(long)]
         mirror: bool,
-        /// Number of parallel threads (default: 8)
+        /// Number of parallel threads (default: 8; 0 = derive it from the measured path class)
         #[arg(long, short = 'j', default_value = "8")]
         threads: usize,
         /// Exclude file patterns (e.g., *.log *.tmp)
@@ -2870,7 +2870,21 @@ fn real_main() -> anyhow::Result<()> {
             }
 
             // Rebind to the (possibly overridden) values for the rest of the handler.
-            let threads = _threads;
+            //
+            // `-j 0` asks for the count the measurements support instead of a number picked by
+            // hand (same rule the copy engine uses): 1 stream when source and destination share a
+            // volume or the destination is SMB, 2 across a WAN. The measured basis is that more
+            // streams do not help and can hurt - SMB moved 47.2/45.2/35.1/38.4 MB/s at 1/2/3/4
+            // streams, and a WAN SSH pull 13.27/25.20/25.16 MB/s, so its ceiling arrives at two.
+            // The default stays 8 because changing it would silently alter existing callers'
+            // behaviour; this makes the measured answer available without deciding for them.
+            let threads = if _threads == 0 {
+                let derived = tallow_copy_engine::recommended_threads(source, target);
+                eprintln!("  (threads derived from the path class: {derived})");
+                derived
+            } else {
+                _threads
+            };
             let retries = _retries;
             let mirror = _mirror;
             let dry_run = _dry_run;

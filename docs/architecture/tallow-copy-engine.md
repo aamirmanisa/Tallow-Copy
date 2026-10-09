@@ -10,16 +10,25 @@ verification, metadata, journals, and platform I/O.
 - One implementation shared by `copy.file`, `copy.dir`,
   `transfer.fast_copy`, `transfer.fast_copy_dir`, CLI `copy`, CLI
   `delta-sync`, and the Tauri Tallow Copy app.
-  **Partly true (verified 2026-10-08).** What is true now: `CopyEngine.plan` / `CopyEngine.execute`
-  / `CopyEngine.copy` (declared in `stdlib/transfer.tl`, bound in `src/stdlib/copy_engine.rs`)
-  drive the engine's `plan()` and `execute()` from Tallow, and a script can inspect the plan -
-  the actions, the totals, the policies - before executing it. See
-  `tests/copy_engine_binding.rs`.
-  What is still not true: `FileCopy.copy`, `FileCopy.copy_dir` and CLI `copy`/`delta-sync` keep
-  their own planners in `src/stdlib/transfer.rs` (`twoway_compute_plan`, `delta_scan`), with
-  duplicated skip/verify semantics - the >1 GiB lazy-hash defect fixed in October 2026 existed in
-  both copies. Consolidating those is tracked in
-  `docs/architecture/tallow-copy-spec-audit-2026-10-08.md` section 6 (stages 2-3).
+  **True for copying, deliberately not for reconciliation (verified 2026-10-08).**
+  Shared by every one of them now: byte movement (`tallow_copy_engine::copy_file`, which
+  `transfer.rs::copy_file_with_fallback` calls - so every per-file copy `delta-sync` performs goes
+  through the engine), content hashing (`hash_file_hex`; one implementation, after the two copies
+  had already drifted once and the defect had to be fixed twice), and the skip/verify verdicts
+  (`destination_matches`).
+  Planning is shared by the app, CLI `copy` and the Tallow surface: `CopyEngine.plan` /
+  `CopyEngine.execute` / `CopyEngine.copy` (declared in `stdlib/transfer.tl`, bound in
+  `src/stdlib/copy_engine.rs`), with `tallow copy` pinning `SkipPolicy::SizeMtime` +
+  `MetadataPolicy::Timestamps` to keep exactly the behaviour it had. See
+  `tests/copy_engine_binding.rs` and the CLI evidence in
+  `docs/architecture/tallow-copy-spec-audit-2026-10-08.md` section 6.
+  **NOT shared, on purpose:** `delta-sync`'s two-way reconciliation (`twoway_compute_plan`,
+  `delta_scan`, `delta_diff`) and its SQLite state. Deciding what changed on BOTH sides against
+  remembered state is a different capability from copying - this engine is a stateless copier with
+  three dependencies (blake3, filetime, libc), and giving it a state database and merge rules would
+  serve this sentence rather than any user. What was genuinely harmful was the duplicated
+  skip/verify SEMANTICS (the >1 GiB lazy-hash defect existed in both copies at once), and that is
+  now single-owner.
 - Bounded-memory data movement for large files.
 - Honest policies for skip, verify, metadata, links, and error handling.
 - Structured plans and reports that can power CLI, Tallow scripts, Tauri UI,
