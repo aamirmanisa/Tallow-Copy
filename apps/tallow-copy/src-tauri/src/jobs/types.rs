@@ -139,9 +139,20 @@ pub struct JobRequest {
     pub verify_mode: VerifyMode,
     pub metadata_mode: MetadataMode,
     pub backend_mode: BackendMode,
+    /// 0 means derive the count from the source tree and the path class (the engine's
+    /// `recommended_threads_for_tree_path`). No constant is right: eight threads help a small-file tree and
+    /// hurt large files and CIFS.
+    #[serde(default)]
     pub thread_count: u16,
     pub buffer_size_bytes: u64,
     pub delete_policy: DeletePolicy,
+    /// Continue each interrupted file from its deterministic partial sibling. Copy mode only - a mirror or
+    /// sync run has no partial to continue from.
+    #[serde(default)]
+    pub resume: bool,
+    /// Stop the transfer at the first error instead of recording it and continuing.
+    #[serde(default)]
+    pub stop_on_error: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -185,6 +196,11 @@ pub struct RiskSummary {
 pub struct JobPlan {
     pub plan_id: String,
     pub request: JobRequest,
+    /// The worker count this plan will actually use, after derivation. The UI displayed a literal 16
+    /// labelled "AUTO"; this is the number the engine resolved.
+    pub effective_threads: u16,
+    /// Where bundling small files would be faster than copying them one by one.
+    pub bundling_hint: Option<String>,
     pub operations: Vec<PlannedOperation>,
     pub totals: PlanTotals,
     pub risk_summary: RiskSummary,
@@ -414,6 +430,8 @@ mod tests {
             thread_count: 8,
             buffer_size_bytes: 4_194_304,
             delete_policy: DeletePolicy::Review,
+            resume: false,
+            stop_on_error: false,
         };
 
         let value = serde_json::to_value(request).expect("request should serialize");
@@ -449,7 +467,11 @@ mod tests {
                 thread_count: 4,
                 buffer_size_bytes: 1_048_576,
                 delete_policy: DeletePolicy::Never,
+                resume: false,
+                stop_on_error: false,
             },
+            effective_threads: 4,
+            bundling_hint: None,
             operations: vec![PlannedOperation {
                 kind: OperationKind::Verify,
                 source: Some("C:\\Source\\file.bin".to_string()),

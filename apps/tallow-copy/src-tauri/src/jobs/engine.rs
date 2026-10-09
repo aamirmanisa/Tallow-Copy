@@ -183,7 +183,7 @@ impl CopyEngine for NativeTallowEngine {
             MetadataMode::All,
         ];
         capabilities.supported_backend_modes = vec![BackendMode::Auto, BackendMode::ThreadPool];
-        capabilities.supports_resume = false;
+        capabilities.supports_resume = true;
         capabilities.supports_manifest = false;
         capabilities.supports_security_metadata = false;
         capabilities.supports_direct_io = false;
@@ -309,15 +309,54 @@ impl CopyEngine for NativeTallowEngine {
     }
 }
 
+/// The worker count a request will actually use. `0` means derive from the source tree and path class -
+/// one place decides that, so the job the engine runs and the number the UI shows cannot disagree.
+pub(crate) fn effective_thread_count(request: &JobRequest) -> u16 {
+    if request.thread_count == 0 {
+        native::recommended_threads_for_tree_path(
+            std::path::Path::new(&request.source),
+            std::path::Path::new(&request.target),
+        ) as u16
+    } else {
+        request.thread_count
+    }
+}
+
+/// Where the engine would recommend bundling small files instead of copying them one by one. The engine
+/// bundles but does not carry the recommendation in the plan, so it is derived from the same bounded probe
+/// the CLI uses and surfaced to the operator.
+pub(crate) fn bundling_hint(request: &JobRequest) -> Option<String> {
+    let small = native::probe_small_files(std::path::Path::new(&request.source));
+    if small >= native::BUNDLE_MIN_SMALL_FILES {
+        Some(format!(
+            "{small} small file(s) in the source tree: bundling them into archives is likely faster than copying one by one"
+        ))
+    } else {
+        None
+    }
+}
+
 fn native_job_from_request(request: &JobRequest) -> native::CopyJob {
     let mut job = native::CopyJob::copy(&request.source, &request.target);
-    job.mode = match request.mode {
-        TransferMode::Copy => native::CopyMode::Copy,
+    // Resume is an engine CopyMode rather than a flag on the job, so it replaces the mode - and only for a
+    // plain copy. A mirror or sync run has no partial to continue from, and substituting Resume there would
+    // silently change what the mode means.
+    if request.resume && request.mode == TransferMode::Copy {
+        job.mode = native::CopyMode::Resume;
+    } else {
+        job.mode = match request.mode {
+            TransferMode::Copy => native::CopyMode::Copy,
         TransferMode::Sync => native::CopyMode::Sync,
         TransferMode::Mirror if request.delete_policy == DeletePolicy::Never => {
             native::CopyMode::Sync
         }
         TransferMode::Mirror => native::CopyMode::Mirror,
+        };
+    }
+    job.error_policy = if request.stop_on_error {
+        native::ErrorPolicy::Strict
+    } else {
+        native::ErrorPolicy::BestEffort
     };
     job.verify = match request.verify_mode {
         VerifyMode::None => native::VerifyPolicy::None,
@@ -339,7 +378,7 @@ fn native_job_from_request(request: &JobRequest) -> native::CopyJob {
     } else {
         native::LinkPolicy::Skip
     };
-    job.threads = usize::from(request.thread_count.max(1));
+    job.threads = usize::from(effective_thread_count(request));
     job.buffer_size_bytes = request.buffer_size_bytes.max(4096) as usize;
     job
 }
@@ -773,11 +812,73 @@ fn planned_with_state(mut record: JobRecord, state: JobState) -> JobRecord {
 
 #[cfg(test)]
 mod tests {
-    use crate::jobs::engine::{native_job_from_request, CopyEngine, SimulatedEngine};
+    use crate::jobs::engine::{
+        bundling_hint, effective_thread_count, native_job_from_request, CopyEngine, SimulatedEngine,
+    };
     use crate::jobs::store::{default_engine_capabilities, JobStore};
     use crate::jobs::types::{
         BackendMode, DeletePolicy, JobFilters, JobState, MetadataMode, TransferMode, VerifyMode,
     };
+
+    #[test]
+    fn a_zero_thread_count_is_derived_and_a_fixed_one_is_honoured() {
+        let dir = Scratch::new("threads");
+        for i in 0..4 {
+            std::fs::write(dir.path().join(format!("f{i}.bin")), b"x").expect("write");
+        }
+        let target = Scratch::new("threads-target");
+        let mut request = sample_request();
+        request.source = dir.path().to_string_lossy().to_string();
+        request.target = target.path().to_string_lossy().to_string();
+        request.thread_count = 0;
+        let derived = effective_thread_count(&request);
+        assert!(derived > 0);
+        assert_eq!(
+            derived,
+            native::recommended_threads_for_tree_path(dir.path(), target.path()) as u16
+        );
+        request.thread_count = 4;
+        assert_eq!(effective_thread_count(&request), 4);
+    }
+
+    #[test]
+    fn resume_selects_the_engine_resume_mode_for_copy_only() {
+        let mut request = sample_request();
+        request.mode = TransferMode::Copy;
+        request.resume = true;
+        assert!(matches!(
+            native_job_from_request(&request).mode,
+            native::CopyMode::Resume
+        ));
+        // A mirror run has no partial to continue from, so resume must not silently replace its mode.
+        request.mode = TransferMode::Mirror;
+        assert!(matches!(
+            native_job_from_request(&request).mode,
+            native::CopyMode::Mirror
+        ));
+    }
+
+    #[test]
+    fn stop_on_error_selects_the_strict_error_policy() {
+        let mut request = sample_request();
+        request.stop_on_error = false;
+        assert!(matches!(
+            native_job_from_request(&request).error_policy,
+            native::ErrorPolicy::BestEffort
+        ));
+        request.stop_on_error = true;
+        assert!(matches!(
+            native_job_from_request(&request).error_policy,
+            native::ErrorPolicy::Strict
+        ));
+    }
+
+    #[test]
+    fn the_bundling_hint_is_silent_for_a_tree_that_is_not_small_file_heavy() {
+        let mut request = sample_request();
+        request.source = "/definitely/not/a/directory".to_string();
+        assert!(bundling_hint(&request).is_none());
+    }
 
     fn sample_request() -> crate::jobs::types::JobRequest {
         crate::jobs::types::JobRequest {
@@ -791,6 +892,8 @@ mod tests {
             thread_count: 4,
             buffer_size_bytes: 1_048_576,
             delete_policy: DeletePolicy::Review,
+            resume: false,
+            stop_on_error: false,
         }
     }
 
@@ -866,6 +969,10 @@ mod tests {
         fn join(&self, rel: &str) -> PathBuf {
             self.0.join(rel)
         }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
     }
 
     impl Drop for Scratch {
@@ -888,6 +995,8 @@ mod tests {
             thread_count: 4,
             buffer_size_bytes: 1_048_576,
             delete_policy: DeletePolicy::Never,
+            resume: false,
+            stop_on_error: false,
         }
     }
 
