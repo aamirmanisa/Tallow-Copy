@@ -916,10 +916,82 @@ pub fn recommended_threads_for_plan(plan: &CopyPlan) -> usize {
     if plan.bundling_hint().small_files < BUNDLE_MIN_SMALL_FILES {
         return baseline;
     }
+    small_file_thread_count()
+}
+
+/// The worker count worth using once a tree is KNOWN to hold many small files: capped by the machine
+/// and by `SMALL_FILE_THREADS`, because the measured gain from four to eight threads was ~8% while
+/// eight threads were measured slower than four for large files (581 vs 3556 MiB/s).
+fn small_file_thread_count() -> usize {
     std::thread::available_parallelism()
         .map(|cores| cores.get())
         .unwrap_or(1)
         .clamp(1, SMALL_FILE_THREADS)
+}
+
+/// How many directory entries the small-file probe examines before giving up. Answering "is this a
+/// large-file tree?" should not cost a full walk of a large-file tree, so the probe decides from a
+/// bounded sample instead.
+pub const SMALL_FILE_PROBE_ENTRIES: u64 = 4096;
+
+/// Count small files under `root`, examining at most `SMALL_FILE_PROBE_ENTRIES` entries and stopping
+/// as soon as enough have been seen to decide.
+///
+/// Links are not followed: this is a scheduling probe, not a security boundary, but it must never
+/// traverse out of the tree it was pointed at.
+pub fn probe_small_files(root: &Path) -> u64 {
+    probe_small_files_within(root, SMALL_FILE_PROBE_ENTRIES).0
+}
+
+/// The probe itself, with its budget as an argument so the budget can be tested rather than trusted.
+/// Returns the small-file count and how many entries were examined.
+pub fn probe_small_files_within(root: &Path, entry_limit: u64) -> (u64, u64) {
+    let mut examined = 0_u64;
+    let mut small = 0_u64;
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(directory) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&directory) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if examined >= entry_limit || small >= BUNDLE_MIN_SMALL_FILES {
+                return (small, examined);
+            }
+            examined += 1;
+            let Ok(metadata) = entry.metadata() else {
+                continue;
+            };
+            let file_type = metadata.file_type();
+            if file_type.is_symlink() {
+                continue;
+            }
+            if file_type.is_dir() {
+                stack.push(entry.path());
+            } else if metadata.len() <= SMALL_FILE_BYTES {
+                small += 1;
+            }
+        }
+    }
+    (small, examined)
+}
+
+/// Threads for a source/destination pair, derived from the path class AND from what the source tree
+/// actually holds, without needing a plan.
+///
+/// This is the form a caller wants when it has not walked the tree with the engine's planner - the
+/// CLI's `delta-sync` resolves `-j 0` through here. A fixed count cannot be right for both ends of the
+/// measured range: eight threads beat one on a local small-file tree (868 vs 440 MiB/s) while eight
+/// were far slower than one for large files (581 vs 3556 MiB/s) and ~26% slower over CIFS (35 vs 47
+/// MB/s). Deriving from the pair and the tree is better than any single number.
+pub fn recommended_threads_for_tree_path(source: &Path, destination: &Path) -> usize {
+    let baseline = recommended_threads(source, destination);
+    if classify_paths(source, destination) != PathClass::SameVolume {
+        return baseline;
+    }
+    if probe_small_files(source) < BUNDLE_MIN_SMALL_FILES {
+        return baseline;
+    }
+    small_file_thread_count()
 }
 
 /// A file at or below this size counts as "small" for bundling: where each file costs a round
@@ -4192,5 +4264,58 @@ mod tests {
             "the worker pool must be cancelled, not run to completion: copied {}",
             report.copied_files
         );
+    }
+    #[test]
+    fn thread_derivation_follows_the_tree_not_a_fixed_number() {
+        // The measurements this encodes: 8 threads beat 1 on a local small-file tree (868 vs 440
+        // MiB/s), while 8 were ~6x slower than 1 for large local files (581 vs 3556 MiB/s) and ~26%
+        // slower over CIFS (35 vs 47 MB/s). No single number is right for all three, so the count is
+        // derived from the pair and the tree.
+        let tmp = tempfile::tempdir().unwrap();
+        let small_tree = tmp.path().join("small-tree");
+        std::fs::create_dir_all(&small_tree).unwrap();
+        for index in 0..100 {
+            std::fs::write(small_tree.join(format!("f{index:03}.bin")), vec![1u8; 4096]).unwrap();
+        }
+        let large_tree = tmp.path().join("large-tree");
+        std::fs::create_dir_all(&large_tree).unwrap();
+        for index in 0..2 {
+            std::fs::write(large_tree.join(format!("big{index}.bin")), vec![2u8; 4 * 1024 * 1024]).unwrap();
+        }
+        let destination = tmp.path().join("destination");
+
+        let cores = std::thread::available_parallelism().map(|c| c.get()).unwrap_or(1);
+        // The probe stops as soon as it has enough to decide, so a 100-small-file tree reports the
+        // threshold rather than the total: that early exit IS the behaviour being pinned.
+        assert!(
+            probe_small_files(&small_tree) >= BUNDLE_MIN_SMALL_FILES,
+            "a tree of small files must be recognised"
+        );
+        assert_eq!(probe_small_files(&large_tree), 0);
+        assert_eq!(
+            recommended_threads_for_tree_path(&small_tree, &destination),
+            cores.clamp(1, SMALL_FILE_THREADS),
+            "a local tree of small files should use the small-file count"
+        );
+        assert_eq!(
+            recommended_threads_for_tree_path(&large_tree, &destination),
+            recommended_threads(&large_tree, &destination),
+            "a tree without small files keeps the path-class baseline"
+        );
+    }
+
+    #[test]
+    fn the_small_file_probe_respects_its_budget() {
+        // Answering "is this a large-file tree?" must not cost a full walk of a large-file tree, so
+        // the probe stops at its entry budget. Tested rather than trusted: the budget is an argument.
+        let tmp = tempfile::tempdir().unwrap();
+        let tree = tmp.path().join("wide");
+        std::fs::create_dir_all(&tree).unwrap();
+        for index in 0..128 {
+            std::fs::write(tree.join(format!("f{index:03}.bin")), vec![3u8; 8 * 1024 * 1024]).unwrap();
+        }
+        let (small, examined) = probe_small_files_within(&tree, 16);
+        assert_eq!(small, 0);
+        assert_eq!(examined, 16, "the probe must stop at the budget it was given");
     }
 }
