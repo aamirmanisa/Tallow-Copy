@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: resolved
 
 # `copy` onto an existing file path prints a DONE bar and "Copied: 0 files", then blames the parent
 
@@ -33,3 +33,16 @@ directory); never print `DONE` on a run that copied nothing.
 
 Found when a previous aborted benchmark left a 1 GiB file at a path a later run needed as a
 directory. The tool was right to refuse; the reporting is what misleads.
+
+## Comments
+
+**Fixed 2026-10-09** (workspace 774300f; the engine half is published separately).
+
+Re-run of the original repro - copying a tree onto a path that is an existing file:
+
+- exit code 5 (nonzero), and no `DONE` bar
+- the error reads `destination path exists and is not a directory: <path>`
+- a `FAILED - N file(s) could not be copied` banner replaces the bar
+- the summary line reports `Failed: N`
+
+Regression check on the success path: a normal copy still prints `DONE` and `Failed: 0`.
