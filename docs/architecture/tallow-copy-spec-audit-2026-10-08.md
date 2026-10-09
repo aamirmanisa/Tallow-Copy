@@ -405,16 +405,18 @@ fast paths enabled as the ceiling - because that loop is exactly what an async b
 
 Reading it: the loop **plateaus at 256 KiB-1 MiB and degrades with larger buffers**, and adding threads
 does not raise the ~3.5 GiB/s plateau - so per-operation syscall cost is not the limit, and that is the
-only cost io_uring removes. The kernel fast path is **5.6x faster** precisely because it never enters
-userspace at all. The operational targets are the NAS (47 MB/s measured) and the Hetzner link
+only cost io_uring removes. The kernel fast path is **4.2-5.8x faster** (its own measurement varied
+between 15,058 and 20,480 MiB/s across runs, against the loop's ~3.5 GiB/s plateau) precisely because
+it never enters userspace at all. The operational targets are the NAS (47 MB/s measured) and the Hetzner link
 (25 MB/s), one to two orders of magnitude below the loop's plateau, so their bottleneck is the network
 and no syscall interface changes that. The one place concurrency clearly pays is many small files
 (440 -> 868 MiB/s at 8 threads) - already available through `threads`, and it is concurrency, not
 asynchronous I/O, that buys it.
 
-Honest limits: one machine (btrfs on nvme), one run each, and the numbers carry noise - a repeated
-1-thread row read 356 MiB/s instead of 3556, a transient writeback stall that the following run
-absorbed. So this is "not justified here", not a universal claim. Tallow's own io_uring runtime
+Honest limits: one machine (btrfs on nvme), one run each, and the numbers carry noise on both sides -
+a repeated 1-thread row read 356 MiB/s instead of 3556 (a transient writeback stall the following run
+absorbed), and the fast-path ceiling itself came out 15,058 MiB/s in one run and 20,480 in another.
+That is why the comparison is quoted as the range 4.2-5.8x rather than a single figure. So this is "not justified here", not a universal claim. Tallow's own io_uring runtime
 (`src/runtime/io_uring_runtime.rs`, feature `io-uring-backend`) is not reusable by the engine in any
 case: the engine crate is standalone and publishable, so it must not depend on the `tallow` crate;
 io_uring there would mean a new optional dependency in the engine itself.
