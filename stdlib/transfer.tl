@@ -164,6 +164,12 @@ struct CopyEngineReport {
     errors: []String,
 }
 
+/// NOTE on `skip`: `"manifest"` is accepted but NOT IMPLEMENTED as a manifest lookup - the engine
+/// substitutes a full content hash comparison, which is stronger than a manifest check but reads
+/// both files rather than consulting a manifest, so it is far slower on large trees. `"hash"` and
+/// `"size_mtime_hash"` behave exactly as named. This is stated in the engine's own docs; it is
+/// repeated here because this is where a script author chooses.
+///
 /// Plan a copy job without moving any bytes, and return the plan for inspection.
 /// threads = 0 means auto: the engine decides it from the walked tree - the measured path class,
 /// and, for a local volume holding many small files, more workers (the small-file mix is what makes

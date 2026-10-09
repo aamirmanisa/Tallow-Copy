@@ -147,7 +147,7 @@ Source (.tl)
 
 ---
 
-## 2. CLI Commands (70)
+## 2. CLI Commands (79 documented)
 
 ### Core Language Commands
 
@@ -221,7 +221,7 @@ Source (.tl)
 |---------|------------|
 | `tallow send <file>` | Send file over QUIC with code phrase |
 | `tallow receive <code>` | Receive file using code phrase |
-| `tallow copy <src> <dst>` | Fast parallel file copy |
+| `tallow copy <src> <dst>` | Fast parallel file copy (`--resume` continues each interrupted file from its partial sibling; local paths only) |
 | `tallow delta-sync <src> <dst>` | Delta sync with 22 flags (see below) |
 | `tallow share <file>` | Share file via download link |
 | `tallow chat` | Start encrypted real-time chat |

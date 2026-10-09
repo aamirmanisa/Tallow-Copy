@@ -501,6 +501,12 @@ enum Command {
         /// Destination path or s3://bucket/key URL
         #[arg()]
         dst: String,
+        /// Continue each interrupted file from its deterministic partial sibling (`.name.tallow-partial`
+        /// beside the destination), which a resume run deliberately leaves behind on failure. Local
+        /// paths only: a finished destination makes any partial stale, so it is ignored rather than
+        /// spliced in.
+        #[arg(long)]
+        resume: bool,
     },
     /// Delta sync between directories
     DeltaSync {
@@ -2559,7 +2565,11 @@ fn real_main() -> anyhow::Result<()> {
                 }
             }
         }
-        Command::Copy { ref src, ref dst } => {
+        Command::Copy {
+            ref src,
+            ref dst,
+            resume,
+        } => {
             use tallow::interp::Value;
 
             // ── S3 URL routing ─────────────────────────────────────────────
@@ -2578,6 +2588,16 @@ fn real_main() -> anyhow::Result<()> {
 
             let src_is_s3 = src.starts_with("s3://");
             let dst_is_s3 = dst.starts_with("s3://");
+
+            // `--resume` is an engine mode that continues a file from a partial sibling ON DISK. The
+            // s3 branch below never reaches that engine path, so accepting the flag there would be a
+            // silently-ignored option - the one thing this CLI refuses to have.
+            if resume && (src_is_s3 || dst_is_s3) {
+                eprintln!(
+                    "error: --resume applies to local paths only (it continues each file from a partial sibling on disk)"
+                );
+                std::process::exit(exit_codes::USAGE_ERROR);
+            }
 
             if src_is_s3 || dst_is_s3 {
                 // Cloud copy routing:
@@ -2732,6 +2752,12 @@ fn real_main() -> anyhow::Result<()> {
                 // 0 = derive the worker count from the tree and the measured path class (a local
                 //     small-file tree gets more than one worker), instead of a fixed pool.
                 job.threads = 0;
+                if resume {
+                    // Resume mode is what makes the engine write to the deterministic partial sibling
+                    // and keep it on failure; every other mode uses a transient temp file that a
+                    // crash takes with it, so an interrupted transfer had nothing to continue from.
+                    job.mode = tallow_copy_engine::CopyMode::Resume;
+                }
 
                 let plan = match tallow_copy_engine::plan(job) {
                     Ok(plan) => plan,

@@ -4074,4 +4074,30 @@ mod tests {
         job.threads = 3;
         assert_eq!(plan(job).unwrap().job.threads, 3);
     }
+    #[test]
+    fn skip_policy_manifest_behaves_exactly_as_hash() {
+        // `SkipPolicy::Manifest` is documented as NOT IMPLEMENTED, substituted by a full hash
+        // comparison - which is STRONGER than the manifest lookup the name promises, but different
+        // work (it reads both files rather than consulting a manifest), and it is selectable from a
+        // Tallow script. This pins the substitution so the doc and the behaviour cannot drift apart.
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("source.bin");
+        let destination = tmp.path().join("destination.bin");
+        std::fs::write(&source, vec![5u8; 4096]).unwrap();
+
+        std::fs::write(&destination, vec![5u8; 4096]).unwrap();
+        for policy in [SkipPolicy::Hash, SkipPolicy::Manifest] {
+            assert!(
+                destination_matches(&source, &destination, &policy).unwrap(),
+                "{policy:?} must see identical files as matching"
+            );
+        }
+        std::fs::write(&destination, vec![6u8; 4096]).unwrap();
+        for policy in [SkipPolicy::Hash, SkipPolicy::Manifest] {
+            assert!(
+                !destination_matches(&source, &destination, &policy).unwrap(),
+                "{policy:?} must see differing files as differing"
+            );
+        }
+    }
 }
