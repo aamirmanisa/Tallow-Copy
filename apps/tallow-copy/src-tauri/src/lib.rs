@@ -4,8 +4,8 @@ pub mod jobs;
 
 #[cfg(not(test))]
 use commands::{
-    cancel_job, execute_job, get_engine_capabilities, get_job, get_settings, list_jobs, pause_job,
-    plan_job, resume_job, select_path, update_settings,
+    cancel_job, execute_job, get_engine_capabilities, get_job, get_settings, list_job_history,
+    list_jobs, pause_job, plan_job, record_job_history, resume_job, select_path, update_settings,
 };
 #[cfg(not(test))]
 use diagnostics::{get_diagnostics_log_path, reveal_diagnostics_log, write_diagnostic_log};
@@ -24,7 +24,7 @@ pub fn run() {
     diagnostics::log_info("starting Tallow Copy application");
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(JobStore::default())
+        .manage(JobStore::with_history(crate::jobs::store::history_path()))
         .invoke_handler(tauri::generate_handler![
             app_status,
             get_engine_capabilities,
@@ -36,6 +36,8 @@ pub fn run() {
             cancel_job,
             list_jobs,
             get_job,
+            list_job_history,
+            record_job_history,
             get_settings,
             update_settings,
             get_diagnostics_log_path,
