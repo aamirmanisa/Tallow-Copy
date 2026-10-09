@@ -2234,14 +2234,23 @@ fn plan_mirror_deletes(
             )
         })?;
 
-        if !source_path.exists() {
-            if metadata.is_file() {
+        // Both sides are compared WITHOUT following links, and that is what keeps deletions inside
+        // the destination: a symlinked directory here is a link, not a tree to walk into, so mirror
+        // can never delete through it. The same lstat view is why an orphaned LINK used to be skipped
+        // entirely - a link is neither a file nor a directory - which contradicted mirror's contract
+        // of deleting destination entries the source does not have. `remove_file` removes a link
+        // itself and never what it points at, so a link is deleted as a link.
+        let source_has_entry = source_path.symlink_metadata().is_ok();
+        if !source_has_entry {
+            let is_link = metadata.file_type().is_symlink();
+            if metadata.is_file() || is_link {
                 actions.push(CopyAction {
                     kind: CopyActionKind::Delete,
                     source: None,
                     destination: destination_path,
                     relative_path,
-                    bytes: metadata.len(),
+                    // A link's `len` is the length of its target path, not data, so it is not bytes.
+                    bytes: if is_link { 0 } else { metadata.len() },
                     reason: "mirror target has no matching source".to_string(),
                 });
             }
