@@ -6,6 +6,13 @@ It separates raw full-copy throughput from the workflows where Tallow can make
 large wins: no-op sync, incremental sync, sparse/clone paths, restart, and
 verified copy.
 
+**Platform twin (added 2026-10-08).** Everything below was written for Windows: the harnesses are
+PowerShell and the baselines are Windows tools. The operational targets for this project are a
+Linux workstation, an SMB/CIFS NAS and a Hetzner host over SSH, where none of those baselines run
+and none of those harnesses have ever been executed. The POSIX block under "Baselines" is the part
+that has actually been measured here; until a Windows run is recorded, every Windows-only gate in
+this document is **unverified**, not satisfied.
+
 ## Benchmark Classes
 
 Run each class as its own result group. Do not combine full-copy throughput with
@@ -105,6 +112,28 @@ Optional baseline:
 fastcopy.exe /cmd=diff /auto_close <src> /to=<dst>
 ```
 
+POSIX baseline commands - the ones that run on the hardware this project actually uses:
+
+```sh
+cp -a <src> <dst>                         # plain tree copy
+rsync -a --delete <src>/ <dst>/           # incremental tree sync
+tar -C <src> -cf - . | tar -C <dst> -xf - # archive pipeline (the shape used for bulk NAS moves)
+/usr/bin/time -v <cmd>                    # wall clock plus peak RSS
+```
+
+Measured reference points (2026-10-08; recorded so a new measurement can be judged plausible
+without re-running the whole matrix):
+
+- SMB/CIFS NAS over Wi-Fi, 1040 Mbit/s PHY: write 43.6 MB/s, read 50.9-55.3 MB/s; 1/2/3/4
+  concurrent streams 47.2 / 45.2 / 35.1 / 38.4 MB/s - i.e. **no parallel scaling**, and four
+  streams is slower than one; small files 7-11 ms each; 1000 x 64 KiB bundled into a tar archive
+  2.1x faster than the same bytes file-by-file.
+- WAN, Hetzner host over SSH forced-command pull, RTT 133.71 ms: 13.27 MB/s single stream;
+  25.20 MB/s at two streams (1.90x); 25.16 MB/s at three (ceiling ~201 Mbit/s, reached with two
+  lanes). Per-stream share barely drops at two lanes, then collapses at three.
+
+These are reference points, not gates. They exist so a surprising result stands out.
+
 Tallow engine commands should record the exact binary, profile, commit, and
 policy used. The `max` profile is the competitive benchmark profile.
 
@@ -133,7 +162,29 @@ Record these values for each measured run:
 
 Use at least five measured runs after one warm-up run. Report median and p95.
 
+Since 2026-10-08 `CopyReport` carries `CopyTimings` (`plan_ms`, `copy_ms`, `verify_ms`), so scan,
+copy and verify figures no longer need external instrumentation. Two honest qualifications:
+scanning and planning are ONE phase in this engine (`plan_ms`) because the plan is built during
+the walk, and `verify_ms` is a **subset** of `copy_ms` rather than an addition to it. Physical
+bytes written and peak RSS still require caller-side sampling.
+
+Run the in-repo smoke with `cargo test -p tallow-copy-engine --test perf_copy_engine -- --ignored --nocapture`.
+
 ## Acceptance Gates
+
+Two preconditions apply to the gates below, both measured rather than assumed:
+
+- **Change detection must be named.** The no-op gates ("warm no-op sync at least 100x", the
+  manifest stretch gate) presuppose that unchanged files can be *recognised*. On the SMB/CIFS
+  share used here they cannot be recognised by mtime: the server re-stamps mtime within seconds of
+  a write, so a destination-mtime comparison never matches and no mtime-based no-op ever fires.
+  A run of these gates must state its mechanism - source-keyed manifest, explicit change list, or
+  preserved timestamps via `MetadataPolicy::Timestamps` - or the number is meaningless. The same
+  effect means the engine's own warm pass only skips when timestamps were preserved.
+- **Every gate carries a path class.** Measured on this hardware, SMB/CIFS shows no parallel
+  scaling (47.2 -> 38.4 MB/s from 1 to 4 streams) while WAN SSH gets 1.90x from exactly two streams
+  and nothing from three. A single global thread count is wrong for both classes, and a gate quoted
+  without its path class cannot be compared to another run.
 
 Initial gates:
 
@@ -165,9 +216,15 @@ skip cache, manifest, sparse preservation, clone/range copy, or block delta.
 
 ## Rust Perf Smoke
 
-The ignored integration smoke test validates that the harness files exist and
-that the in-process copy engine can plan, copy, and skip a tiny temp dataset:
+The smoke generates its own tiny dataset (one 32 MiB file plus eight 4 KiB files), plans and
+copies it, and re-plans a warm pass. It asserts that the report carries phase timings, that a warm
+pass with no verification request plans only skips, and that a warm pass *with* verification
+requested upgrades every unchanged file from Skip to Verify rather than skipping it silently.
 
-```powershell
-cargo test --test perf_copy_engine copy_engine_perf_smoke_tiny_dataset -- --ignored --nocapture
+```sh
+cargo test -p tallow-copy-engine --test perf_copy_engine -- --ignored --nocapture
 ```
+
+It is `#[ignore]`d because it writes ~32 MiB, and it needs `--nocapture` to print the metrics
+block. Before 2026-10-08 this section named a test target that did not exist in the repository; the
+command above is the one that runs.

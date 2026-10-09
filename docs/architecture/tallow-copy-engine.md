@@ -10,6 +10,12 @@ verification, metadata, journals, and platform I/O.
 - One implementation shared by `copy.file`, `copy.dir`,
   `transfer.fast_copy`, `transfer.fast_copy_dir`, CLI `copy`, CLI
   `delta-sync`, and the Tauri Tallow Copy app.
+  **Not yet true (verified 2026-10-08):** `plan()`/`execute()` are driven by the Tauri app and
+  this crate's own tests only. The `.tl` surface and the CLI route through
+  `src/stdlib/transfer.rs`, which carries its own planners (`twoway_compute_plan`, `delta_scan`)
+  and duplicated skip/verify semantics - the >1 GiB lazy-hash defect fixed in October 2026
+  existed in both copies. Consolidation is tracked in
+  `docs/architecture/tallow-copy-spec-audit-2026-10-08.md` section 6.
 - Bounded-memory data movement for large files.
 - Honest policies for skip, verify, metadata, links, and error handling.
 - Structured plans and reports that can power CLI, Tallow scripts, Tauri UI,
@@ -23,20 +29,33 @@ verification, metadata, journals, and platform I/O.
 | --- | --- |
 | `copy` | Copy missing or changed source entries to destination. |
 | `mirror` | Make destination source-equivalent, including deletes. |
-| `sync` | Incrementally update destination according to skip policy. |
+| `sync` | **Alias of `copy` in this engine** (`lib.rs`: "one-way sync without deletions (same as Copy)"). The incrementality the name suggests comes from the skip policy, not the mode. Give it distinct semantics or keep the synonym - do not document it as a third behaviour. |
 | `verify` | Verify destination against source or manifest without copying. |
 | `resume` | Continue an interrupted journaled job. |
 | `dry_run` | Plan work without writing or deleting. |
 
 ## Policies
 
-| Policy | Values |
-| --- | --- |
-| Skip | `size_mtime`, `size_mtime_hash`, `hash`, `manifest` |
-| Verify | `none`, `size`, `sampled_hash`, `full_hash`, `read_after_write`, `manifest` |
-| Metadata | `data_only`, `timestamps`, `attributes`, `security`, `owner`, `all` |
-| Links | `skip`, `preserve`, `follow` |
-| Errors | `best_effort`, `strict` |
+Nothing here is silently ignored: a policy this build cannot honour fails at plan time and again
+at execute time (`validate_policies`), so a hand-built `CopyPlan` cannot bypass the check either.
+
+| Policy | Values | State (verified 2026-10-08) |
+| --- | --- | --- |
+| Skip | `size_mtime`, `size_mtime_hash`, `hash`, `manifest` | All planned. `manifest` is an **alias of `hash`**: it does a real full-hash comparison, it simply has no manifest backing. |
+| Verify | `none`, `size`, `sampled_hash`, `full_hash`, `read_after_write`, `manifest` | `manifest` is **refused** with `Unsupported` - it does not quietly degrade to a hash. The rest are implemented, and a copy action's `reason` states the verification that will actually run. |
+| Metadata | `data_only`, `timestamps`, `attributes`, `security`, `owner`, `all` | `security` and `owner` are **refused** with `Unsupported`; the rest are implemented. |
+| Links | `skip`, `preserve`, `follow` | Implemented. `preserve` recreates the link and copies zero bytes; `follow` descends under an ancestor loop guard. |
+| Errors | `best_effort`, `strict` | Implemented. |
+
+Skip-policy cost model - the cheapest-looking choice is not always the cheap one:
+
+- `size_mtime` - two stats per file, O(files). Cannot see a same-size, same-mtime change.
+- `size_mtime_hash` - as above plus a full read and hash of **both** files wherever they already
+  match, i.e. O(bytes) over the in-sync majority. This is the assurance variant and the only skip
+  policy that catches a same-size/same-mtime impostor; dropping the hash would make it identical
+  to `size_mtime`.
+- `hash` - reads and hashes both files unconditionally, O(bytes) always.
+- `manifest` - as `hash`.
 
 ## Data Contract
 
@@ -48,15 +67,20 @@ dry-run flag.
 verify, delete, mkdir, metadata, or error. Mirror deletes must be visible in the
 plan before execution.
 
-`CopyReport` records copied, skipped, verified, deleted, bytes copied, and
-structured errors.
+`CopyReport` records copied, skipped, verified, deleted, bytes copied, structured errors, and
+phase timings (`CopyTimings`: `plan_ms`, `copy_ms`, `verify_ms` and a `total_ms()` accessor).
+Scanning and planning are ONE phase here (`plan_ms`) because the plan is built during the walk;
+`verify_ms` is a subset of `copy_ms` because files are verified as they finish. No other engine
+state is needed to satisfy the benchmark protocol's metric list.
 
 `CopyError` records category, message, optional path, retryability, and a
 recommended action. UI and CLI code should not parse raw OS error strings.
 
 ## Execution Pipeline
 
-1. Normalize and validate paths.
+1. Validate paths (existence is checked symlink-aware). **Normalisation is NOT performed**:
+   relative paths, `..` segments and trailing slashes are used as given, and the engine's only
+   `canonicalize` call lives in the `follow` loop guard. Callers must normalise.
 2. Scan source and destination metadata.
 3. Build a typed plan using the requested skip and mirror policies.
 4. Execute actions through a bounded-memory file copy path.
@@ -74,3 +98,14 @@ basic recursive copy, and destination-byte full-hash verification.
 The later optimization phases replace the simple copy executor with streaming
 copy, restart journals, metadata fidelity, sparse handling, and adaptive I/O
 backends without changing the top-level contract.
+
+### State of those phases (verified 2026-10-08)
+
+| Phase (`docs/plans/2026-05-12-tallow-ultrafast-copy-tool.md`) | State |
+| --- | --- |
+| 1-2 skeleton, streaming copy, real verification | done |
+| 3 restartable jobs | partial: per-file resume from a deterministic partial sibling; no engine-side journal |
+| 4 metadata fidelity, links, sparse | done (`SEEK_DATA`/`SEEK_HOLE`) |
+| 5 scheduler and fast I/O backends | **not started**: no `io_uring`, `copy_file_range` or `FICLONE` anywhere in `src/` or `crates/` |
+| 6 Tallow API and compiled parity | partial: the `.tl` surface exists but cannot reach `plan()`/`execute()` (see goal 1 above) |
+| 7 benchmark harness | Linux smoke exists (`crates/tallow-copy-engine/tests/perf_copy_engine.rs`); the protocol's Windows harnesses have never been run on this hardware |

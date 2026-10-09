@@ -233,7 +233,7 @@ Source (.tl)
 | `tallow watch <src> <dst>` | Watch directory for changes and sync |
 | `tallow pack <dir> <out>` | Pack directory into TWD archive |
 | `tallow unpack <archive>` | Unpack TWD archive |
-| `tallow audit-transfers` | Show transfer audit log |
+| `tallow audit-transfers` | Show transfer audit log - **not implemented**: no such subcommand exists in the CLI (verified 2026-10-08) |
 | `tallow validate-file <file>` | Validate file type by magic bytes |
 | `tallow retain <dir>` | Apply retention policy to directory |
 | `tallow live-view` | Share live browser session for remote viewing |
@@ -263,7 +263,8 @@ Source (.tl)
 --bytes           Show progress in bytes
 -q                Quiet mode
 --verify          Verify copies with BLAKE3
---vss             Use Volume Shadow Copy for locked files (Windows)
+--vss             Use Volume Shadow Copy for locked files (Windows) - **accepted and discarded**
+                  off Windows: the flag is parsed and dropped (`vss: _vss`), so it shadows nothing today
 ```
 
 ### Browser Management
@@ -493,7 +494,13 @@ fn main() {
 
 ---
 
-## 5. TallowTransfer (104 Functions)
+## 5. TallowTransfer (121 Functions, 91 Types)
+
+> Verified 2026-10-08 against `stdlib/transfer.tl`, which declares 121 functions and 91 structs.
+> Rows describing research or Windows-only behaviour are marked below. Claim-by-claim audit:
+> `docs/architecture/tallow-copy-spec-audit-2026-10-08.md`.
+>
+> This count read "104 Functions" until 2026-10-08.
 
 ### Transfer Modes
 
@@ -508,8 +515,8 @@ fn main() {
 | **Chat** | QUIC encrypted | Real-time encrypted text messaging |
 | **Group Chat** | QUIC multicast | Encrypted group messaging |
 | **Cloud Sync** | S3/GCS/Azure APIs | Cloud storage integration |
-| **Air-Gap QR** | Visual encoding | Transfer data via QR codes (no network) |
-| **Air-Gap Audio** | FSK modem (BFSK) | Transfer data via audio (no network) |
+| **Air-Gap QR** | Visual encoding | Transfer data via QR codes (no network) - *research; not implemented in `src/`* |
+| **Air-Gap Audio** | FSK modem (BFSK) | Transfer data via audio (no network) - *research; not implemented in `src/`* |
 
 ### Security Features
 
