@@ -233,7 +233,8 @@ Source (.tl)
 | `tallow watch <src> <dst>` | Watch directory for changes and sync |
 | `tallow pack <dir> <out>` | Pack directory into TWD archive |
 | `tallow unpack <archive>` | Unpack TWD archive |
-| `tallow audit-transfers` | Show transfer audit log - **not implemented**: no such subcommand exists in the CLI (verified 2026-10-08) |
+| `tallow audit-transfers` | Show the transfer audit LOG (`--format text\|json`, `--save <file>`) |
+| `tallow verify-transfer` | Verify a transfer's result, read-only: compares a target against a source and reports missing / differing / extra files (`--verify size\|hash\|hash-all`, `--json`, `--limit`). Exits 0 when in sync, 9 when it finds differences, 64 on a bad `--verify` |
 | `tallow validate-file <file>` | Validate file type by magic bytes |
 | `tallow retain <dir>` | Apply retention policy to directory |
 | `tallow live-view` | Share live browser session for remote viewing |

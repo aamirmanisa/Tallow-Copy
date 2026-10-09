@@ -19,6 +19,8 @@ mod exit_codes {
     #[allow(dead_code)]
     pub const NETWORK_ERROR: i32 = 7;
     pub const ICE: i32 = 8;
+    /// `verify-transfer` found differences between source and target.
+    pub const VERIFY_MISMATCH: i32 = 9;
     pub const USAGE_ERROR: i32 = 64;
     #[allow(dead_code)]
     pub const INTERRUPTED: i32 = 130;
@@ -470,6 +472,26 @@ enum Command {
         /// Decryption password
         #[arg(long)]
         password: String,
+    },
+    /// Verify a transfer's result: compare a target against a source, read-only, and report what is
+    /// missing, what differs and what is extra. (For the transfer audit LOG, see `audit-transfers`.)
+    VerifyTransfer {
+        /// Source tree to compare against
+        #[arg(long)]
+        source: PathBuf,
+        /// Target tree to audit
+        #[arg(long)]
+        target: PathBuf,
+        /// How a match is decided: `size` (size+mtime, cheap), `hash` (confirms matches by reading
+        /// both sides), `hash-all` (hashes regardless of size and mtime)
+        #[arg(long, default_value = "size")]
+        verify: String,
+        /// Emit JSON instead of the human report
+        #[arg(long)]
+        json: bool,
+        /// Cap how many differing paths are listed
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
     },
     /// Fast file copy — supports s3://bucket/key URLs for cloud storage
     Copy {
@@ -2495,6 +2517,48 @@ fn real_main() -> anyhow::Result<()> {
             }
             return Ok(());
         }
+        Command::VerifyTransfer {
+            ref source,
+            ref target,
+            ref verify,
+            json,
+            limit,
+        } => {
+            use tallow_copy_engine::SkipPolicy;
+            let skip = match verify.as_str() {
+                "size" => SkipPolicy::SizeMtime,
+                "hash" => SkipPolicy::SizeMtimeHash,
+                "hash-all" => SkipPolicy::Hash,
+                other => {
+                    eprintln!(
+                        "error: unknown --verify '{other}' (expected: size, hash, hash-all)"
+                    );
+                    std::process::exit(exit_codes::USAGE_ERROR);
+                }
+            };
+            match tallow::stdlib::transfer::audit_transfers(source, target, skip, verify, limit) {
+                Ok(audit) => {
+                    if json {
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&audit.to_json())
+                                .unwrap_or_else(|_| "{}".to_string())
+                        );
+                    } else {
+                        print!("{}", audit.to_human());
+                    }
+                    std::process::exit(if audit.is_clean() {
+                        exit_codes::SUCCESS
+                    } else {
+                        exit_codes::VERIFY_MISMATCH
+                    });
+                }
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    std::process::exit(exit_codes::IO_ERROR);
+                }
+            }
+        }
         Command::Copy { ref src, ref dst } => {
             use tallow::interp::Value;
 
@@ -3118,11 +3182,10 @@ fn real_main() -> anyhow::Result<()> {
             /// (`transfer.rs::collect_paths_recursive`) excludes it and its WAL/SHM siblings; this
             /// scan did not, so a source tree containing one had it counted and COPIED to the peer
             /// as if it were data.
+            // One owner for the rule: the library predicate, shared with `audit-transfers` and
+            // already used by `collect_paths_recursive`.
             fn is_sync_bookkeeping(file_name: &str) -> bool {
-                matches!(
-                    file_name,
-                    ".tallow-sync.db" | ".tallow-sync.db-shm" | ".tallow-sync.db-wal"
-                )
+                tallow::stdlib::transfer::is_sync_bookkeeping(file_name)
             }
 
             fn walk_dir_parallel(
