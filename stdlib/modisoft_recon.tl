@@ -107,3 +107,76 @@ fn flight(url: String) -> String
 // JSON array of {urlkey, timestamp, original, statuscode, mimetype} objects
 // — one per snapshot — with the CDX header row skipped.
 fn wayback_cdx(domain: String, limit: Int?) -> String
+
+// ---- cryptographic provenance + contract extraction (2026-10-21) ----
+
+// Live TLS handshake against a public endpoint. Returns JSON
+// {host, port, addr, status, handshake_ok, tls_version, cipher_suite, alpn,
+//  validated, validation_error, leaf_sha256, leaf_bytes,
+//  chain:[{sha256, bytes}], tls_error?}. `validated` is the REAL WebPKI
+// verdict against the Mozilla root store — the capture wrapper delegates to
+// the standard verifier rather than accepting everything. Public handshake
+// data only: a TLS client never receives private key material.
+fn tls_peer(host: String, port: Int?) -> String
+
+// GET a public artefact and hash it. Returns JSON
+// {url, final_url, status, content_type, server_header, bytes, sha256}.
+// Use it to pin evidence: the digest is the proof the bytes did not change
+// between two observations.
+fn content_digest(url: String) -> String
+
+// DNS-over-HTTPS lookup (Cloudflare JSON API, plain GET). type is one of
+// A, AAAA, CNAME, MX, TXT, NS, CAA, SRV, SOA (default A). Returns JSON
+// {name, type, status (0 = NOERROR), answers:[{name, type, ttl, data}]}.
+fn dns_records(name: String, type: String?) -> String
+
+// Fetch an OpenAPI/Swagger document and reduce it to an inventory. Returns
+// JSON {url, status, spec_version, title, api_version, servers, host,
+// base_path, global_security, security_schemes:[{name, type, in, header}],
+// counts:{operations, reads, writes},
+// operations:[{method, path, operation_id, summary, auth_declared,
+// request_content_types}], sha256}. Scheme NAMES and header names only —
+// a spec contains no credential values and none are produced.
+fn openapi_surface(url: String) -> String
+
+// Scrub credentials and personal data out of a capture before it is stored
+// or shared. Returns JSON {status, bytes_in, bytes_out, redactions,
+// by_class:{jwt, bearer_token, api_key, …, email, phone}, redacted}.
+// The redacted text is the only form that leaves the process — the original
+// bytes are never echoed back, so a leak cannot be re-created from this call.
+fn redact_artifact(text: String) -> String
+
+// Document an Azure SAS credential **without using it**. Parses the query
+// claims and reports {service, account, container, blob, resource_scope,
+// container_scope, permissions, start, expiry, days_remaining, sig_present,
+// sig_len, risk:[…]}. The signature is reported only as a length — never a
+// value — and no request is made to the signed URL.
+fn sas_parse(url: String) -> String
+
+// Group hosts by the SHA-256 of their leaf certificate. One TLS handshake per
+// host, no HTTP. Returns JSON {hosts_requested, hosts_with_certificate,
+// distinct_leaf_certificates, shared_certificate_groups, groups:[{leaf_sha256,
+// host_count, validated_count, shared, members:[{host, validated, tls_version,
+// alpn}]}], errors}. Hosts sharing a leaf are operated by the same team.
+fn cert_siblings(hosts: [String]) -> String
+
+// Diff two published OpenAPI documents (staging vs production, before vs
+// after). Returns JSON {a, b, drift:{operations_a, operations_b, added,
+// removed, added_count, removed_count, global_security_a, global_security_b,
+// security_schemes_added, security_schemes_removed, identical_operation_set}}.
+// Only operation keys and scheme NAMES are reported — no example values.
+fn spec_drift(url_a: String, url_b: String) -> String
+
+// Probe the same path list against two hosts and report only where they
+// disagree. Returns JSON {base_a, base_b, delta:{paths, identical, changed,
+// changes:[{path, a:{status, hint}, b:{status, hint}, status_changed}]}}.
+// The login-gate discriminator is the status/hint pair, not the body.
+fn route_delta(base_a: String, base_b: String, paths: [String]) -> String
+
+// One GET, transport-security verdict. Returns JSON {url, final_url,
+// policy:{http_status, hsts, hsts_max_age, content_security_policy,
+// x_frame_options, x_content_type_options, referrer_policy,
+// permissions_policy, access_control_allow_origin, server, x_powered_by,
+// cookies:[{name, secure, http_only, same_site}], missing, weak,
+// missing_count}}. Cookie values are never reported.
+fn header_policy(url: String) -> String

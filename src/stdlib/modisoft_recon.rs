@@ -21,6 +21,12 @@
 //!      tenant/apiBaseUrl payload on the public login HTML.
 //!   5. `wayback_cdx(domain, limit?)` — Wayback CDX row dump for a domain
 //!      (historical page/slot discovery).
+//!   6. `tls_peer(host, port?)` / `content_digest(url)` / `dns_records(name,
+//!      type?)` / `openapi_surface(url)` — cryptographic provenance: live TLS
+//!      parameters + certificate-chain SHA-256 + real WebPKI verdict, artefact
+//!      digests, DoH records, and a normalized OpenAPI operation inventory.
+//!      These read public handshake/HTTP data only; no key material is
+//!      reachable from a client handshake and none is ever produced.
 //!
 //! # 🔴 READ-ONLY POLICY (non-negotiable — do not bypass)
 //!
@@ -78,10 +84,13 @@
 use super::StdlibResult;
 use super::http::RateGovernor;
 use crate::interp::Value;
-use serde_json::json;
+use regex::Regex;
+use serde_json::{json, Value as JsonValue};
+use sha2::{Digest, Sha256};
 use std::collections::HashSet;
-use std::sync::{LazyLock, Mutex};
-use std::time::{Duration, Instant};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use ureq::ResponseExt;
 
 // =====================================================================
@@ -329,6 +338,1044 @@ fn gov_json_get(url: &str) -> Result<String, String> {
 }
 
 // =====================================================================
+// Cryptographic provenance + contract extraction (2026-10-21)
+// =====================================================================
+//
+// These four functions answer "is this surface what it claims to be, and
+// what does it promise?" without ever touching key material:
+//
+//   tls_peer(host, port?)      live TLS handshake → negotiated version /
+//                              cipher / ALPN + SHA-256 of every certificate
+//                              in the chain, and whether the chain validates
+//                              against the Mozilla root store. Public
+//                              handshake data only; private key material is
+//                              not reachable from a client handshake.
+//   content_digest(url)        GET a public artefact and hash it (SHA-256)
+//                              so a later reader can prove the bytes did not
+//                              change between observations.
+//   dns_records(name, type?)   DoH JSON lookup (A/AAAA/CNAME/MX/TXT/NS/CAA)
+//                              — records, not resolver opinions.
+//   openapi_surface(url)       fetch an OpenAPI/Swagger document and reduce
+//                              it to an inventory: operations by method,
+//                              declared auth per operation, request content
+//                              types, security-scheme NAMES (never values).
+//
+// The module never extracts, guesses or replays credentials. A spec's
+// auth-scheme entry is a declaration ("this route expects a header"), not a
+// secret, and the digest functions hash public bytes only.
+
+/// SHA-256 of a byte slice, lowercase hex.
+fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(64);
+    for byte in digest {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
+
+/// What the verifier captured during a handshake.
+#[derive(Debug, Default, Clone)]
+struct TlsCapture {
+    leaf_sha256: Option<String>,
+    leaf_len: usize,
+    chain: Vec<(String, usize)>,
+    validated: bool,
+    validation_error: Option<String>,
+}
+
+/// Delegating verifier: captures the presented chain, then runs the REAL
+/// WebPKI verification so the result still means something. Returning
+/// `Ok` unconditionally would turn "validated" into a constant `true`.
+#[derive(Debug)]
+struct CapturingVerifier {
+    inner: Arc<dyn rustls::client::danger::ServerCertVerifier>,
+    state: Mutex<TlsCapture>,
+}
+
+impl rustls::client::danger::ServerCertVerifier for CapturingVerifier {
+    fn verify_server_cert(
+        &self,
+        end_entity: &rustls::pki_types::CertificateDer<'_>,
+        intermediates: &[rustls::pki_types::CertificateDer<'_>],
+        server_name: &rustls::pki_types::ServerName<'_>,
+        ocsp_response: &[u8],
+        now: rustls::pki_types::UnixTime,
+    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        {
+            let mut st = self.state.lock().unwrap();
+            st.leaf_sha256 = Some(sha256_hex(end_entity.as_ref()));
+            st.leaf_len = end_entity.as_ref().len();
+            st.chain = intermediates
+                .iter()
+                .map(|c| (sha256_hex(c.as_ref()), c.as_ref().len()))
+                .collect();
+        }
+        let result =
+            self.inner
+                .verify_server_cert(end_entity, intermediates, server_name, ocsp_response, now);
+        let mut st = self.state.lock().unwrap();
+        match &result {
+            Ok(_) => {
+                st.validated = true;
+                st.validation_error = None;
+            }
+            Err(e) => {
+                st.validated = false;
+                st.validation_error = Some(format!("{e}"));
+            }
+        }
+        result
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &rustls::pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        self.inner.verify_tls12_signature(message, cert, dss)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &rustls::pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        self.inner.verify_tls13_signature(message, cert, dss)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        self.inner.supported_verify_schemes()
+    }
+}
+
+/// Handshake timeout for `tls_peer`.
+const TLS_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// One live TLS handshake against a public endpoint.
+fn tls_inspect(host: &str, port: u16) -> serde_json::Value {
+    let mut out = json!({"host": host, "port": port, "status": "OK"});
+
+    let addrs: Vec<SocketAddr> = match (host, port).to_socket_addrs() {
+        Ok(iter) => iter.collect(),
+        Err(e) => {
+            out["status"] = json!("ERR");
+            out["error"] = json!(net_err(&format!("resolve {host}:{port}: {e}")));
+            return out;
+        }
+    };
+    let addr = match addrs.first() {
+        Some(a) => *a,
+        None => {
+            out["status"] = json!("ERR");
+            out["error"] = json!(net_err(&format!("resolve {host}:{port}: no address")));
+            return out;
+        }
+    };
+    out["addr"] = json!(addr.to_string());
+
+    let _ = rustls::crypto::ring::default_provider().install_default();
+
+    let mut roots = rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let inner: Arc<dyn rustls::client::danger::ServerCertVerifier> =
+        match rustls::client::WebPkiServerVerifier::builder(Arc::new(roots)).build() {
+            Ok(v) => v,
+            Err(e) => {
+                out["status"] = json!("ERR");
+                out["error"] = json!(format!("modisoft_recon:tls: verifier build: {e}"));
+                return out;
+            }
+        };
+
+    let verifier = Arc::new(CapturingVerifier {
+        inner,
+        state: Mutex::new(TlsCapture::default()),
+    });
+
+    let mut config = rustls::ClientConfig::builder()
+        .dangerous()
+        .with_custom_certificate_verifier(verifier.clone())
+        .with_no_client_auth();
+    // Offer ALPN explicitly. Without this the client proposes nothing and
+    // `alpn` comes back null for every peer — which reads as "server offers
+    // no ALPN" when it is really "we never asked".
+    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+
+    let server_name = match rustls::pki_types::ServerName::try_from(host.to_string()) {
+        Ok(n) => n,
+        Err(e) => {
+            out["status"] = json!("ERR");
+            out["error"] = json!(param_err(&format!("host: invalid server name: {e}")));
+            return out;
+        }
+    };
+
+    let mut sock = match TcpStream::connect_timeout(&addr, TLS_TIMEOUT) {
+        Ok(s) => s,
+        Err(e) => {
+            out["status"] = json!("ERR");
+            out["error"] = json!(net_err(&format!("connect {addr}: {e}")));
+            return out;
+        }
+    };
+    let _ = sock.set_read_timeout(Some(TLS_TIMEOUT));
+    let _ = sock.set_write_timeout(Some(TLS_TIMEOUT));
+
+    let mut conn = match rustls::ClientConnection::new(Arc::new(config), server_name) {
+        Ok(c) => c,
+        Err(e) => {
+            out["status"] = json!("ERR");
+            out["error"] = json!(format!("modisoft_recon:tls: client conn: {e}"));
+            return out;
+        }
+    };
+
+    let handshake = conn.complete_io(&mut sock);
+    let capture = verifier.state.lock().unwrap().clone();
+
+    out["handshake_ok"] = json!(handshake.is_ok());
+    if let Err(e) = &handshake {
+        out["handshake_error"] = json!(format!("{e}"));
+    }
+    out["validated"] = json!(capture.validated);
+    out["validation_error"] = json!(capture.validation_error);
+    out["leaf_sha256"] = json!(capture.leaf_sha256);
+    out["leaf_bytes"] = json!(capture.leaf_len);
+    out["chain"] = json!(capture
+        .chain
+        .iter()
+        .map(|(digest, len)| json!({"sha256": digest, "bytes": len}))
+        .collect::<Vec<_>>());
+
+    out["tls_version"] = json!(conn.protocol_version().map(|v| format!("{v:?}")));
+    out["cipher_suite"] = json!(conn
+        .negotiated_cipher_suite()
+        .map(|cs| format!("{:?}", cs.suite())));
+    out["alpn"] = json!(conn
+        .alpn_protocol()
+        .map(|p| String::from_utf8_lossy(p).to_string()));
+
+    out
+}
+
+/// `tls_peer(host, port?) -> String` (JSON).
+fn tls_peer(args: Vec<Value>) -> StdlibResult {
+    let host = arg_string(&args, 0, "host")?.trim().to_string();
+    validate_domain(&host)?;
+    let port = arg_int_opt(&args, 1, "port")?.unwrap_or(443);
+    if !(1..=65535).contains(&port) {
+        return Err(param_err("port: must be 1..=65535"));
+    }
+    Ok(Value::String(tls_inspect(&host, port as u16).to_string()))
+}
+
+/// `content_digest(url) -> String` (JSON).
+fn content_digest(args: Vec<Value>) -> StdlibResult {
+    let url = arg_string(&args, 0, "url")?.trim().to_string();
+    validate_http_url(&url)?;
+    match fp_get(&url, &fp_headers(), true) {
+        Ok(resp) => {
+            let ct = resp.header("content-type").unwrap_or("").to_string();
+            let server = resp.header("server").unwrap_or("").to_string();
+            Ok(Value::String(
+                json!({
+                    "url": url,
+                    "final_url": resp.final_url,
+                    "status": resp.status,
+                    "content_type": ct,
+                    "server_header": server,
+                    "bytes": resp.len,
+                    "sha256": sha256_hex(resp.body.as_bytes()),
+                })
+                .to_string(),
+            ))
+        }
+        Err(e) => Ok(Value::String(
+            json!({"url": url, "status": "ERR", "error": e}).to_string(),
+        )),
+    }
+}
+
+/// Record types accepted by `dns_records`.
+const DNS_TYPES: &[&str] = &["A", "AAAA", "CNAME", "MX", "TXT", "NS", "CAA", "SRV", "SOA"];
+
+/// `dns_records(name, type?) -> String` (JSON).
+///
+/// DoH via Cloudflare's JSON API — a plain GET, so it rides the same governor
+/// and proxy configuration as the rest of the module.
+fn dns_records(args: Vec<Value>) -> StdlibResult {
+    let name = arg_string(&args, 0, "name")?.trim().to_string();
+    validate_domain(&name)?;
+    let requested = arg_string_opt(&args, 1, "type")?
+        .unwrap_or_else(|| "A".to_string())
+        .to_uppercase();
+    if !DNS_TYPES.contains(&requested.as_str()) {
+        return Err(param_err(&format!(
+            "type: '{requested}' not in {DNS_TYPES:?}"
+        )));
+    }
+
+    let url = format!(
+        "https://cloudflare-dns.com/dns-query?name={name}&type={requested}"
+    );
+    let headers = vec![
+        ("User-Agent".to_string(), USER_AGENT.to_string()),
+        ("Accept".to_string(), "application/dns-json".to_string()),
+    ];
+
+    match fp_get(&url, &headers, true) {
+        Ok(resp) => {
+            let doc: serde_json::Value = match serde_json::from_str(&resp.body) {
+                Ok(v) => v,
+                Err(e) => {
+                    return Ok(Value::String(
+                        json!({
+                            "name": name, "type": requested, "status": "ERR",
+                            "error": shape_err(&format!("DoH body is not JSON: {e}"))
+                        })
+                        .to_string(),
+                    ));
+                }
+            };
+            let answers = doc
+                .get("Answer")
+                .and_then(|v| v.as_array())
+                .map(|rows| {
+                    rows.iter()
+                        .map(|a| {
+                            json!({
+                                "name": a.get("name"),
+                                "type": a.get("type"),
+                                "ttl": a.get("TTL"),
+                                "data": a.get("data"),
+                            })
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            Ok(Value::String(
+                json!({
+                    "name": name,
+                    "type": requested,
+                    "status": doc.get("Status").and_then(|v| v.as_i64()).unwrap_or(-1),
+                    "answers": answers,
+                })
+                .to_string(),
+            ))
+        }
+        Err(e) => Ok(Value::String(
+            json!({"name": name, "type": requested, "status": "ERR", "error": e}).to_string(),
+        )),
+    }
+}
+
+/// HTTP methods an OpenAPI path item may declare.
+const OPENAPI_METHODS: &[&str] = &[
+    "get", "put", "post", "delete", "patch", "head", "options", "trace",
+];
+
+/// `openapi_surface(url) -> String` (JSON).
+///
+/// Reduces a published OpenAPI/Swagger document to an inventory a human can
+/// act on: which operations exist, which of them are reads, which declare
+/// auth, and which content types they accept. Security-scheme NAMES and
+/// header names are reported; no credential values exist in a spec and none
+/// are ever produced here.
+fn openapi_surface(args: Vec<Value>) -> StdlibResult {
+    let url = arg_string(&args, 0, "url")?.trim().to_string();
+    validate_http_url(&url)?;
+
+    let resp = match fp_get(&url, &fp_headers(), true) {
+        Ok(r) => r,
+        Err(e) => {
+            return Ok(Value::String(
+                json!({"url": url, "status": "ERR", "error": e}).to_string(),
+            ));
+        }
+    };
+    if resp.status != 200 {
+        return Ok(Value::String(
+            json!({
+                "url": url, "status": "ERR",
+                "error": http_err(resp.status, &url)
+            })
+            .to_string(),
+        ));
+    }
+    match serde_json::from_str::<serde_json::Value>(&resp.body) {
+        Ok(doc) => Ok(Value::String(
+            openapi_summarise(&doc, &url, &resp.body).to_string(),
+        )),
+        Err(e) => Ok(Value::String(
+            json!({
+                "url": url, "status": "ERR",
+                "error": shape_err(&format!("spec body is not JSON: {e}"))
+            })
+            .to_string(),
+        )),
+    }
+}
+
+/// Pure summariser: document in, inventory out. Split from the fetch so the
+/// classification is unit-testable without a transport (and without racing
+/// the shared fixture seam).
+fn openapi_summarise(doc: &serde_json::Value, url: &str, body: &str) -> serde_json::Value {
+    let scheme_names: Vec<serde_json::Value> = doc
+        .pointer("/components/securitySchemes")
+        .and_then(|v| v.as_object())
+        .map(|map| {
+            map.iter()
+                .map(|(name, scheme)| {
+                    json!({
+                        "name": name,
+                        "type": scheme.get("type"),
+                        "in": scheme.get("in"),
+                        "header": scheme.get("name"),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let mut operations: Vec<serde_json::Value> = Vec::new();
+    let mut reads = 0usize;
+    let mut writes = 0usize;
+    if let Some(paths) = doc.get("paths").and_then(|v| v.as_object()) {
+        for (path, item) in paths {
+            for method in OPENAPI_METHODS {
+                let Some(op) = item.get(*method) else { continue };
+                let is_read = *method == "get" || *method == "head";
+                if is_read {
+                    reads += 1;
+                } else {
+                    writes += 1;
+                }
+                let content_types: Vec<String> = op
+                    .pointer("/requestBody/content")
+                    .and_then(|v| v.as_object())
+                    .map(|m| m.keys().cloned().collect())
+                    .unwrap_or_default();
+                let summary = op
+                    .get("summary")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .chars()
+                    .take(160)
+                    .collect::<String>();
+                operations.push(json!({
+                    "method": method.to_uppercase(),
+                    "path": path,
+                    "operation_id": op.get("operationId"),
+                    "summary": summary,
+                    "auth_declared": op.get("security").is_some(),
+                    "request_content_types": content_types,
+                }));
+            }
+        }
+    }
+
+    json!({
+        "url": url,
+        "status": "OK",
+        "spec_version": doc.get("openapi").or_else(|| doc.get("swagger")),
+        "title": doc.pointer("/info/title"),
+        "api_version": doc.pointer("/info/version"),
+        "servers": doc.get("servers"),
+        "host": doc.get("host"),
+        "base_path": doc.get("basePath"),
+        "global_security": doc.get("security"),
+        "security_schemes": scheme_names,
+        "counts": {"operations": operations.len(), "reads": reads, "writes": writes},
+        "operations": operations,
+        "sha256": sha256_hex(body.as_bytes()),
+    })
+}
+
+// =====================================================================
+// Evidence hygiene and provenance helpers
+// =====================================================================
+
+/// Permission letters accepted in an Azure SAS `sp=` claim.
+const SAS_PERMS: &[(char, &str)] = &[
+    ('r', "read"),
+    ('a', "add"),
+    ('c', "create"),
+    ('w', "write"),
+    ('d', "delete"),
+    ('l', "list"),
+    ('t', "tag"),
+    ('i', "immutable"),
+    ('m', "move"),
+    ('e', "execute"),
+    ('o', "ownership"),
+    ('p', "permissions"),
+];
+
+/// One redaction rule: a named class, its matcher, and the replacement.
+struct RedactRule {
+    label: &'static str,
+    re: Regex,
+    rep: &'static str,
+}
+
+/// Ordered redaction rules. `sas_signature` runs first so a signed URL loses
+/// its credential before the generic key/value rule can capture the whole
+/// query string.
+static REDACT_RULES: LazyLock<Vec<RedactRule>> = LazyLock::new(|| {
+    let mk = |label: &'static str, pat: &str, rep: &'static str| RedactRule {
+        label,
+        re: Regex::new(pat).expect("static redaction pattern"),
+        rep,
+    };
+    vec![
+        mk(
+            "sas_signature",
+            r"(?i)([?&;]sig=)[A-Za-z0-9%+/_=\-]+",
+            "${1}[REDACTED]",
+        ),
+        mk(
+            "bearer_token",
+            r"(?i)(bearer\s+)[A-Za-z0-9\-._~+/]{8,}=*",
+            "${1}[REDACTED]",
+        ),
+        mk(
+            "jwt",
+            r"\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{4,}\b",
+            "[REDACTED_JWT]",
+        ),
+        mk(
+            "aws_key",
+            r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b",
+            "[REDACTED_AWS_KEY]",
+        ),
+        mk(
+            "api_key",
+            r"\bsk-[A-Za-z0-9_\-]{16,}\b",
+            "[REDACTED_API_KEY]",
+        ),
+        mk(
+            "github_token",
+            r"\bgh[pousr]_[A-Za-z0-9]{20,}\b",
+            "[REDACTED_GITHUB_TOKEN]",
+        ),
+        mk(
+            "credential_pair",
+            r#"(?i)((?:api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|password|passwd|secret)["']?\s*[:=]\s*["']?)([A-Za-z0-9\-._~+/]{6,})"#,
+            "${1}[REDACTED]",
+        ),
+        mk("email", r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b", "[EMAIL]"),
+        mk(
+            "phone",
+            r"\+?\b1?[\s.\-]?\(?\d{3}\)?[\s.\-]?\d{3}[\s.\-]?\d{4}\b",
+            "[PHONE]",
+        ),
+    ]
+});
+
+/// Scrub every credential and personal-data class out of `input`.
+///
+/// Returns the redacted text plus per-class hit counts so an evidence file can
+/// state *what* was removed without ever storing it.
+fn redact_text(input: &str) -> (String, Vec<(&'static str, usize)>) {
+    let mut out = input.to_string();
+    let mut counts: Vec<(&'static str, usize)> = Vec::new();
+    for rule in REDACT_RULES.iter() {
+        let hits = rule.re.find_iter(&out).count();
+        if hits > 0 {
+            out = rule.re.replace_all(&out, rule.rep).into_owned();
+            counts.push((rule.label, hits));
+        }
+    }
+    (out, counts)
+}
+
+/// `redact_artifact(text) -> String` (JSON) — make a capture safe to share.
+fn redact_artifact(args: Vec<Value>) -> StdlibResult {
+    let text = arg_string(&args, 0, "text")?;
+    let (clean, counts) = redact_text(&text);
+    let mut by_class = serde_json::Map::new();
+    let mut total = 0usize;
+    for (label, n) in counts {
+        by_class.insert(label.to_string(), json!(n));
+        total += n;
+    }
+    Ok(Value::String(
+        json!({
+            "status": "OK",
+            "bytes_in": text.len(),
+            "bytes_out": clean.len(),
+            "redactions": total,
+            "by_class": by_class,
+            "redacted": clean,
+        })
+        .to_string(),
+    ))
+}
+
+/// Days since 1970-01-01 for a proleptic Gregorian date (Hinnant's algorithm).
+fn civil_to_days(y: i64, m: i64, d: i64) -> i64 {
+    let y = y - i64::from(m <= 2);
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 7_194_68
+}
+
+fn days_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| (d.as_secs() / 86_400) as i64)
+        .unwrap_or(0)
+}
+
+/// Parse an Azure SAS timestamp (`2028-05-31T21:00:00Z`, percent-encoded ok).
+fn sas_day(ts: &str) -> Option<i64> {
+    let decoded = urlencoding::decode(ts)
+        .map(|c| c.into_owned())
+        .unwrap_or_else(|_| ts.to_string());
+    let date = decoded.split('T').next()?;
+    let mut it = date.split('-');
+    let y: i64 = it.next()?.parse().ok()?;
+    let m: i64 = it.next()?.parse().ok()?;
+    let d: i64 = it.next()?.parse().ok()?;
+    Some(civil_to_days(y, m, d))
+}
+
+/// Summarise a signed URL **without fetching it**: what the credential covers,
+/// for how long, and which dangerous permissions it carries.
+fn sas_summarise(url: &str) -> JsonValue {
+    let Some((base, query)) = url.split_once('?') else {
+        return json!({"url": url, "status": "NOT_SIGNED", "detail": "no query string"});
+    };
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    for kv in query.split('&') {
+        let Some((k, v)) = kv.split_once('=') else { continue };
+        let decoded = urlencoding::decode(v)
+            .map(|c| c.into_owned())
+            .unwrap_or_else(|_| v.to_string());
+        pairs.push((k.to_ascii_lowercase(), decoded));
+    }
+    let get = |name: &str| {
+        pairs
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.clone())
+    };
+    let sp = get("sp").unwrap_or_default();
+    let sig = get("sig");
+    let permissions: Vec<&str> = sp
+        .chars()
+        .filter_map(|c| {
+            SAS_PERMS
+                .iter()
+                .find(|(letter, _)| *letter == c)
+                .map(|(_, word)| *word)
+        })
+        .collect();
+    let unknown: String = sp
+        .chars()
+        .filter(|c| !SAS_PERMS.iter().any(|(letter, _)| letter == c))
+        .collect();
+
+    let after_scheme = base.split_once("://").map(|(_, rest)| rest).unwrap_or(base);
+    let mut host_and_rest = after_scheme.splitn(2, '/');
+    let host = host_and_rest.next().unwrap_or("");
+    let rest = host_and_rest.next().unwrap_or("");
+    let (container, blob) = match rest.split_once('/') {
+        Some((c, b)) => (c, b),
+        None => (rest, ""),
+    };
+
+    let resource = get("sr").unwrap_or_default();
+    let container_scope = resource.eq_ignore_ascii_case("c");
+    let expiry = get("se");
+    let days_remaining = expiry.as_deref().and_then(sas_day).map(|d| d - days_now());
+
+    let mut risk: Vec<&str> = Vec::new();
+    if container_scope {
+        risk.push("container_scope_not_blob");
+    }
+    if permissions.contains(&"list") {
+        risk.push("enumerate_every_blob_under_scope");
+    }
+    if permissions.contains(&"write") || permissions.contains(&"create") || permissions.contains(&"add") {
+        risk.push("can_write");
+    }
+    if permissions.contains(&"delete") {
+        risk.push("can_delete");
+    }
+    if permissions.contains(&"permissions") || permissions.contains(&"ownership") {
+        risk.push("can_change_acl");
+    }
+    if days_remaining.unwrap_or(0) > 365 {
+        risk.push("long_lived_over_one_year");
+    }
+
+    json!({
+        "status": "OK",
+        "scheme_host": host,
+        "service": if host.contains(".blob.") { "blob" }
+                   else if host.contains(".file.") { "file" }
+                   else if host.contains(".queue.") { "queue" }
+                   else if host.contains(".table.") { "table" }
+                   else { "unknown" },
+        "account": host.split('.').next().unwrap_or(""),
+        "container": container,
+        "blob": blob,
+        "resource_scope": resource,
+        "container_scope": container_scope,
+        "permissions_raw": sp,
+        "permissions": permissions,
+        "unrecognised_permission_letters": unknown,
+        "start": get("st"),
+        "expiry": expiry,
+        "expiry_version": get("sv"),
+        "days_remaining": days_remaining,
+        "sig_present": sig.is_some(),
+        "sig_len": sig.map(|s| s.len()).unwrap_or(0),
+        "risk": risk,
+    })
+}
+
+/// `sas_parse(url) -> String` (JSON) — document a leaked SAS without using it.
+fn sas_parse(args: Vec<Value>) -> StdlibResult {
+    let url = arg_string(&args, 0, "url")?.trim().to_string();
+    validate_http_url(&url)?;
+    Ok(Value::String(sas_summarise(&url).to_string()))
+}
+
+/// Collect a `Value::Array` of strings.
+fn arg_strings(args: &[Value], idx: usize, name: &str) -> Result<Vec<String>, String> {
+    let Some(Value::Array(items)) = args.get(idx) else {
+        return Err(param_err(&format!("{name}: expected an array of strings")));
+    };
+    items
+        .iter()
+        .map(|v| match v {
+            Value::String(s) => Ok(s.clone()),
+            _ => Err(param_err(&format!("{name}: every item must be a string"))),
+        })
+        .collect()
+}
+
+/// `cert_siblings(hosts) -> String` (JSON) — group hosts by leaf certificate.
+fn cert_siblings(args: Vec<Value>) -> StdlibResult {
+    let hosts = arg_strings(&args, 0, "hosts")?;
+    if hosts.is_empty() {
+        return Err(param_err("hosts: at least one host is required"));
+    }
+    let mut errors: Vec<JsonValue> = Vec::new();
+    let mut leaves: Vec<(String, JsonValue)> = Vec::new();
+    for host in hosts.iter().take(200) {
+        let host = host.trim();
+        if let Err(e) = validate_domain(host) {
+            errors.push(json!({"host": host, "error": e}));
+            continue;
+        }
+        let info = tls_inspect(host, 443);
+        match info.get("leaf_sha256").and_then(|v| v.as_str()) {
+            Some(digest) if !digest.is_empty() => leaves.push((digest.to_string(), info)),
+            _ => errors.push(json!({
+                "host": host,
+                "error": info.get("error").cloned().unwrap_or(json!("no certificate captured")),
+            })),
+        }
+    }
+
+    let mut order: Vec<String> = Vec::new();
+    let mut groups: std::collections::HashMap<String, Vec<JsonValue>> =
+        std::collections::HashMap::new();
+    for (digest, info) in leaves.iter() {
+        if !groups.contains_key(digest) {
+            order.push(digest.clone());
+        }
+        groups.entry(digest.clone()).or_default().push(json!({
+            "host": info.get("host"),
+            "validated": info.get("validated"),
+            "tls_version": info.get("tls_version"),
+            "alpn": info.get("alpn"),
+        }));
+    }
+
+    let grouped: Vec<JsonValue> = order
+        .iter()
+        .map(|digest| {
+            let members = groups.get(digest).cloned().unwrap_or_default();
+            let validated = members
+                .iter()
+                .filter(|m| m.get("validated") == Some(&json!(true)))
+                .count();
+            json!({
+                "leaf_sha256": digest,
+                "host_count": members.len(),
+                "validated_count": validated,
+                "shared": members.len() > 1,
+                "members": members,
+            })
+        })
+        .collect();
+
+    Ok(Value::String(
+        json!({
+            "status": "OK",
+            "hosts_requested": hosts.len(),
+            "hosts_with_certificate": leaves.len(),
+            "distinct_leaf_certificates": grouped.len(),
+            "shared_certificate_groups": grouped.iter().filter(|g| g.get("shared") == Some(&json!(true))).count(),
+            "groups": grouped,
+            "errors": errors,
+        })
+        .to_string(),
+    ))
+}
+
+/// Operation keys (`METHOD /path`) declared by an OpenAPI document.
+fn spec_operations(doc: &JsonValue) -> std::collections::BTreeSet<String> {
+    let mut out = std::collections::BTreeSet::new();
+    if let Some(paths) = doc.get("paths").and_then(|v| v.as_object()) {
+        for (path, item) in paths {
+            let Some(obj) = item.as_object() else { continue };
+            for method in obj.keys() {
+                if OPENAPI_METHODS.contains(&method.as_str()) {
+                    out.insert(format!("{} {}", method.to_uppercase(), path));
+                }
+            }
+        }
+    }
+    out
+}
+
+fn scheme_names(doc: &JsonValue) -> std::collections::BTreeSet<String> {
+    doc.pointer("/components/securitySchemes")
+        .and_then(|v| v.as_object())
+        .map(|m| m.keys().cloned().collect())
+        .unwrap_or_default()
+}
+
+/// Pure spec diff so it can be tested without a network.
+fn spec_diff(a: &JsonValue, b: &JsonValue) -> JsonValue {
+    let ops_a = spec_operations(a);
+    let ops_b = spec_operations(b);
+    let added: Vec<&String> = ops_b.difference(&ops_a).collect();
+    let removed: Vec<&String> = ops_a.difference(&ops_b).collect();
+    let schemes_a = scheme_names(a);
+    let schemes_b = scheme_names(b);
+
+    json!({
+        "operations_a": ops_a.len(),
+        "operations_b": ops_b.len(),
+        "added": added.iter().take(200).map(|s| s.to_string()).collect::<Vec<_>>(),
+        "removed": removed.iter().take(200).map(|s| s.to_string()).collect::<Vec<_>>(),
+        "added_count": added.len(),
+        "removed_count": removed.len(),
+        "global_security_a": a.get("security"),
+        "global_security_b": b.get("security"),
+        "security_schemes_added": schemes_b.difference(&schemes_a).cloned().collect::<Vec<_>>(),
+        "security_schemes_removed": schemes_a.difference(&schemes_b).cloned().collect::<Vec<_>>(),
+        "api_version_a": a.pointer("/info/version"),
+        "api_version_b": b.pointer("/info/version"),
+        "identical_operation_set": ops_a == ops_b,
+    })
+}
+
+/// `spec_drift(url_a, url_b) -> String` (JSON) — what differs between two
+/// published OpenAPI documents (staging vs production, before vs after).
+fn spec_drift(args: Vec<Value>) -> StdlibResult {
+    let url_a = arg_string(&args, 0, "url_a")?.trim().to_string();
+    let url_b = arg_string(&args, 1, "url_b")?.trim().to_string();
+    validate_http_url(&url_a)?;
+    validate_http_url(&url_b)?;
+
+    let fetch = |url: &str| -> Result<(JsonValue, String), String> {
+        let resp = fp_get(url, &fp_headers(), true)?;
+        if resp.status != 200 {
+            return Err(format!("modisoft_recon:http:{} {url}", resp.status));
+        }
+        let doc: JsonValue = serde_json::from_str(&resp.body)
+            .map_err(|e| shape_err(&format!("{url}: not JSON: {e}")))?;
+        Ok((doc, resp.body))
+    };
+
+    let (doc_a, body_a) = fetch(&url_a)?;
+    let (doc_b, body_b) = fetch(&url_b)?;
+    let sum_a = openapi_summarise(&doc_a, &url_a, &body_a);
+    let sum_b = openapi_summarise(&doc_b, &url_b, &body_b);
+
+    Ok(Value::String(
+        json!({
+            "status": "OK",
+            "a": sum_a,
+            "b": sum_b,
+            "drift": spec_diff(&doc_a, &doc_b),
+        })
+        .to_string(),
+    ))
+}
+
+/// Pure status-diff core for `route_delta`.
+fn route_delta_rows(rows: &[(String, u16, String, u16, String)]) -> JsonValue {
+    let mut changed: Vec<JsonValue> = Vec::new();
+    let mut same = 0usize;
+    for (path, sa, ha, sb, hb) in rows {
+        if sa == sb && ha == hb {
+            same += 1;
+            continue;
+        }
+        changed.push(json!({
+            "path": path,
+            "a": {"status": sa, "hint": ha},
+            "b": {"status": sb, "hint": hb},
+            "status_changed": sa != sb,
+        }));
+    }
+    json!({
+        "paths": rows.len(),
+        "identical": same,
+        "changed": changed.len(),
+        "changes": changed,
+    })
+}
+
+/// `route_delta(base_a, base_b, paths) -> String` (JSON) — the same path list
+/// against two hosts, reported only where they disagree.
+fn route_delta(args: Vec<Value>) -> StdlibResult {
+    let base_a = arg_string(&args, 0, "base_a")?.trim().to_string();
+    let base_b = arg_string(&args, 1, "base_b")?.trim().to_string();
+    validate_http_url(&base_a)?;
+    validate_http_url(&base_b)?;
+    let paths = arg_paths_opt(&args, 2, "paths")?.ok_or_else(|| param_err("paths: required"))?;
+    if paths.is_empty() {
+        return Err(param_err("paths: at least one path is required"));
+    }
+
+    let mut rows: Vec<(String, u16, String, u16, String)> = Vec::new();
+    for path in paths.iter().take(200) {
+        let url_a = join_base_path(&base_a, path);
+        let url_b = join_base_path(&base_b, path);
+        let resp_a = fp_get(&url_a, &fp_headers(), false)?;
+        let resp_b = fp_get(&url_b, &fp_headers(), false)?;
+        rows.push((
+            path.clone(),
+            resp_a.status,
+            route_hint(&resp_a),
+            resp_b.status,
+            route_hint(&resp_b),
+        ));
+    }
+
+    Ok(Value::String(
+        json!({
+            "status": "OK",
+            "base_a": base_a,
+            "base_b": base_b,
+            "delta": route_delta_rows(&rows),
+        })
+        .to_string(),
+    ))
+}
+
+/// Evaluate transport-security headers — pure, so it is testable offline.
+fn header_policy_eval(status: u16, headers: &[(String, String)]) -> JsonValue {
+    let h = |name: &str| {
+        headers
+            .iter()
+            .rev()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.clone())
+    };
+    let hsts = h("strict-transport-security");
+    let csp = h("content-security-policy");
+    let xfo = h("x-frame-options");
+    let acao = h("access-control-allow-origin");
+
+    let max_age = hsts.as_deref().and_then(|v| {
+        v.split(';')
+            .find_map(|p| p.trim().strip_prefix("max-age=").and_then(|n| n.trim().parse::<u64>().ok()))
+    });
+
+    let cookies: Vec<JsonValue> = headers
+        .iter()
+        .filter(|(k, _)| k == "set-cookie")
+        .map(|(_, v)| {
+            let lower = v.to_ascii_lowercase();
+            json!({
+                "name": v.split_once('=').map(|(n, _)| n.trim()).unwrap_or(""),
+                "secure": lower.contains("secure"),
+                "http_only": lower.contains("httponly"),
+                "same_site": lower.split("samesite=").nth(1)
+                    .map(|s| s.split(';').next().unwrap_or("").trim().to_string()),
+            })
+        })
+        .collect();
+
+    let mut missing: Vec<&str> = Vec::new();
+    if hsts.is_none() { missing.push("strict-transport-security"); }
+    if csp.is_none() { missing.push("content-security-policy"); }
+    if xfo.is_none() { missing.push("x-frame-options"); }
+    if h("x-content-type-options").is_none() { missing.push("x-content-type-options"); }
+    if h("referrer-policy").is_none() { missing.push("referrer-policy"); }
+    if h("permissions-policy").is_none() { missing.push("permissions-policy"); }
+
+    let mut weak: Vec<&str> = Vec::new();
+    if let Some(c) = csp.as_deref() {
+        if c.contains("unsafe-inline") { weak.push("csp_unsafe_inline"); }
+        if c.contains("unsafe-eval") { weak.push("csp_unsafe_eval"); }
+    }
+    if matches!(max_age, Some(0)) { weak.push("hsts_max_age_zero"); }
+    if max_age.unwrap_or(0) < 15_768_000 && max_age.is_some() {
+        weak.push("hsts_under_six_months");
+    }
+    if acao.as_deref() == Some("*") { weak.push("cors_wildcard"); }
+    for cookie in cookies.iter() {
+        if cookie.get("secure") != Some(&json!(true)) { weak.push("cookie_without_secure"); }
+        if cookie.get("http_only") != Some(&json!(true)) { weak.push("cookie_without_httponly"); }
+    }
+
+    json!({
+        "status": "OK",
+        "http_status": status,
+        "hsts": hsts,
+        "hsts_max_age": max_age,
+        "content_security_policy": csp,
+        "x_frame_options": xfo,
+        "x_content_type_options": h("x-content-type-options"),
+        "referrer_policy": h("referrer-policy"),
+        "permissions_policy": h("permissions-policy"),
+        "access_control_allow_origin": acao,
+        "server": h("server"),
+        "x_powered_by": h("x-powered-by"),
+        "cookies": cookies,
+        "missing": missing,
+        "weak": weak,
+        "missing_count": missing.len(),
+    })
+}
+
+/// `header_policy(url) -> String` (JSON) — one GET, transport-security verdict.
+fn header_policy(args: Vec<Value>) -> StdlibResult {
+    let url = arg_string(&args, 0, "url")?.trim().to_string();
+    validate_http_url(&url)?;
+    match fp_get(&url, &fp_headers(), true) {
+        Ok(resp) => Ok(Value::String(
+            json!({
+                "url": url,
+                "final_url": resp.final_url,
+                "policy": header_policy_eval(resp.status, &resp.headers),
+            })
+            .to_string(),
+        )),
+        Err(e) => Ok(Value::String(
+            json!({"url": url, "status": "ERR", "error": e}).to_string(),
+        )),
+    }
+}
+
+// =====================================================================
 // Dispatch
 // =====================================================================
 
@@ -341,6 +1388,16 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
         "routes" => Some(routes(args)),
         "flight" => Some(flight(args)),
         "wayback_cdx" => Some(wayback_cdx(args)),
+        "tls_peer" => Some(tls_peer(args)),
+        "content_digest" => Some(content_digest(args)),
+        "dns_records" => Some(dns_records(args)),
+        "openapi_surface" => Some(openapi_surface(args)),
+        "redact_artifact" => Some(redact_artifact(args)),
+        "sas_parse" => Some(sas_parse(args)),
+        "cert_siblings" => Some(cert_siblings(args)),
+        "spec_drift" => Some(spec_drift(args)),
+        "route_delta" => Some(route_delta(args)),
+        "header_policy" => Some(header_policy(args)),
         _ => None,
     }
 }
@@ -354,7 +1411,22 @@ pub fn dispatch_method(_object: &Value, _method: &str, _args: Vec<Value>) -> Opt
 pub fn is_known_function(function: &str) -> bool {
     matches!(
         function,
-        "estate_hosts" | "ct_hosts" | "probe" | "routes" | "flight" | "wayback_cdx"
+        "estate_hosts"
+            | "ct_hosts"
+            | "probe"
+            | "routes"
+            | "flight"
+            | "wayback_cdx"
+            | "tls_peer"
+            | "content_digest"
+            | "dns_records"
+            | "openapi_surface"
+            | "redact_artifact"
+            | "sas_parse"
+            | "cert_siblings"
+            | "spec_drift"
+            | "route_delta"
+            | "header_policy"
     )
 }
 
@@ -1090,6 +2162,9 @@ mod tests {
 <form action=\"/account/login\"><input name=\"UserName\">\
 <input name=\"Password\" type=\"password\"></form></body></html>";
 
+    /// Minimal OpenAPI document served to the `openapi_surface` test.
+    const FIXTURE_SPEC_JSON: &str = r#"{"openapi":"3.0.1","info":{"title":"Fixture API","version":"v1"},"components":{"securitySchemes":{"ApiKey":{"type":"apiKey","in":"header","name":"X-K"}}},"paths":{"/a":{"get":{"summary":"read it"}},"/b":{"post":{"summary":"write it","requestBody":{"content":{"multipart/form-data":{}}}}}}}"#;
+
     /// Test transport served through `FETCH_OVERRIDE`. Behaviour is keyed on
     /// the URL, so parallel tests cannot interfere with each other (they all
     /// install the same deterministic function).
@@ -1100,6 +2175,14 @@ mod tests {
         let (status, body, ct, server, location): (u16, String, &str, &str, &str) =
             if url.contains("405only") {
                 (405, String::new(), "text/plain", "nginx", "")
+            } else if url.contains("spec.json") {
+                (
+                    200,
+                    FIXTURE_SPEC_JSON.to_string(),
+                    "application/json",
+                    "istio-envoy",
+                    "",
+                )
             } else if url.contains("redirectme") {
                 (
                     302,
@@ -1612,6 +2695,12 @@ mod tests {
             "routes",
             "flight",
             "wayback_cdx",
+            "redact_artifact",
+            "sas_parse",
+            "cert_siblings",
+            "spec_drift",
+            "route_delta",
+            "header_policy",
         ] {
             assert!(is_known_function(f), "{f} must be known");
             assert!(dispatch(f, vec![]).is_some(), "{f} must dispatch");
@@ -1627,6 +2716,185 @@ mod tests {
         assert!(net_err("dns failed").starts_with("modisoft_recon:net:"));
         assert!(shape_err("bad body").starts_with("modisoft_recon:shape:"));
         assert!(param_err("bad arg").starts_with("modisoft_recon:param:"));
+    }
+
+    // ── evidence hygiene: redaction, SAS claims, spec/route/header diffs ──
+
+    #[test]
+    fn redact_strips_every_credential_class_and_counts_it() {
+        let input = concat!(
+            "Authorization: Bearer abcdefghijklmnop\n",
+            "url=https://x.blob.core.windows.net/c/b?sv=1&sig=QUJDREVGR0hJSktMTU5PUA%3D%3D\n",
+            "token=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U\n",
+            "api_key = sk-live-0123456789abcdef\n",
+            "owner: safi@example.com phone 555-123-4567\n",
+        );
+        let (clean, counts) = redact_text(input);
+        for banned in [
+            "abcdefghijklmnop",
+            "QUJDREVGR0hJSktMTU5PUA",
+            "dozjgNryP4J3jVmNHl0w5N",
+            "sk-live-0123456789abcdef",
+            "safi@example.com",
+            "555-123-4567",
+        ] {
+            assert!(!clean.contains(banned), "leaked {banned}: {clean}");
+        }
+        let labels: Vec<&str> = counts.iter().map(|(l, _)| *l).collect();
+        for wanted in ["sas_signature", "bearer_token", "jwt", "api_key", "email", "phone"] {
+            assert!(labels.contains(&wanted), "missing class {wanted} in {labels:?}");
+        }
+        assert_eq!(clean.matches("[REDACTED]").count() >= 2, true, "{clean}");
+    }
+
+    #[test]
+    fn redact_leaves_benign_text_untouched() {
+        let (clean, counts) = redact_text("HTTP 200 from insightsn.modisoft.com, 6.5 KB");
+        assert_eq!(clean, "HTTP 200 from insightsn.modisoft.com, 6.5 KB");
+        assert!(counts.is_empty(), "unexpected redactions: {counts:?}");
+    }
+
+    #[test]
+    fn sas_summary_reports_scope_permissions_and_never_the_signature() {
+        let url = "https://modisoftprod.blob.core.windows.net/exports/bundle.zip\
+                   ?sv=2022-11-02&ss=b&srt=sco&sr=c&sp=rl&se=2028-05-31T21:00:00Z\
+                   &st=2025-05-31T21:00:00Z&spr=https&sig=QUJDREVGR0hJSktMTU5PUA%3D%3D";
+        let v = sas_summarise(url);
+        assert_eq!(v["status"], json!("OK"));
+        assert_eq!(v["service"], json!("blob"));
+        assert_eq!(v["account"], json!("modisoftprod"));
+        assert_eq!(v["container"], json!("exports"));
+        assert_eq!(v["blob"], json!("bundle.zip"));
+        assert_eq!(v["container_scope"], json!(true));
+        let perms: Vec<&str> = v["permissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|p| p.as_str())
+            .collect();
+        assert!(perms.contains(&"read") && perms.contains(&"list"));
+        let risk: Vec<&str> = v["risk"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|r| r.as_str())
+            .collect();
+        assert!(risk.contains(&"container_scope_not_blob"), "{risk:?}");
+        assert!(risk.contains(&"enumerate_every_blob_under_scope"), "{risk:?}");
+        assert!(v["days_remaining"].as_i64().unwrap() > 365);
+        // The credential itself must never appear in the report.
+        let rendered = v.to_string();
+        assert!(!rendered.contains("QUJDREVGR0hJSktMTU5PUA"), "{rendered}");
+        assert_eq!(v["sig_len"], json!(24));
+        assert_eq!(v["sig_present"], json!(true));
+    }
+
+    #[test]
+    fn sas_summary_flags_write_and_delete_and_unsigned_urls() {
+        let url =
+            "https://a.blob.core.windows.net/c/b?sr=b&sp=rwdlacpo&se=2027-01-01T00:00:00Z&sig=x";
+        let v = sas_summarise(url);
+        let risk: Vec<&str> = v["risk"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|r| r.as_str())
+            .collect();
+        for wanted in ["can_write", "can_delete", "can_change_acl"] {
+            assert!(risk.contains(&wanted), "missing {wanted} in {risk:?}");
+        }
+        assert_eq!(v["container_scope"], json!(false));
+
+        let unsigned = sas_summarise("https://a.blob.core.windows.net/c/b");
+        assert_eq!(unsigned["status"], json!("NOT_SIGNED"));
+    }
+
+    #[test]
+    fn spec_diff_reports_only_operation_keys_and_scheme_names() {
+        let a: JsonValue = serde_json::from_str(
+            r#"{"info":{"version":"1.0"},"paths":{"/orders":{"get":{}},"/items":{"get":{}}},
+                "components":{"securitySchemes":{"apiKey":{"type":"apiKey"}}}}"#,
+        )
+        .unwrap();
+        let b: JsonValue = serde_json::from_str(
+            r#"{"info":{"version":"1.1"},"paths":{"/orders":{"get":{},"post":{}},"/items":{"get":{}}},
+                "components":{"securitySchemes":{"apiKey":{"type":"apiKey"},"oauth":{"type":"oauth2"}}}}"#,
+        )
+        .unwrap();
+        let d = spec_diff(&a, &b);
+        assert_eq!(d["operations_a"], json!(2));
+        assert_eq!(d["operations_b"], json!(3));
+        assert_eq!(d["added"], json!(["POST /orders"]));
+        assert_eq!(d["added_count"], json!(1));
+        assert_eq!(d["removed_count"], json!(0));
+        assert_eq!(d["security_schemes_added"], json!(["oauth"]));
+        assert_eq!(d["identical_operation_set"], json!(false));
+        assert_eq!(d["api_version_a"], json!("1.0"));
+        assert_eq!(d["api_version_b"], json!("1.1"));
+
+        assert_eq!(spec_diff(&a, &a)["identical_operation_set"], json!(true));
+    }
+
+    #[test]
+    fn route_delta_reports_only_disagreeing_paths() {
+        let rows = vec![
+            ("/api/status".to_string(), 200u16, "json".to_string(), 200u16, "json".to_string()),
+            ("/admin".to_string(), 302u16, "login-gate".to_string(), 200u16, "html".to_string()),
+            ("/static/app.js".to_string(), 404u16, "not-found".to_string(), 404u16, "not-found".to_string()),
+        ];
+        let d = route_delta_rows(&rows);
+        assert_eq!(d["paths"], json!(3));
+        assert_eq!(d["identical"], json!(2));
+        assert_eq!(d["changed"], json!(1));
+        assert_eq!(d["changes"][0]["path"], json!("/admin"));
+        assert_eq!(d["changes"][0]["status_changed"], json!(true));
+        assert_eq!(d["changes"][0]["a"]["status"], json!(302));
+        assert_eq!(d["changes"][0]["b"]["hint"], json!("html"));
+    }
+
+    #[test]
+    fn header_policy_eval_flags_missing_weak_and_cookie_attributes() {
+        let headers = vec![
+            ("strict-transport-security".to_string(), "max-age=0".to_string()),
+            ("content-security-policy".to_string(), "default-src 'self' 'unsafe-inline'".to_string()),
+            ("access-control-allow-origin".to_string(), "*".to_string()),
+            ("server".to_string(), "Microsoft-IIS/10.0".to_string()),
+            (
+                "set-cookie".to_string(),
+                "session=SUPERSECRET; Path=/; SameSite=Lax".to_string(),
+            ),
+        ];
+        let p = header_policy_eval(200, &headers);
+        assert_eq!(p["http_status"], json!(200));
+        assert_eq!(p["hsts_max_age"], json!(0));
+        let weak: Vec<&str> = p["weak"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|w| w.as_str())
+            .collect();
+        for wanted in [
+            "csp_unsafe_inline",
+            "hsts_max_age_zero",
+            "cors_wildcard",
+            "cookie_without_secure",
+            "cookie_without_httponly",
+        ] {
+            assert!(weak.contains(&wanted), "missing {wanted} in {weak:?}");
+        }
+        let missing: Vec<&str> = p["missing"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|m| m.as_str())
+            .collect();
+        assert!(missing.contains(&"x-frame-options"), "{missing:?}");
+        assert!(missing.contains(&"referrer-policy"), "{missing:?}");
+        assert!(!missing.contains(&"strict-transport-security"), "{missing:?}");
+        assert_eq!(p["cookies"][0]["name"], json!("session"));
+        assert_eq!(p["cookies"][0]["same_site"], json!("lax"));
+        // Cookie values are never reported.
+        assert!(!p.to_string().contains("SUPERSECRET"));
     }
 
     #[test]
@@ -1650,5 +2918,53 @@ mod tests {
         assert_eq!(head_stripped("a\u{1}b\u{2}c", 10), "abc");
         assert_eq!(head_stripped("abcdefghij", 3), "abc");
         assert_eq!(head_stripped("", 300), "");
+    }
+
+    // ── cryptographic provenance + contract extraction ────────────────────
+
+    #[test]
+    fn sha256_hex_matches_known_vector() {
+        // NIST FIPS 180-2 "abc" vector — pins the digest, not just its length.
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(sha256_hex(b""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+        assert_eq!(sha256_hex(b"abc").len(), 64);
+    }
+
+    #[test]
+    fn tls_peer_rejects_bad_domain_before_any_network() {
+        let err = tls_peer(vec![Value::String("https://x.com".into())]).expect_err("must fail");
+        assert!(err.starts_with("modisoft_recon:param:"), "prefix wrong: {err}");
+        let err = tls_peer(vec![Value::String("x.com".into()), Value::Int(0)])
+            .expect_err("port 0 must fail");
+        assert!(err.starts_with("modisoft_recon:param:"), "prefix wrong: {err}");
+    }
+
+    #[test]
+    fn dns_records_rejects_unknown_type_before_any_network() {
+        let err = dns_records(vec![
+            Value::String("x.com".into()),
+            Value::String("AXFR".into()),
+        ])
+        .expect_err("AXFR must be refused");
+        assert!(err.starts_with("modisoft_recon:param:"), "prefix wrong: {err}");
+        assert!(err.contains("AXFR"), "detail missing: {err}");
+    }
+
+    #[test]
+    fn openapi_surface_classifies_reads_and_writes() {
+        // Pure summariser — no transport, so no shared-seam race.
+        let doc: serde_json::Value = serde_json::from_str(FIXTURE_SPEC_JSON).unwrap();
+        let v = openapi_summarise(&doc, "https://example.com/spec.json", FIXTURE_SPEC_JSON);
+        assert_eq!(v["status"], json!("OK"));
+        assert_eq!(v["counts"]["operations"], json!(2));
+        assert_eq!(v["counts"]["reads"], json!(1));
+        assert_eq!(v["counts"]["writes"], json!(1));
+        assert_eq!(v["security_schemes"][0]["header"], json!("X-K"));
+        assert_eq!(v["sha256"].as_str().unwrap().len(), 64);
+        // And the digest must track the body it was handed.
+        assert_eq!(v["sha256"], json!(sha256_hex(FIXTURE_SPEC_JSON.as_bytes())));
     }
 }
