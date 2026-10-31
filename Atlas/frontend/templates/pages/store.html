@@ -1,0 +1,51 @@
+<section class="hero">
+    <div class="reveal">
+      <div class="eyebrow">Counter record · {{KEY}}</div>
+      <h1>{{NAME}},<br><span class="thin">{{CITY}}</span> <em>record.</em></h1>
+      <p class="lede">{{BIZ}}. Read from the operator's own till at {{LAT}}, {{LON}}. Anchor: {{ANCHOR}}. <a href="{{PREFIX}}/stores">Back to every counter →</a></p>
+      <div class="hero-meta">
+        <div class="stamp">Read <b>{{ANCHOR}}</b></div>
+        <div class="who">{{STATE_CHIP}} · key {{KEY}} · {{OPEN_LABEL}}</div>
+      </div>
+    </div>
+    <div class="insight reveal u8b237f9">
+      <div class="insight-tag">This counter only</div>
+      <h3>Sales and gross profit, per period.</h3>
+      <p>YTD margin is gross profit over net sales for the counter's year-to-date window. A part period is never annualised, and departments keep the operator's own naming.</p>
+      <div class="metric">
+        <div><span>Latest day</span><b>{{LATEST}}</b></div>
+        <div><span>Last 30 days</span><b>{{LAST30}}</b></div>
+        <div><span>YTD margin</span><b>{{MARGIN}}</b></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="bento" id="periods">
+    <div class="card full reveal">
+      <div class="k-label">Roll-up by period</div>
+      <h2 class="u240bf92">Sales and gross profit, <em>every window.</em></h2>
+      <div class="tw">
+        <table>
+          <caption>This counter, by period</caption>
+          <thead><tr><th scope="col">Period</th><th scope="col" class="num">Sales</th><th scope="col" class="num">Gross profit</th><th scope="col" class="num">GP %</th><th scope="col" class="num">Units</th><th scope="col">Window</th></tr></thead>
+          <tbody>{{PERIOD_ROWS}}</tbody>
+        </table>
+      </div>
+      <p class="note mt">Window is the reporting span the till actually covered — a part period is shown with its real dates, never scaled up.</p>
+    </div>
+  </section>
+
+  <section class="bento" id="departments">
+    <div class="card full reveal">
+      <div class="k-label">Department mix · {{DEPT_PERIOD}}</div>
+      <h2 class="u240bf92">The ten largest lines, <em>then the rest.</em></h2>
+      <div class="tw">
+        <table>
+          <caption>Department lines for this counter, {{DEPT_PERIOD}}</caption>
+          <thead><tr><th scope="col">Department</th><th scope="col" class="num">Sales</th><th scope="col" class="num">Share</th></tr></thead>
+          <tbody>{{DEPT_ROWS}}</tbody>
+        </table>
+      </div>
+      <p class="note mt">Department lines are the operator's own naming, kept verbatim — 7,857 distinct lines exist across the estate. The ten largest are shown, then the remainder and the period total, so the listed lines can never be mistaken for the whole counter.</p>
+    </div>
+  </section>

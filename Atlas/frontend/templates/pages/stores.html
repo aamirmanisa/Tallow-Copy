@@ -1,0 +1,42 @@
+<section class="hero">
+    <div class="reveal">
+      <div class="eyebrow">Counter register · every row</div>
+      <h1>{{TOTAL}} counters,<br><span class="thin">one</span> row <em>each.</em></h1>
+      <p class="lede">Open counters first, then by year-to-date sales. {{SHOWN}} shown on page {{PAGE}} of {{PAGES}}; a hundred to a page, so the register never arrives in one lump. Anchor: {{ANCHOR}}.</p>
+      <form class="search" action="{{PREFIX}}/search" method="get" role="search">
+        <label class="vh" for="store-search">Search counters</label>
+        <input id="store-search" name="q" type="search" placeholder="Counter, city or ZIP" autocomplete="off">
+        <button type="submit">Search</button>
+      </form>
+    </div>
+    <div class="insight reveal u8b237f9">
+      <div class="insight-tag">Read the register, not a guess</div>
+      <h3>Every counter, its last till reading.</h3>
+      <p>Year to date is the counter's own net sales, read from its latest reporting day. A counter marked closed keeps its last reading on its own record and is still listed.</p>
+      <div class="metric">
+        <div><span>Counters</span><b>{{TOTAL}}</b></div>
+        <div><span>Open now</span><b>{{OPEN}}</b></div>
+        <div><span>Page</span><b>{{PAGE}}<small> / {{PAGES}}</small></b></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="bento" id="list">
+    <div class="card full reveal">
+      <div class="k-label">Counters, year to date</div>
+      <h2 class="u240bf92">The whole register, <em>a hundred at a time.</em></h2>
+      <form class="search" action="{{PREFIX}}/stores" method="get" role="search">
+        <label class="vh" for="q">Filter counters</label>
+        <input id="q" name="q" type="search" value="{{Q}}" placeholder="Name, city or ZIP" autocomplete="off">
+        <button type="submit">Filter</button>
+      </form>
+      <div class="tw">
+        <table>
+          <caption>{{TOTAL}} counters match{{Q_NOTE}} · sorted open first, then year-to-date sales</caption>
+          <thead><tr><th scope="col">Counter</th><th scope="col">City</th><th scope="col">Declared type</th><th scope="col" class="num">ZIP</th><th scope="col" class="num">Year to date</th><th scope="col" class="num">Gross profit YTD</th><th scope="col">State</th></tr></thead>
+          <tbody>{{ROWS}}</tbody>
+        </table>
+      </div>
+      <p class="note mt">{{EMPTY}}{{PREV}} {{NEXT}} Year to date is index 8 of the counter's ten-number reading; gross profit is index 9.</p>
+    </div>
+  </section>

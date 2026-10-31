@@ -545,11 +545,41 @@ def market_page(self):
                 active="market", body=body, state="live", anchor=GEO_LAST_VERIFIED)
 
 
-def stores_page(self, q: str = "", page_no: int = 1):
-    try:
-        f = facts()
-    except Exception:
-        return not_found_page()
+# The `v` contract (vault/Data & Endpoints.md): ten numbers, [net_sales, gross_profit]
+# per period for live, yesterday, last_week, last_month, ytd. Indexing is
+# periodIndex * 2 (+1 for gross profit), so YTD sales is v[8] and YTD GP is v[9].
+# Wrong index renders $0 with no error — it was the first bug in the Atlas UI build.
+V_YTD_SALES = 8
+V_YTD_GP = 9
+STORES_PER_PAGE = 100
+
+
+def _v(s: dict, i: int):
+    """One reading from the ten-number contract; None when the counter has no reading."""
+    v = s.get("v") or []
+    return v[i] if len(v) > i else None
+
+
+def store_row_html(s: dict) -> str:
+    """One counter as a table row: year to date from v[8], gross profit from v[9]."""
+    closed = bool(s.get("closed"))
+    chip = '<span class="chip warn">Closed</span>' if closed else '<span class="chip ok">Open</span>'
+    biz = (s.get("biz") or "—").replace("  ", " ").strip() or "—"
+    return (
+        f'<tr><td><a href="{PREFIX}/store/{esc(key_path(s.get("key")))}">{esc(s.get("name"))}</a></td>'
+        f'<td>{esc(s.get("city"))}</td><td>{esc(biz)}</td>'
+        f'<td class="num">{esc(s.get("zip") or "—")}</td>'
+        f'<td class="num">{money(_v(s, V_YTD_SALES))}</td>'
+        f'<td class="num">{money(_v(s, V_YTD_GP))}</td>'
+        f'<td>{chip}</td></tr>')
+
+
+def stores_built(f: dict, q: str = "", page_no: int = 1) -> dict:
+    """Every placeholder pages/stores.html declares, from the register.
+
+    Server-paginated a hundred to a page: the register holds thousands of counters
+    and the page never dumps them all.
+    """
     rows_all = f["stores"]
     if q:
         needle = q.lower()
@@ -559,28 +589,50 @@ def stores_page(self, q: str = "", page_no: int = 1):
                     or needle in (s.get("zip") or "")]
 
     def sort_key(s):
-        return (0 if not s.get("closed") else 1, -float((s.get("v") or [0] * 9)[8] or 0))
+        return (0 if not s.get("closed") else 1, -float(_v(s, V_YTD_SALES) or 0))
 
     rows_all = sorted(rows_all, key=sort_key)
-    per = 100
-    page_no = max(1, min(page_no, max(1, (len(rows_all) + per - 1) // per)))
-    chunk = rows_all[(page_no - 1) * per: page_no * per]
-    body_rows = "".join(
-        f'<tr><td><a href="{PREFIX}/store/{esc(key_path(s.get("key")))}">{esc(s.get("name"))}</a></td>'
-        f'<td>{esc(s.get("city"))}</td><td>{esc((s.get("biz") or "—").replace("  ", " "))}</td>'
-        f'<td class="num">{esc(s.get("zip") or "—")}</td>'
-        f'<td class="num">{money((s.get("v") or [0] * 9)[8])}</td>'
-        f'<td>{"closed" if s.get("closed") else "open"}</td></tr>'
-        for s in chunk)
-    pages_total = max(1, (len(rows_all) + per - 1) // per)
-    prev_link = (f'<a href="{PREFIX}/stores?page={page_no - 1}' + (f'&q={esc(q)}' if q else '') + '">← Previous</a>') if page_no > 1 else ""
-    next_link = (f'<a href="{PREFIX}/stores?page={page_no + 1}' + (f'&q={esc(q)}' if q else '') + '">Next →</a>') if page_no < pages_total else ""
-    body = fill(read("stores.html"), rows=body_rows, total=num(len(rows_all)), q=esc(q),
-                page=page_no, pages=pages_total, action=f"{PREFIX}/stores",
-                prev=prev_link, next=next_link, anchor=esc(nice_date(f["anchor"])))
-    return page("stores.html", title="Atlas — all counters",
-                description="Every counter on the register, one row each.",
-                active="modisoft", body=body, state="live", anchor=f["anchor"])
+    pages_total = max(1, (len(rows_all) + STORES_PER_PAGE - 1) // STORES_PER_PAGE)
+    page_no = max(1, min(page_no, pages_total))
+    chunk = rows_all[(page_no - 1) * STORES_PER_PAGE: page_no * STORES_PER_PAGE]
+    tail = f"&q={esc(q)}" if q else ""
+    prev_link = (f'<a href="{PREFIX}/stores?page={page_no - 1}{tail}">← Previous</a>'
+                 if page_no > 1 else "")
+    next_link = (f'<a href="{PREFIX}/stores?page={page_no + 1}{tail}">Next →</a>'
+                 if page_no < pages_total else "")
+    empty = ('<tr><td colspan="7">No counter matches that. Try a city, a street or a store number.</td></tr>'
+             if not chunk else "")
+    return {
+        "ROWS": "".join(store_row_html(s) for s in chunk),
+        "EMPTY": empty,
+        "TOTAL": num(len(rows_all)),
+        "SHOWN": num(len(chunk)),
+        "OPEN": num(f.get("open") or 0),
+        "Q": esc(q),
+        "Q_NOTE": f' “{esc(q)}”' if q else "",
+        "PAGE": num(page_no),
+        "PAGES": num(pages_total),
+        "PREV": prev_link,
+        "NEXT": next_link,
+    }
+
+
+def stores_page(self, q: str = "", page_no: int = 1):
+    """Door: every counter, one row each, on the locked chrome."""
+    try:
+        f = facts()
+    except Exception:
+        f = None
+    built = stores_built(f, q, page_no) if f else {
+        "ROWS": "", "TOTAL": "—", "SHOWN": "0", "OPEN": "—", "Q": esc(q),
+        "Q_NOTE": f' “{esc(q)}”' if q else "", "PAGE": "1", "PAGES": "1",
+        "PREV": "", "NEXT": "", "EMPTY": '<tr><td colspan="7">The register is unreachable; '
+                                         'no counter rows are published.</td></tr>'}
+    body = chrome.render_body("pages/stores.html", built=built, f=f, prefix=PREFIX)
+    doc = chrome.render_locked(title="Atlas — all counters",
+                               description="Every counter on the register, one row each.",
+                               active="stores", body=body, f=f, prefix=PREFIX)
+    return doc, (503 if f is None or register_gap() else 200)
 
 
 def sitemap_doc(self) -> str:
@@ -629,53 +681,110 @@ def search_page(self, q: str):
 
 
 def not_found_page() -> tuple[str, int]:
-    body = ('<p class="eyebrow">404</p><h1>That page is <em>not on the sheet.</em></h1>'
-            f'<p><a href="{PREFIX}/">Back to the register</a></p>')
-    doc, _ = page("404.html", title="Atlas — not found", description="Not found",
-                  active="", body=body, state="live", status=404)
-    return doc, 404
-
-
-def store_page(self, key: str):
-    if not re.fullmatch(r"\d{3,8}[:_]\d{1,6}", key or ""):
-        return not_found_page()
+    """404 on the same chrome: one wrap in render_locked, no new 404 design."""
+    body = ('<section class="section"><p class="eyebrow">404</p>'
+            '<h1>That page is <em>not on the sheet.</em></h1>'
+            f'<p class="lede"><a href="{PREFIX}/">Back to the register →</a></p></section>')
     try:
-        rec = upstream_json(f"/api/store/{key}.json")
+        f = facts()
     except Exception:
-        # store_page is used as `doc, code = store_page(...)`: sending the 404 here and
-        # returning None crashed the unpack. Return a document instead.
-        return not_found_page()
-    periods = rec.get("periods") or {}
-    prows = "".join(
-        f'<tr><td>{esc(PERIOD_LABEL.get(k, k))}</td><td class="num">{money(v.get("sales"))}</td>'
-        f'<td class="num">{money(v.get("gp"))}</td><td class="num">{pct(v.get("gp_pct"))}</td>'
-        f'<td class="num">{num(v.get("units"))}</td>'
-        f'<td class="mono">{esc(v.get("period_start"))} → {esc(v.get("period_end"))}</td></tr>'
+        f = None
+    return chrome.render_locked(title="Atlas — not found", description="Not found",
+                                active="", body=body, f=f, prefix=PREFIX), 404
+
+
+def _store_key(key) -> str:
+    """Public URL is cc_sid; the metrics endpoint reads a cc_sid.json file.
+
+    vault/Data & Endpoints.md: a colon returns {"error":"not found"}, so the key is
+    normalised to the underscore form before it is put on the wire.
+    """
+    return (key or "").replace(":", "_")
+
+
+def store_period_rows(periods: dict) -> str:
+    return "".join(
+        f'<tr><td>{esc(PERIOD_LABEL.get(k, k))}</td><td class="num">{money((v or {}).get("sales"))}</td>'
+        f'<td class="num">{money((v or {}).get("gp"))}</td><td class="num">{pct((v or {}).get("gp_pct"))}</td>'
+        f'<td class="num">{num((v or {}).get("units"))}</td>'
+        f'<td class="mono">{esc((v or {}).get("period_start"))} → {esc((v or {}).get("period_end"))}</td></tr>'
         for k, v in periods.items() if isinstance(v, dict)
     )
-    live = periods.get("ytd") or periods.get("last_month") or {}
+
+
+def store_dept_rows(live: dict) -> tuple[str, str]:
+    """Top ten department lines + the remainder + the period total.
+
+    Returns (body rows, the period label those lines belong to).
+    """
+    label = PERIOD_LABEL.get(live.get("_period") or "", live.get("_period") or "year to date")
     depts_all = sorted(live.get("departments") or [], key=lambda d: -float(d.get("sales") or 0))
     top = depts_all[:10]
     dsum = sum(float(d.get("sales") or 0) for d in top)
     total = float(live.get("sales") or 0)
     rest = total - dsum
-    drows = "".join(
+    rows = "".join(
         f'<tr><td>{esc(d.get("department"))}</td><td class="num">{money(d.get("sales"))}</td>'
         f'<td class="num">{pct(d.get("share"))}</td></tr>'
         for d in top
     )
-    rest_row = ""
     if top and rest > 0.5:
-        rest_row = (f'<tr class="rest"><td>Other lines ({max(0, len(depts_all) - len(top))})</td>'
-                    f'<td class="num">{money(rest)}</td><td class="num">—</td></tr>'
-                    f'<tr class="rest"><td>Period total</td><td class="num">{money(total)}</td><td></td></tr>')
-    body = fill(read("store.html"), name=esc(rec.get("name")), city=esc(rec.get("city")),
-                biz=esc(rec.get("biz")), key=esc(rec.get("key")),
-                lat=esc(rec.get("lat")), lon=esc(rec.get("lon")),
-                anchor=esc(nice_date(rec.get("anchor_date"))), period_rows=prows,
-                dept_rows=drows + rest_row, search_action=f"{PREFIX}/search")
-    return page("store.html", title=f"Atlas — {rec.get('name')}", description="One counter record.",
-                active="", body=body, state="live", anchor=rec.get("anchor_date") or "")
+        rows += (f'<tr class="rest"><td>Other lines ({max(0, len(depts_all) - len(top))})</td>'
+                 f'<td class="num">{money(rest)}</td><td class="num">—</td></tr>'
+                 f'<tr class="rest"><td>Period total</td><td class="num">{money(total)}</td>'
+                 '<td class="num">—</td></tr>')
+    return rows, label
+
+
+def store_built(rec: dict) -> dict:
+    """Every placeholder pages/store.html declares, from one metric record."""
+    periods = {k: v for k, v in (rec.get("periods") or {}).items() if isinstance(v, dict)}
+    live_key = "ytd" if "ytd" in periods else ("last_month" if "last_month" in periods else "")
+    live = dict(periods.get(live_key) or {})
+    live["_period"] = live_key
+    dept_rows, dept_label = store_dept_rows(live)
+
+    def card(period_key: str, field: str) -> str:
+        v = periods.get(period_key)
+        return money(v.get(field)) if v else "—"
+
+    ytd = periods.get("ytd") or {}
+    return {
+        "NAME": esc(rec.get("name") or "Unnamed counter"),
+        "CITY": esc(rec.get("city") or "—"),
+        "BIZ": esc((rec.get("biz") or "Declared type not published").replace("  ", " ").strip()),
+        "KEY": esc(_store_key(rec.get("key"))),
+        "LAT": esc(rec.get("lat") if rec.get("lat") is not None else "—"),
+        "LON": esc(rec.get("lon") if rec.get("lon") is not None else "—"),
+        "ANCHOR": esc(nice_date(rec.get("anchor_date"))),
+        "STATE_CHIP": ('<span class="chip warn">Closed</span>' if rec.get("closed")
+                       else '<span class="chip ok">Open</span>'),
+        "OPEN_LABEL": "marked closed by the register" if rec.get("closed") else "not marked closed",
+        # Cards: latest day, last 30, YTD margin — all from the record's own periods.
+        "LATEST": card("live", "sales"),
+        "LAST30": card("last_month", "sales"),
+        "MARGIN": pct(ytd.get("gp_pct")),
+        "PERIOD_ROWS": store_period_rows(periods),
+        "DEPT_ROWS": dept_rows,
+        "DEPT_PERIOD": esc(dept_label),
+    }
+
+
+def store_page(self, key: str):
+    if not re.fullmatch(r"\d{3,8}[:_]\d{1,6}", key or ""):
+        return not_found_page()
+    wire = _store_key(key)
+    try:
+        rec = upstream_json(f"/api/store/{wire}.json")
+    except Exception:
+        return not_found_page()
+    if not isinstance(rec, dict) or not rec or rec.get("error"):
+        return not_found_page()
+    body = chrome.render_body("pages/store.html", built=store_built(rec), f=None, prefix=PREFIX)
+    doc = chrome.render_locked(title=f"Atlas — {rec.get('name') or 'counter'}",
+                               description="One counter record: sales and gross profit by period.",
+                               active="", body=body, f=None, prefix=PREFIX)
+    return doc, 200
 
 
 def about_page(self):
