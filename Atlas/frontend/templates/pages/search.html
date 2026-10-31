@@ -1,0 +1,15 @@
+  <section class="hero">
+    <div>
+      <div class="eyebrow">Register search</div>
+      <h1>Search the<br><span class="thin">counter</span> <span class="hl">register.</span></h1>
+      <p class="lede">Every hit is a counter read from the operator's own till. Store pages are at <span class="u257f8d6">/store/&lt;cc&gt;_&lt;sid&gt;</span>.</p>
+      <form class="search" action="{{PREFIX}}/search" method="get" role="search">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8B7B6A" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+        <label class="vh" for="q">Search counters</label>
+        <input id="q" name="q" type="search" value="{{Q}}" placeholder="Store, street, city or ZIP" autocomplete="off">
+        <button class="btn btn-accent" type="submit">Search</button>
+      </form>
+    </div>
+  </section>
+
+  {{RESULTS}}

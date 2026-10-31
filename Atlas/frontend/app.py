@@ -136,6 +136,20 @@ def register_state() -> str:
         return "snapshot"
 
 
+def register_gap() -> bool:
+    """True when the register is unreachable AND nothing is cached to fall back on.
+
+    register_state() cannot tell those apart (it reports "snapshot" for both), and a
+    page that quotes register figures from an empty payload is a labelled gap only if
+    it says so in its status code.
+    """
+    try:
+        register()
+        return False
+    except Exception:
+        return True
+
+
 # ── formatting ───────────────────────────────────────────────────────────────
 def esc(v) -> str:
     return html.escape("" if v is None else str(v))
@@ -573,7 +587,6 @@ def sitemap_doc(self) -> str:
 
 
 def search_page(self, q: str):
-    state = register_state()
     results = []
     if q:
         try:
@@ -582,16 +595,27 @@ def search_page(self, q: str):
         except Exception:
             results = []
     rows = "".join(
-        f'<tr><td><a href="{PREFIX}/store/{esc(r.get("key"))}">{esc(r.get("name"))}</a></td>'
+        f'<tr><td><a href="{PREFIX}/store/{esc(key_path(r.get("key")))}">{esc(r.get("name"))}</a></td>'
         f'<td>{esc(r.get("city"))}</td><td class="num">{esc(r.get("key"))}</td></tr>'
         for r in results
     )
     if q and not rows:
         rows = '<tr><td colspan="3">No counter matches that. Try a city, a street or a store number.</td></tr>'
-    body = fill(read("search.html"), q=esc(q), rows=rows, action=f"{PREFIX}/search",
-                count=num(len(results)))
-    return page("search.html", title=f"Atlas — search “{q}”" if q else "Atlas — search",
-                description="Search the counter register.", active="", body=body, state=state)
+    # Empty q is the form only: no heading, no table, no phantom "0 results".
+    parts = []
+    if q:
+        parts.append(f'<section class="section"><div class="eyebrow">{num(len(results))} results</div>'
+                     f'<h2 class="u240bf92">Matched on name, city or counter key.</h2></section>')
+        parts.append('<section class="bento"><div class="card ucc781ba reveal">'
+                     "<table><thead><tr><th>Counter</th><th>City</th>"
+                     '<th class="num">Key</th></tr></thead>'
+                     f"<tbody>{rows}</tbody></table></div></section>")
+    body = chrome.render_body("pages/search.html", built={"Q": esc(q), "RESULTS": "".join(parts)},
+                              f=None, prefix=PREFIX)
+    doc = chrome.render_locked(title=f"Atlas — search “{q}”" if q else "Atlas — search",
+                               description="Search the counter register.",
+                               active="", body=body, f=None, prefix=PREFIX)
+    return doc, (503 if register_gap() else 200)
 
 
 def not_found_page() -> tuple[str, int]:
@@ -645,9 +669,20 @@ def store_page(self, key: str):
 
 
 def about_page(self):
-    body = read("about.html")
-    return page("about.html", title="Atlas — about", description="What Atlas reads, and what it does not claim.",
-                active="", body=body, state=register_state(), anchor=GEO_LAST_VERIFIED)
+    """Method page: static copy, glance figures from the register (never literals)."""
+    try:
+        f = facts()
+    except Exception:
+        f = None
+    built = dashboard.glance({
+        "stores": (f or {}).get("stores") or [],
+        "mapped": (f or {}).get("mapped") or 0,
+    })
+    body = chrome.render_body("pages/about.html", built=built, f=f, prefix=PREFIX)
+    doc = chrome.render_locked(title="Atlas — about",
+                               description="What Atlas reads, and what it does not claim.",
+                               active="about", body=body, f=f, prefix=PREFIX)
+    return doc, (503 if register_gap() else 200)
 
 
 def contact_page(self, sent: bool = False, error: str = ""):
