@@ -18,6 +18,7 @@ Serves:
 """
 from __future__ import annotations
 
+import datetime
 import html
 import json
 import os
@@ -635,6 +636,219 @@ def stores_page(self, q: str = "", page_no: int = 1):
     return doc, (503 if f is None or register_gap() else 200)
 
 
+# ── /cities ──────────────────────────────────────────────────────────────────
+def city_league(f: dict) -> list[tuple[str, float, int]]:
+    """One city, one row: [(city, ytd_sales, counters)] by sales desc.
+
+    INCLUDE closed. Closing today is a trading-hour state, not a missing reading;
+    filtering on it dropped Houston from 14.5% to 5.4% and the city count from 585
+    to 186 in the homepage era. Skip only a missing city or a short reading.
+    """
+    agg: dict[str, list] = {}
+    for s in f["stores"]:
+        v = s.get("v") or []
+        if len(v) < 9:
+            continue
+        # HOUSTON, Houston and houston are one city: collapse before counting.
+        city = " ".join((s.get("city") or "").split()).title()
+        if not city:
+            continue
+        a = agg.setdefault(city, [0.0, 0])
+        a[0] += float(v[V_YTD_SALES] or 0)
+        a[1] += 1
+    return sorted(((c, x[0], x[1]) for c, x in agg.items()), key=lambda r: (-r[1], r[0]))
+
+
+def _short_money(v) -> str:
+    """Compact money for a narrow bar cell: $370.7M / $2.55B / $1,284,825."""
+    try:
+        n = float(v)
+    except (TypeError, ValueError):
+        return "—"
+    if n >= 1e9:
+        return f"${n / 1e9:,.2f}B"
+    if n >= 1e6:
+        return f"${n / 1e6:,.1f}M"
+    return f"${n:,.0f}"
+
+
+def _median(vals: list[float]) -> float:
+    """Median of a list of numbers; 0.0 when there is nothing to take it of."""
+    if not vals:
+        return 0.0
+    s = sorted(vals)
+    mid = len(s) // 2
+    return s[mid] if len(s) % 2 else (s[mid - 1] + s[mid]) / 2
+
+
+CITY_BARS = 10
+
+
+def cities_built(f: dict) -> dict:
+    """Every placeholder pages/cities.html declares, from the register."""
+    rows = city_league(f)
+    totals = f.get("totals") or {}
+    ytd_total = float((totals.get("ytd") or {}).get("sales") or 0)
+    counted = sum(n for _, _, n in rows)
+
+    def share(v: float) -> str:
+        return pct(v / ytd_total * 100) if ytd_total else "—"
+
+    top_city, top_ytd, top_n = rows[0] if rows else ("—", 0.0, 0)
+    bars = ""
+    if rows:
+        peak = rows[0][1] or 1.0
+        for i, (city, ytd, _n) in enumerate(rows[:CITY_BARS]):
+            # Same markup as the locked dashboard bars: width as data-w (CSP drops
+            # inline style), gradient as one of the five locked fill classes.
+            w = max(2, min(100, int(round(ytd / peak * 100))))
+            bars += (f'<div class="bar-row"><span class="name">{esc(city)}</span>'
+                     f'<div class="bar-track"><div class="bar-fill ufill-{i % 5}" data-w="{w}"></div></div>'
+                     f'<span class="val">{_short_money(ytd)}</span></div>')
+    body_rows = "".join(
+        f'<tr><td class="num">{i}</td><td>{esc(city)}</td><td class="num">{num(n)}</td>'
+        f'<td class="num">{money(ytd)}</td><td class="num">{share(ytd)}</td>'
+        f'<td><span class="chip ok">Counted</span></td></tr>'
+        for i, (city, ytd, n) in enumerate(rows, 1))
+    empty = ('<tr><td colspan="6">The register returned no city readings; '
+             'no city rows are published.</td></tr>' if not body_rows else "")
+    return {
+        "ROWS": body_rows,
+        "BARS": bars,
+        "EMPTY": empty,
+        "TOTAL": num(counted),
+        "CITY_COUNT": num(len(rows)),
+        "YTD_TOTAL": money(ytd_total),
+        "TOP_CITY": esc(top_city),
+        "TOP_SHARE": share(top_ytd),
+        "MEDIAN": money(_median([r[1] for r in rows])),
+    }
+
+
+def cities_page(self):
+    """City league: every city, one row, aggregated from the register."""
+    try:
+        f = facts()
+    except Exception:
+        f = None
+    built = cities_built(f) if f else {
+        "ROWS": "", "BARS": "", "TOTAL": "—", "CITY_COUNT": "—", "YTD_TOTAL": "—",
+        "TOP_CITY": "—", "TOP_SHARE": "—", "MEDIAN": "—",
+        "EMPTY": '<tr><td colspan="6">The register is unreachable; no city rows are published.</td></tr>',
+    }
+    body = chrome.render_body("pages/cities.html", built=built, f=f, prefix=PREFIX)
+    doc = chrome.render_locked(title="Atlas — cities",
+                               description="Where the money is, city by city, on the counter register.",
+                               active="cities", body=body, f=f, prefix=PREFIX)
+    return doc, (503 if f is None or register_gap() else 200)
+
+
+# ── /coverage ────────────────────────────────────────────────────────────────
+# Live bucket labels, in order. (label, low, high) inclusive age in days.
+COVERAGE_BUCKETS = (
+    ("Same day", 0, 0),
+    ("1–2 days behind", 1, 2),
+    ("3–7 days behind", 3, 7),
+    ("8–14 days behind", 8, 14),
+    ("15–30 days behind", 15, 30),
+    ("31–90 days behind", 31, 90),
+    ("More than 90 days behind", 91, None),
+)
+NEVER_LABEL = "No anchor date"
+
+
+def coverage_buckets(f: dict) -> list[tuple[str, int, str]]:
+    """[(label, counters, chip)] partitioning facts()["stores"] by anchor age.
+
+    Source is the register payload ONLY — /api/coverage is not called (intel 8096
+    answers 503). Closed is never a filter here: freshness and trading hours are
+    different questions. A missing anchor is the never-read bucket, not a zero.
+    """
+    stores = f.get("stores") or []
+    anchor_max = f.get("anchor") or ""
+    try:
+        newest = datetime.date.fromisoformat(str(anchor_max)[:10])
+    except ValueError:
+        newest = None
+    counts: dict[str, int] = {label: 0 for label, _lo, _hi in COVERAGE_BUCKETS}
+    counts[NEVER_LABEL] = 0
+    for s in stores:
+        raw = s.get("anchor")
+        if not raw or newest is None:
+            counts[NEVER_LABEL] += 1
+            continue
+        try:
+            age = (newest - datetime.date.fromisoformat(str(raw)[:10])).days
+        except ValueError:
+            counts[NEVER_LABEL] += 1
+            continue
+        if age < 0:
+            age = 0
+        for label, lo, hi in COVERAGE_BUCKETS:
+            if age >= lo and (hi is None or age <= hi):
+                counts[label] += 1
+                break
+        else:
+            counts[NEVER_LABEL] += 1
+
+    out = []
+    for label, _lo, _hi in COVERAGE_BUCKETS:
+        chip = "ok" if label == "Same day" else "warn"
+        out.append((label, counts[label], chip))
+    out.append((NEVER_LABEL, counts[NEVER_LABEL], "warn"))
+    return out
+
+
+def coverage_built(f: dict) -> dict:
+    """Every placeholder pages/coverage.html declares, from the register."""
+    stores = f.get("stores") or []
+    buckets = coverage_buckets(f)
+    total = len(stores)
+    newest_n = buckets[0][1]
+
+    def share(n: int) -> str:
+        return pct(n / total * 100) if total else "—"
+
+    peak = max((n for _l, n, _c in buckets), default=0) or 1
+    bars = ""
+    for i, (label, n, _chip) in enumerate(buckets):
+        w = max(2, min(100, int(round(n / peak * 100))))
+        bars += (f'<div class="bar-row"><span class="name">{esc(label)}</span>'
+                 f'<div class="bar-track"><div class="bar-fill ufill-{i % 5}" data-w="{w}"></div></div>'
+                 f'<span class="val">{num(n)}</span></div>')
+    body_rows = "".join(
+        f'<tr><td>{esc(label)}</td><td class="num">{num(n)}</td>'
+        f'<td class="num">{share(n)}</td><td><span class="chip {chip}">{esc(label)}</span></td></tr>'
+        for label, n, chip in buckets)
+    empty = ('<tr><td colspan="4">The register returned no counters; '
+             'no coverage rows are published.</td></tr>' if not total else "")
+    return {
+        "ROWS": body_rows,
+        "BARS": bars,
+        "EMPTY": empty,
+        "TOTAL": num(total),
+        "NEWEST": num(newest_n),
+        "TRAILING": num(total - newest_n),
+    }
+
+
+def coverage_page(self):
+    """How fresh the estate is: every counter in exactly one anchor bucket."""
+    try:
+        f = facts()
+    except Exception:
+        f = None
+    built = coverage_built(f) if f else {
+        "ROWS": "", "BARS": "", "TOTAL": "—", "NEWEST": "—", "TRAILING": "—",
+        "EMPTY": '<tr><td colspan="4">The register is unreachable; no coverage rows are published.</td></tr>',
+    }
+    body = chrome.render_body("pages/coverage.html", built=built, f=f, prefix=PREFIX)
+    doc = chrome.render_locked(title="Atlas — coverage",
+                               description="How fresh every counter's last reading is.",
+                               active="coverage", body=body, f=f, prefix=PREFIX)
+    return doc, (503 if f is None or register_gap() else 200)
+
+
 def sitemap_doc(self) -> str:
     base = "https://atlas.manisahome.com"
     paths = ["/", "/homes", "/retail", "/market", "/modisoft", "/parcels", "/stores", "/about", "/contact"]
@@ -939,6 +1153,10 @@ class Handler(BaseHTTPRequestHandler):
             doc, code = section_page(self, path[1:])
         elif path == "/search":
             doc, code = search_page(self, (q.get("q") or [""])[0].strip())
+        elif path == "/cities":
+            doc, code = cities_page(self)
+        elif path == "/coverage":
+            doc, code = coverage_page(self)
         elif path.startswith("/store/"):
             doc, code = store_page(self, path[len("/store/"):])
         elif path == "/about":
