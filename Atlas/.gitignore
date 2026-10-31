@@ -1,0 +1,19 @@
+# runtime and secrets
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.*
+!.env.example
+secrets/
+__pycache__/
+*.pyc
+node_modules/
+dist/
+.venv/
+
+# local noise
+*.log
+*.png.tmp
+.DS_Store
+.agent/local/
