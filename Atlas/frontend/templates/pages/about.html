@@ -1,0 +1,67 @@
+  <section class="hero">
+    <div>
+      <div class="eyebrow">Method</div>
+      <h1>What we read,<br><span class="thin">and what we</span><br>do <span class="hl">not</span> claim.</h1>
+      <p class="lede">Atlas reads two registers. One is live, one is not, and the difference is stated on every page rather than smoothed over.</p>
+      <div class="hero-meta">
+        <div class="stamp">Read <b>{{ANCHOR}}</b></div>
+        <div class="who">{{MAPPED}} counters · {{CITIES}} cities · operator-reported till readings</div>
+      </div>
+    </div>
+    <div class="insight reveal u8b237f9" >
+      <div class="insight-tag">At a glance</div>
+      <h3>Read {{ANCHOR}}, never modelled.</h3>
+      <p>The counter register is the whole of Atlas's live claim. Where a second register would be needed, the door says so instead of estimating.</p>
+      <div class="metric">
+        <div><span>Counters</span><b>{{MAPPED}}</b></div>
+        <div><span>Cities</span><b>{{CITIES}}</b></div>
+        <div><span>Open now</span><b>{{OPEN}}</b></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="bento">
+    <div class="card wide reveal">
+      <div class="k-label">The counter register</div>
+      <h2 class="u240bf92">Sales and gross profit, <em>per department.</em></h2>
+      <p>Sales and gross profit per department, per period, from the operator's own till. It is read from the register service on the hub, cached for sixty seconds, and every page carries the anchor date of the last completed trading day. Closed counters are excluded from roll-ups; counters that stopped reporting are counted, never estimated.</p>
+    </div>
+
+    <div class="card tall reveal udb3b07f" >
+      <div class="k-label">The land register</div>
+      <h3 class="u240bf92">Parcels and buildings, <em>253 counties.</em></h3>
+      <p>Parcels, buildings and appraisal values for 253 counties. It lives on a separate machine behind a tunnel and is <b>unreachable at the moment</b>, so the three land doors — Homes &amp; Communities, Market, Parcels — publish nothing. When it returns, each door names the date of its last verified read before quoting a total.</p>
+      <div class="trow">
+        <div class="spec">Land register</div>
+        <div class="s-ui">Labelled gap — no reading published</div>
+      </div>
+    </div>
+
+    <div class="card wide reveal u7f21c97" >
+      <div class="k-label">What is never done here</div>
+      <h2 class="u240bf92">Four rules, <em>kept on every page.</em></h2>
+      <div class="trow">
+        <div class="spec">Periods</div>
+        <p>A part period is never annualised, and a monthly figure is never multiplied up to a year.</p>
+      </div>
+      <div class="trow">
+        <div class="spec">Totals</div>
+        <p>A total is never published from a single endpoint; where two exist, they are reconciled to the cent.</p>
+      </div>
+      <div class="trow">
+        <div class="spec">Gaps</div>
+        <p>An unreachable register produces a labelled gap, not a cached number dressed as current.</p>
+      </div>
+      <div class="trow">
+        <div class="spec">Departments</div>
+        <p>Department lines keep the operator's spelling, including the duplicates — 7,857 lines is a fact about the estate, not a bug to tidy away.</p>
+      </div>
+    </div>
+
+    <div class="card third dark reveal ue63bd02" >
+      <div class="k-label">Corrections</div>
+      <h3 class="u3dde135">Wrong record? <em>Say so.</em></h3>
+      <p>If a record is wrong, the correction route is the request form: name the counter key, the field and the reading you believe is right. Corrections are added as new verified readings; nothing is overwritten silently.</p>
+      <div class="u56f4356" ><a class="btn btn-accent" href="{{PREFIX}}/contact">Request a correction</a></div>
+    </div>
+  </section>

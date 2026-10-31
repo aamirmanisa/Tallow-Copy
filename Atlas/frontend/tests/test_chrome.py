@@ -159,6 +159,60 @@ gate("closed counters still counted in city roll-up", "Alvin" in built["CITY_LIS
 gate("chart series covers all five periods",
      len(json.loads(built["CHART_SERIES"])) == 5)
 
+# 7 — inner pages (/about, /search) on the same chrome
+F = {"stores": STORES, "mapped": 3, "anchor": "2026-10-25"}
+G = dashboard.glance({"stores": STORES, "mapped": 3})
+
+about = chrome.render_locked(
+    title="Atlas — about", description="method", active="about",
+    body=chrome.render_body("pages/about.html", built=G, f=F, prefix=""),
+    f=F, prefix="")
+for token in ("locked.css", 'class="sidebar"', "What is never done here",
+              "The counter register", "Corrections"):
+    gate(f"about carries {token}", token in about)
+gate("about has no class=\"strip\"", 'class="strip"' not in about)
+gate("about has no /assets/app.css", "/assets/app.css" not in about)
+gate("about active rail is 'about'", 'aria-current="page"' in about)
+gate("about glance figures come from facts(), not literals",
+     f"<b>{G['MAPPED']}</b>" in about and "<b>2,481</b>" not in about
+     and "<b>2481</b>" not in about)
+gate("about has zero {{PLACEHOLDERS}}", not PLACEHOLDER.findall(about),
+     repr(PLACEHOLDER.findall(about)[:5]))
+gate("about has no inline JS",
+     not re.search(r"<script(?![^>]*(src=|type=\"application/json\"))", about))
+gate("about links a correction route", 'href="/contact"' in about)
+
+
+def search_doc(q, results):
+    rows = "".join(
+        f'<tr><td><a href="/store/{r["key"].replace(":", "_")}">{r["name"]}</a></td></tr>'
+        for r in results)
+    parts = []
+    if q:
+        parts.append(f'<section class="section"><div class="eyebrow">{len(results)} results</div></section>')
+        if not rows:
+            rows = '<tr><td colspan="3">No counter matches that.</td></tr>'
+        parts.append(f'<section class="bento"><div class="card"><table><tbody>{rows}</tbody></table></div></section>')
+    body = chrome.render_body("pages/search.html",
+                              built={"Q": q, "RESULTS": "".join(parts)}, f=None, prefix="")
+    return chrome.render_locked(title="Atlas — search", description="search",
+                                active="", body=body, f=None, prefix="")
+
+
+empty = search_doc("", [])
+gate("empty-q search still renders the form", 'name="q"' in empty and 'action="/search"' in empty)
+gate("empty-q search has no results table",
+     "<table>" not in empty and 'href="/store/' not in empty)
+gate("search carries locked.css and sidebar", "locked.css" in empty and 'class="sidebar"' in empty)
+gate("search has no class=\"strip\" or /assets/app.css",
+     'class="strip"' not in empty and "/assets/app.css" not in empty)
+hit = search_doc("alvin", [{"key": "161736:86", "name": "Santa Fe Grocery"}])
+gate("search hit links /store/ with underscore key", "/store/161736_86" in hit)
+gate("search has zero {{PLACEHOLDERS}}", not PLACEHOLDER.findall(hit + empty),
+     repr(PLACEHOLDER.findall(hit + empty)[:5]))
+gate("search has no inline JS",
+     not re.search(r"<script(?![^>]*(src=|type=\"application/json\"))", hit + empty))
+
 print(f"\n{len(passes)} pass, {len(fails)} fail")
 if fails:
     for f in fails:

@@ -61,6 +61,23 @@ def _family_rows(rows):
     return sorted(fam, key=lambda r: -float(r.get("sales") or 0))[:5]
 
 
+def glance(ctx: dict) -> dict:
+    """The figures an inner page may quote, computed exactly as the homepage does.
+
+    MAPPED / CITIES / OPEN come from the register payload, never a literal: a
+    template that hardcodes 2,481 lies the moment the estate changes.
+    """
+    stores = ctx.get("stores") or []
+    # An explicitly zero mapped is a real gap, not an invitation to infer from len().
+    raw = ctx.get("mapped_raw")
+    mapped = int(raw if raw is not None else (ctx.get("mapped") or 0))
+    return {
+        "MAPPED": f'{mapped:,}',
+        "CITIES": f'{len(_city_aggregate(stores)):,}',
+        "OPEN": f'{sum(1 for s in stores if not s.get("closed")):,}',
+    }
+
+
 def build(ctx: dict) -> dict:
     """ctx: stores, totals, anchor, prefix, period, dept_rows (optional)."""
     stores = ctx.get("stores") or []
