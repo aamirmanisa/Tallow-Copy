@@ -1,0 +1,43 @@
+<section class="hero">
+    <div>
+      <div class="eyebrow">Cities · year to date</div>
+      <h1>Where the money is,<br><span class="thin">city by</span> <em>city.</em></h1>
+      <p class="lede">Counters grouped by the city the register holds for them, ranked by year-to-date sales. The figures are as the register returned them at {{ANCHOR}} — not adjusted, not annualised, and not corrected for the open/closed flag, which this page explains rather than quietly trusts.</p>
+      <div class="hero-meta">
+        <div class="stamp">Read <b>{{ANCHOR}}</b></div>
+        <div class="who">{{TOTAL}} counters · {{CITY_COUNT}} cities · operator-reported till readings</div>
+      </div>
+    </div>
+    <div class="insight reveal u8b237f9">
+      <div class="insight-tag">City league</div>
+      <h3>{{TOP_CITY}} leads, at {{TOP_SHARE}} of the total.</h3>
+      <p>City is grouped case-insensitively, so <b>HOUSTON</b> and <b>Houston</b> count once — the raw feed carries many spellings, and splitting on case would invent cities that do not exist.</p>
+      <div class="metric">
+        <div><span>Cities</span><b>{{CITY_COUNT}}</b></div>
+        <div><span>Leading city</span><b>{{TOP_SHARE}}</b></div>
+        <div><span>Median city</span><b>{{MEDIAN}}</b></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="bento" id="league">
+    <div class="card full reveal">
+      <div class="k-label">City league</div>
+      <h2 class="u240bf92">The top ten, <em>by year-to-date sales.</em></h2>
+      <p>Each city's share of the year-to-date total the register publishes: {{YTD_TOTAL}} across {{TOTAL}} counters, the sum of every counter's own reading.</p>
+      <div class="bars">{{BARS}}</div>
+    </div>
+
+    <div class="card full reveal">
+      <div class="k-label">Counters by city</div>
+      <h2 class="u240bf92">Every city, <em>ranked.</em></h2>
+      <div class="tw">
+        <table>
+          <caption>Counters by city, year to date</caption>
+          <thead><tr><th scope="col" class="num">#</th><th scope="col">City</th><th scope="col" class="num">Counters</th><th scope="col" class="num">Year to date</th><th scope="col" class="num">Share</th><th scope="col">State</th></tr></thead>
+          <tbody>{{ROWS}}</tbody>
+        </table>
+      </div>
+      <p class="note mt">{{EMPTY}}Share is each city's year-to-date sales divided by the register's year-to-date total. A counter marked closed keeps its last reading and is still counted here.</p>
+    </div>
+  </section>

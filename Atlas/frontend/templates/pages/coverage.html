@@ -1,0 +1,43 @@
+<section class="hero">
+    <div>
+      <div class="eyebrow">Coverage · how fresh, how many</div>
+      <h1>How much of the estate<br><span class="thin">is actually</span> <em>current.</em></h1>
+      <p class="lede">{{TOTAL}} counters are mapped and published. {{NEWEST}} of them read as of the latest date the register holds, {{ANCHOR}}. This page shows how far behind the rest are, rather than one headline date that implies they are all current.</p>
+      <div class="hero-meta">
+        <div class="stamp">Read <b>{{ANCHOR}}</b></div>
+        <div class="who">{{TOTAL}} mapped · {{TRAILING}} trailing the newest reading</div>
+      </div>
+    </div>
+    <div class="insight reveal u8b237f9">
+      <div class="insight-tag">Recency, not accuracy</div>
+      <h3>A recent anchor is proof of recency.</h3>
+      <p>It is not proof of accuracy. Each counter keeps its own anchor — the date of the last reading the register returned for it — and the histogram below partitions every mapped counter into exactly one bucket.</p>
+      <div class="metric">
+        <div><span>Mapped</span><b>{{TOTAL}}</b></div>
+        <div><span>At newest</span><b>{{NEWEST}}</b></div>
+        <div><span>Trailing</span><b>{{TRAILING}}</b></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="bento" id="histogram">
+    <div class="card full reveal">
+      <div class="k-label">How far behind</div>
+      <h2 class="u240bf92">Counters by <em>how recently they were read.</em></h2>
+      <p>Each counter keeps its own anchor: the date of the last reading the register returned for it. A cluster sitting at exactly the same age usually means a build, not separate problems.</p>
+      <div class="bars">{{BARS}}</div>
+    </div>
+
+    <div class="card full reveal">
+      <div class="k-label">The histogram</div>
+      <h2 class="u240bf92">Every bucket, <em>every counter.</em></h2>
+      <div class="tw">
+        <table>
+          <caption>Counters by how recently they were last read</caption>
+          <thead><tr><th scope="col">Last reading</th><th scope="col" class="num">Counters</th><th scope="col" class="num">Share</th><th scope="col">Freshness</th></tr></thead>
+          <tbody>{{ROWS}}</tbody>
+        </table>
+      </div>
+      <p class="note mt">Share is the bucket's counter count divided by {{TOTAL}} mapped counters. <b>No anchor date</b> is the never-read bucket: a counter the register has published without any reading date. Closed is a trading-hour flag, not a freshness one, and never removes a counter from a bucket.</p>
+    </div>
+  </section>
