@@ -1,0 +1,37 @@
+<section class="hero">
+    <div>
+      <div class="eyebrow">Items · top movers</div>
+      <h1>What individual items<br><span class="thin">actually</span> <em>sell.</em></h1>
+      <p class="lede">{{RANKED}} items ranked by revenue, reconstructed from per-store movement rows. This is not a SKU catalogue: the register publishes top movers only, covering {{COVERED}} of {{STORES_TOTAL}} counters at about twelve items each — an absent item is not a non-selling item.</p>
+      <div class="hero-meta">
+        <div class="stamp">Read <b>{{ANCHOR}}</b></div>
+        <div class="who">{{RANKED}} ranked · {{COVERED}} counters covered · {{NAMES}} names seen in the publisher's rows</div>
+      </div>
+    </div>
+    <div class="insight reveal u8b237f9">
+      <div class="insight-tag">Not a catalogue</div>
+      <h3>{{COVERAGE}} of counters publish item rows.</h3>
+      <p>Coverage is measured against counters, not against a catalogue: the register never publishes a full SKU list, so the only honest denominator is the estate. Leading item: <b>{{LEADING}}</b> at {{LEADING_REV}}.</p>
+      <div class="metric">
+        <div><span>Items ranked</span><b>{{RANKED}}</b></div>
+        <div><span>Counters covered</span><b>{{COVERED}}</b></div>
+        <div><span>Coverage</span><b>{{COVERAGE}}</b></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="bento" id="ranked">
+    <div class="card full reveal">
+      <div class="k-label">Top movers by revenue</div>
+      <h2 class="u240bf92">Every ranked item, <em>by revenue.</em></h2>
+      <p>Revenue is the sum of per-store item revenue. Change is recomputed from each store's own percentage change — prior-period revenue is recovered as current ÷ (1 + pct/100) and the two totals are compared — not taken from the register's summary field.</p>
+      <div class="tw">
+        <table>
+          <caption>Top-moving items by revenue</caption>
+          <thead><tr><th scope="col" class="num">#</th><th scope="col">Item</th><th scope="col" class="num">Revenue</th><th scope="col" class="num">Units</th><th scope="col" class="num">Change</th><th scope="col" class="num">Counters</th></tr></thead>
+          <tbody>{{ROWS}}</tbody>
+        </table>
+      </div>
+      <p class="note mt">{{EMPTY}}Item names are not normalised, so the same product spelled two ways ranks separately. Counters is the number of per-store rows that reported the item, not the number of distinct stores. A blank Change means no store reported a usable prior-period figure.</p>
+    </div>
+  </section>
