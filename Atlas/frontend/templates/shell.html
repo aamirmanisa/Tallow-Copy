@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{{title}}</title>
+<meta name="description" content="{{description}}">
+<meta name="theme-color" content="#171310">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300..900;1,9..144,300..900&family=Bricolage+Grotesque:opsz,wght@12..96,200..800&family=DM+Mono:ital,wght@0,300;0,400;0,500;1,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{{PREFIX}}/assets/locked.css?v={{ASSET_V}}">
+  <link rel="stylesheet" href="{{PREFIX}}/assets/atlas-utils.css?v={{ASSET_V}}">
+<link rel="icon" href="{{PREFIX}}/assets/favicon.svg" type="image/svg+xml">
+</head>
+<body>
+<div class="grain"></div>
+
+<!-- ================= SIDEBAR ================= -->
+<aside class="sidebar">
+  <div class="brand">
+    <div class="brand-mark">A</div>
+    <div class="brand-text"><b>Atlas</b><span>Manisa Home × Modisoft</span></div>
+  </div>
+
+  <nav class="nav">
+    <div class="nav-label">Register</div>
+    <a href="{{PREFIX}}/"{{ACT_OVERVIEW}}>
+      <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>
+      Overview
+    </a>
+    <a href="{{PREFIX}}/stores"{{ACT_STORES}}>
+      <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 9l1.5-5h15L21 9M4 9v11h16V9M4 9h16M9 20v-6h6v6"/></svg>
+      Stores
+    </a>
+    <a href="{{PREFIX}}/cities"{{ACT_CITIES}}>
+      <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 21h18M5 21V7l7-4 7 4v14M9 21v-5h6v5"/></svg>
+      Cities
+    </a>
+    <a href="{{PREFIX}}/modisoft"{{ACT_MODISOFT}}>
+      <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 20h18M6 20V10M11 20V4M16 20v-7M21 20v-4"/></svg>
+      Modisoft
+    </a>
+    <a href="{{PREFIX}}/items"{{ACT_ITEMS}}>
+      <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
+      Items
+    </a>
+    <a href="{{PREFIX}}/coverage"{{ACT_COVERAGE}}>
+      <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M21 8l-9-5-9 5v8l9 5 9-5V8zM3 8l9 5 9-5M12 13v8"/></svg>
+      Coverage
+    </a>
+    <a href="{{PREFIX}}/about"{{ACT_ABOUT}}>
+      <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/></svg>
+      About
+    </a>
+  </nav>
+
+  <div class="side-card">
+    <strong>Anchor</strong>
+    <p>Read {{ANCHOR}}. Every figure names the day it was read — never annualised from a part period.</p>
+    <a href="{{PREFIX}}/about" class="side-btn">What we read</a>
+  </div>
+</aside>
+
+<!-- ================= MAIN ================= -->
+<main class="main">
+
+  <!-- topbar -->
+  <header class="topbar">
+    <form class="search" action="{{PREFIX}}/search" method="get" role="search">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8B7B6A" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+      <input type="text" name="q" placeholder="Search store, city or ZIP…" aria-label="Search the register">
+      <span class="kbd">↵</span>
+    </form>
+    <div class="ranges" id="topRanges">
+      <a href="{{PREFIX}}/?p=today" class="rbtn">TODAY</a>
+      <a href="{{PREFIX}}/?p=week" class="rbtn">7D</a>
+      <a href="{{PREFIX}}/?p=month" class="rbtn {{P_MONTH}}">30D</a>
+      <a href="{{PREFIX}}/?p=ytd" class="rbtn {{P_YTD}}">YTD</a>
+    </div>
+    <a class="icon-btn" href="{{PREFIX}}/coverage" aria-label="Coverage">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 8a6 6 0 10-12 0c0 7-3 8-3 8h18s-3-1-3-8M13.7 20a2 2 0 01-3.4 0"/></svg>
+      
+    </a>
+    <div class="avatar-row">
+      <div class="avatar">EK</div>
+      <div class="avatar">MA</div>
+      <div class="avatar">+4</div>
+    </div>
+  </header>
+
+  <!-- ticker -->
+  <div class="ticker" aria-hidden="true">
+    <div class="ticker-track" id="tickerTrack">{{TICKER}}</div>
+  </div>
+
+  {{BODY}}
+
+  <!-- FOOTER -->
+  <footer class="footer">
+    <div class="footer-grid">
+      <div>
+        <h2>Read the register,<br><em>not a guess.</em></h2>
+        <div class="u2517a51" ><a class="btn btn-accent" href="{{PREFIX}}/about">What we read</a></div>
+      </div>
+      <div class="fcol">
+        <h4>Register</h4>
+        <a href="{{PREFIX}}/stores">Counters</a>
+        <a href="{{PREFIX}}/cities">Cities</a>
+        <a href="{{PREFIX}}/modisoft">Modisoft</a>
+        <a href="{{PREFIX}}/items">Items</a>
+      </div>
+      <div class="fcol">
+        <h4>Atlas</h4>
+        <a href="{{PREFIX}}/">Overview</a>
+        <a href="{{PREFIX}}/coverage">Coverage</a>
+        <a href="{{PREFIX}}/about">What we read</a>
+      </div>
+      <div class="fcol">
+        <h4>Source</h4>
+        <a href="https://www.modisoft.com" rel="noopener" target="_blank">Modisoft</a>
+        <a href="{{PREFIX}}/about">Method</a>
+        <a href="{{PREFIX}}/login">Request access</a>
+      </div>
+    </div>
+    <div class="footer-base">
+      <span>© {{YEAR}} Atlas · Manisa Home × Modisoft</span>
+      <span>Theme v2.6 — “Warm Tactile Editorial”</span>
+      <span>Anchor {{ANCHOR}}</span>
+    </div>
+  </footer>
+
+</main>
+
+<script type="application/json" id="atlas-data">{"feed": {{FEED_JSON}}, "chart": {{CHART_SERIES}}}</script>
+<script src="{{PREFIX}}/assets/locked.js?v={{ASSET_V}}"></script>
+</body>
+</html>
