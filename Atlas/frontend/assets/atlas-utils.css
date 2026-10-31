@@ -1,0 +1,64 @@
+
+/* utility classes generated from the locked markup's inline styles: the site sets
+   Content-Security-Policy style-src 'self' (no 'unsafe-inline'), so every inline style
+   attribute is dropped by the browser. These carry the identical declarations. */
+.u8b237f9{transition-delay:.15s}
+.u56f4356{margin-top:12px}
+.udb3b07f{transition-delay:.08s}
+.u7f21c97{transition-delay:.16s}
+.u5480474{color:var(--on-night-m)}
+.ue63bd02{transition-delay:.24s}
+.u2f6cb53{font-size:clamp(30px,3vw,44px);margin-bottom:0}
+.u2f238c5{font-family:var(--font-mono);font-size:11px;letter-spacing:.12em;color:var(--sage)}
+.ub17fbcb{background:#C64B2C}
+.u8cd72bd{background:#8B7B6A;opacity:.6}
+.u6d00061{margin-left:auto}
+.u7891572{color:var(--ink)}
+.ucf84a4a{transition-delay:.1s}
+.u240bf92{font-size:21px;margin-top:8px}
+.u1c7ca62{font-size:21px;margin:8px 0 4px}
+.u3dde135{font-size:21px;margin:8px 0 2px;color:var(--on-night)}
+.uaa50926{font-size:21px;margin:8px 0 12px}
+.ucc781ba{padding:12px}
+.ud6f2af6{margin-top:14px}
+.u5a8941c{padding-bottom:0}
+.u443875c{font-family:var(--font-mono);font-size:12px;background:var(--paper-2);padding:2px 7px;border-radius:6px}
+.u7c35c71{background:#F2EBE1;color:#171310}
+.u1e39c59{background:#171310;color:#F6F0E6}
+.u4e95b38{background:#C64B2C;color:#FBEFE9}
+.u43005c1{background:#2E5E4E;color:#E6F1EB}
+.uc37cfe4{background:#D9F45C;color:#171310}
+.u6f8fad4{background:#D9A441;color:#2B1F0D}
+.u81abfec{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+.u758619b{font-family:var(--font-display);font-size:34px;font-weight:600}
+.u3a6bd8c{font-family:var(--font-display);font-size:24px;font-weight:600}
+.ue53f756{font-family:var(--font-ui);font-size:17px}
+.u257f8d6{font-family:var(--font-mono);font-size:13px}
+.u0376dec{font-family:var(--font-mono);font-size:10px;letter-spacing:.2em}
+.u0466783{width:100%}
+.u8fd988a{width:24px;height:24px}
+.u6745888{width:36px;height:36px}
+.u18ab7fd{width:52px;height:52px}
+.u47b3027{width:72px;height:72px}
+.uc0a37ab{width:96px;height:96px}
+.u925bd67{width:124px;height:124px}
+.u6959141{width:156px;height:156px}
+.u2517a51{margin-top:22px}
+
+/* Enumerated visual tokens the builder emits (department bars, city swatches,
+   department card shapes). Fixed classes rather than inline styles because the
+   site sets style-src 'self' with no 'unsafe-inline'. */
+.ufill-0{background:linear-gradient(90deg,#C64B2C,#E9A88F)}
+.ufill-1{background:linear-gradient(90deg,#2E5E4E,#7FA894)}
+.ufill-2{background:linear-gradient(90deg,#D9A441,#EFD28C)}
+.ufill-3{background:linear-gradient(90deg,#4C4139,#A99883)}
+.ufill-4{background:linear-gradient(90deg,#8B7B6A,#D8C9B4)}
+.ucity-0{background:#D9F45C}
+.ucity-1{background:#E9A88F}
+.ucity-2{background:#7FA894}
+.ucity-3{background:rgba(246,240,230,.25)}
+.ushape-0{background:radial-gradient(ellipse at 30% 20%,#C64B2C 0%,#E9A88F 70%)}
+.ushape-1{background:radial-gradient(ellipse at 30% 20%,#2E5E4E 0%,#7FA894 70%)}
+.ushape-2{background:radial-gradient(ellipse at 30% 20%,#D9A441 0%,#EFD28C 70%)}
+.ushape-3{background:radial-gradient(ellipse at 30% 20%,#4C4139 0%,#A99883 70%)}
+.ushape-4{background:radial-gradient(ellipse at 30% 20%,#8B7B6A 0%,#D8C9B4 70%)}

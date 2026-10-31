@@ -1,0 +1,231 @@
+  <section class="hero">
+    <div class="reveal">
+      <div class="eyebrow">Texas counter register — read {{ANCHOR}}</div>
+      <h1>Every counter,<br><span class="thin">every till,</span><br>one <span class="hl">living</span> record.</h1>
+      <div class="hero-meta">
+        <div class="stamp">Read <b>{{ANCHOR}}</b></div>
+        <div class="who">{{MAPPED}} counters · {{CITIES}} cities · operator-reported till readings</div>
+      </div>
+    </div>
+    <div class="insight reveal u8b237f9" >
+      <div class="insight-tag">
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 2l2.4 6.6L21 11l-6.6 2.4L12 20l-2.4-6.6L3 11l6.6-2.4z"/></svg>
+        Read the register, not a guess
+      </div>
+      <h3>{{SIGNAL_HEAD}}</h3>
+      <p>{{SIGNAL_BODY}}</p>
+      <div class="metric">
+        <div><span>YTD sales</span><b>{{YTD}}</b></div>
+        <div><span>Counters read</span><b>{{READ}}</b></div>
+        <div><span>Median city</span><b>{{MEDIAN}}</b></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- KPI bento -->
+  <section class="bento" id="analytics">
+    <div class="card quarter reveal">
+      <div class="k-label">YTD Sales</div>
+      <div class="k-num"><small>$</small><span class="num" data-target="{{YTD_RAW}}">{{YTD_RAW_TEXT}}</span></div>
+      <div class="k-sub">{{READ}} counters with a year-to-date reading</div>
+      <div class="u56f4356" ><span class="delta">{{YTD_DELTA}}</span></div>
+      {{SPARK_YTD}}
+    </div>
+    <div class="card quarter reveal udb3b07f" >
+      <div class="k-label">Last 30 Days</div>
+      <div class="k-num"><small>$</small><span class="num" data-target="{{M30_RAW}}">{{M30_RAW_TEXT}}</span></div>
+      <div class="k-sub">{{M30_COUNTERS}} counters read · never annualised</div>
+      <div class="u56f4356" ><span class="delta">{{M30_DELTA}}</span></div>
+      {{SPARK_M30}}
+    </div>
+    <div class="card quarter dark reveal u7f21c97" >
+      <div class="k-label">Gross Profit · YTD</div>
+      <div class="k-num"><small>$</small><span class="num" data-target="{{GP_RAW}}">{{GP_RAW_TEXT}}</span></div>
+      <div class="k-sub u5480474" >{{GP_NOTE}}</div>
+      <div class="u56f4356" ><span class="delta">{{GP_PCT}}% margin</span></div>
+      {{SPARK_GP}}
+    </div>
+    <div class="card quarter reveal ue63bd02" >
+      <div class="k-label">Counters Mapped</div>
+      <div class="k-num"><span class="num" data-target="{{MAPPED_RAW}}">{{MAPPED_RAW_TEXT}}</span></div>
+      <div class="k-sub">{{CITIES}} cities · {{READ}} reporting this period</div>
+      <div class="u56f4356" ><span class="delta">{{OPEN}} trading now</span></div>
+      {{SPARK_MAP}}
+    </div>
+
+    <!-- main chart -->
+    <div class="card wide reveal">
+      <div class="chart-head">
+        <div>
+          <div class="k-label">Revenue Performance · Network</div>
+          <div class="k-num u2f6cb53" >{{CHART_TOTAL}} <small class="u2f238c5" >TODAY</small></div>
+        </div>
+        <div class="chart-tabs" id="chartTabs">
+          <button class="on" data-range="7D">7D</button>
+          <button data-range="30D">30D</button>
+          <button data-range="YTD">YTD</button>
+        </div>
+      </div>
+      <div class="chart-wrap">
+        <svg id="revChart" viewBox="0 0 800 260" preserveAspectRatio="none" role="img" aria-label="Revenue over time">
+          <defs>
+            <linearGradient id="areaGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#C64B2C" stop-opacity=".28"/>
+              <stop offset="100%" stop-color="#C64B2C" stop-opacity="0"/>
+            </linearGradient>
+          </defs>
+          <g id="gridLines"></g>
+          <path id="areaPath" fill="url(#areaGrad)" d=""></path>
+          <path id="linePathPrev" fill="none" stroke="#8B7B6A" stroke-width="1.6" stroke-dasharray="5 6" opacity=".55" d=""></path>
+          <path id="linePath" fill="none" stroke="#C64B2C" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d=""></path>
+          <g id="xLabels"></g>
+          <circle id="hoverDot" r="7" fill="#C64B2C" stroke="#FBF7F1" stroke-width="3" opacity="0"></circle>
+        </svg>
+      </div>
+      <div class="legend">
+        <span><i class="ub17fbcb" ></i> Current period</span>
+        <span><i class="u8cd72bd" ></i> Previous period</span>
+        <span class="u6d00061" >Peak: <b class="u7891572" >{{PEAK}}</b> · {{PEAK_DAY}}</span>
+      </div>
+    </div>
+
+    <!-- live feed -->
+    <div class="card tall reveal ucf84a4a" >
+      <div class="chart-head">
+        <div>
+          <div class="k-label">Live POS Feed</div>
+          <h3 class="u240bf92" >Latest counters</h3>
+        </div>
+        <div class="live-pill"><i></i> Read {{ANCHOR}}</div>
+      </div>
+      <div class="feed" id="liveFeed"></div>
+    </div>
+
+    <!-- categories -->
+    <div class="card third reveal">
+      <div class="k-label">Sales by Department</div>
+      <h3 class="u1c7ca62" >{{TOP_DEPT}} leads</h3>
+      <div class="bars" id="catBars">
+        {{DEPT_BARS}}
+      </div>
+    </div>
+
+    <!-- city concentration -->
+    <div class="card third dark reveal udb3b07f" >
+      <div class="k-label">Where the money is</div>
+      <h3 class="u3dde135" >City concentration</h3>
+      <div class="radial-wrap">
+        <svg width="132" height="132" viewBox="0 0 132 132" role="img" aria-label="Top city share of year-to-date sales">
+          <circle cx="66" cy="66" r="52" fill="none" stroke="rgba(246,240,230,.12)" stroke-width="15"/>
+          {{CITY_ARCS}}
+          <text x="66" y="62" text-anchor="middle" fill="#F6F0E6" font-family="Fraunces,serif" font-size="24" font-weight="600">{{TOP_CITY_PCT}}</text>
+          <text x="66" y="80" text-anchor="middle" fill="#A99883" font-family="DM Mono,monospace" font-size="8" letter-spacing="2">TOP CITY</text>
+        </svg>
+        <div class="rlist">{{CITY_LIST}}</div>
+      </div>
+    </div>
+
+    <!-- business types -->
+    <div class="card third reveal u7f21c97" >
+      <div class="k-label">Business Types</div>
+      <h3 class="uaa50926" >What the counters are</h3>
+      <div class="bars">{{BIZ_BARS}}</div>
+    </div>
+
+  </section>
+
+  <section class="section" id="stores">
+    <div class="sec-head">
+      <div>
+        <div class="eyebrow">Top counters</div>
+        <h2>Counter <em>leaderboard</em></h2>
+      </div>
+      <p class="sec-sub">Ranked by year-to-date sales, read {{ANCHOR}}. Only counters with a year-to-date reading are listed.</p>
+    </div>
+    <div class="card ucc781ba" >{{STORE_ROWS}}</div>
+    <p class="sec-sub ud6f2af6" ><a href="{{PREFIX}}/stores">See all {{MAPPED}} counters →</a></p>
+  </section>
+
+  <!-- PRODUCTS -->
+  <section class="section u5a8941c" id="inventory" >
+    <div class="sec-head">
+      <div>
+        <div class="eyebrow">Inventory & Merchandising</div>
+        <h2>Where the <em>sales</em> go</h2>
+      </div>
+      <p class="sec-sub">Year-to-date sales by Modisoft department across the mapped estate, read {{ANCHOR}}. Lottery is shown separately and never counted as retail.</p>
+    </div>
+  </section>
+
+  <div class="prod-grid">
+    {{DEPT_CARDS}}
+  </div>
+
+  <!-- DESIGN SYSTEM -->
+  <section class="system" id="system">
+    <div class="sec-head">
+      <div>
+        <div class="eyebrow">Theme / Template Kit</div>
+        <h2>The Atlas <em>design language</em></h2>
+      </div>
+      <p class="sec-sub">One token layer drives every page of the site — dashboard, marketing, docs. Swap the values in <code class="u443875c" >:root</code> and the whole product re-themes.</p>
+    </div>
+
+    <div class="token-grid">
+      <div class="swatches reveal">
+        <div class="sw u7c35c71" ><b>Paper</b><span>--paper · #F2EBE1</span></div>
+        <div class="sw u1e39c59" ><b>Night</b><span>--night · #171310</span></div>
+        <div class="sw u4e95b38" ><b>Clay</b><span>--clay · #C64B2C</span></div>
+        <div class="sw u43005c1" ><b>Sage</b><span>--sage · #2E5E4E</span></div>
+        <div class="sw uc37cfe4" ><b>Lime</b><span>--lime · #D9F45C</span></div>
+        <div class="sw u6f8fad4" ><b>Gold</b><span>--gold · #D9A441</span></div>
+      </div>
+
+      <div class="types reveal ucf84a4a" >
+        <div class="trow">
+          <div class="spec">Display · Fraunces 600 · -3% tracking</div>
+          <div class="s-display">Tactile <i>Editorial</i> Numbers</div>
+        </div>
+        <div class="trow">
+          <div class="spec">UI · Bricolage Grotesque 500</div>
+          <div class="s-ui">Interface copy, navigation, controls</div>
+        </div>
+        <div class="trow">
+          <div class="spec">Data · DM Mono · 0.18em tracking</div>
+          <div class="s-mono">Labels — Metrics — Timestamps</div>
+        </div>
+        <div class="trow">
+          <div class="spec">Scale · 1.28 modular</div>
+          <div class="u81abfec" >
+            <span class="u758619b" >A</span>
+            <span class="u3a6bd8c" >A</span>
+            <span class="ue53f756" >A</span>
+            <span class="u257f8d6" >A</span>
+            <span class="u0376dec" >A</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="comps reveal">
+        <a class="btn btn-primary" href="{{PREFIX}}/stores">Browse counters</a>
+        <a class="btn btn-accent" href="{{PREFIX}}/modisoft">Modisoft door</a>
+        <a class="btn btn-ghost" href="{{PREFIX}}/about">What we read</a>
+        <span class="chip ok">▲ On track</span>
+        <span class="chip warn">▼ Needs review</span>
+        <span class="chip hot">Hot signal</span>
+        <div class="input-demo">⌘K — SEARCH STORE, CITY, ZIP…</div>
+      </div>
+
+      <div class="spacing-demo reveal">
+        <div class="k-label u0466783" >Spacing rhythm — 4 / 8 / 12 / 18 / 26 / 34 / 44</div>
+        <div class="sp u8fd988a" >4</div>
+        <div class="sp u6745888" >8</div>
+        <div class="sp u18ab7fd" >12</div>
+        <div class="sp u47b3027" >18</div>
+        <div class="sp uc0a37ab" >26</div>
+        <div class="sp u925bd67" >34</div>
+        <div class="sp u6959141" >44</div>
+      </div>
+    </div>
+  </section>
+
