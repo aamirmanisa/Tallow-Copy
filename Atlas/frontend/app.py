@@ -849,9 +849,143 @@ def coverage_page(self):
     return doc, (503 if f is None or register_gap() else 200)
 
 
+# ── /items ───────────────────────────────────────────────────────────────────
+# The register publishes top movers per counter, never a SKU catalogue. /api/items.json
+# is ~1.7 MB, so it is fetched once through upstream_json's TTL cache and flattened in
+# memory; no row triggers a fetch. State shape and the flatten rule are pinned to
+# tests/contracts.md §3 (measured against the live /items page: leading row +0.9%,
+# then +126.1, −4.1, −11.3).
+ITEMS_TOP = 200
+
+
+def items_flatten(payload: dict) -> list[dict]:
+    """Rank items by revenue from the per-store movement rows (contracts.md §3).
+
+    Rule, in order: walk every (store_key, rows) in per_store; group by the EXACT
+    name (no case-fold); revenue/units sum; stores is the row count, not distinct
+    keys; prior is recovered as revenue/(1 + pct/100) whenever pct_change is not
+    None and > -100; keep only names that also appear in items[] AND whose summed
+    revenue agrees with items[].revenue within $1; change is recomputed from those
+    sums, never items[].delta_pct; sort by revenue desc and cap at 200.
+
+    An item absent from items[] is dropped rather than ranked, because that is what
+    makes the table ≤200 rows without inventing a ranking of 8,646 names.
+    """
+    ranked = payload.get("items") or []
+    per_store = payload.get("per_store") or {}
+    keep = {it.get("name"): it for it in ranked if it.get("name")}
+    if not keep:
+        return []
+
+    agg: dict[str, list] = {}
+    for rows in per_store.values():
+        for row in rows or []:
+            name = row.get("name")
+            if name not in keep:
+                continue
+            rev = float(row.get("revenue") or 0)
+            a = agg.setdefault(name, [0.0, 0.0, 0, 0.0])  # revenue, units, rows, prior
+            a[0] += rev
+            a[1] += float(row.get("units") or 0)
+            a[2] += 1
+            p = row.get("pct_change")
+            if p is not None and float(p) > -100:
+                a[3] += rev / (1 + float(p) / 100)
+
+    out = []
+    for name, it in keep.items():
+        a = agg.get(name)
+        if not a:
+            continue
+        # build_sku drops names whose summed revenue disagrees with the ranking row.
+        if abs(a[0] - float(it.get("revenue") or 0)) > 1:
+            continue
+        change = (a[0] - a[3]) / a[3] * 100 if a[3] else None
+        out.append({"name": name, "revenue": a[0], "units": a[1],
+                    "stores": a[2], "change": change})
+    out.sort(key=lambda r: -r["revenue"])
+    return out[:ITEMS_TOP]
+
+
+def _change_cell(v) -> str:
+    """+0.9% / −4.1% / blank. Blank, never 0.0%, when no prior figure exists."""
+    if v is None:
+        return ""
+    try:
+        return f"{float(v):+.1f}%"
+    except (TypeError, ValueError):
+        return ""
+
+
+def items_built(payload: dict, f: dict | None = None) -> dict:
+    """Every placeholder pages/items.html declares, from the items payload only.
+
+    Counters covered is meta.stores_with_items and the denominator is
+    meta.stores_total — the items publisher's own pair (2,485), never merged with
+    the dashboard's `mapped` (2,481): mixing the two denominators is the trap
+    contracts.md §3 flags.
+    """
+    meta = payload.get("meta") or {}
+    rows = items_flatten(payload)
+    covered_n = int(meta.get("stores_with_items") or 0)
+    total_n = int(meta.get("stores_total") or 0)
+    coverage = pct(covered_n / total_n * 100) if total_n else "—"
+
+    body_rows = ""
+    for i, r in enumerate(rows, 1):
+        body_rows += (f'<tr><td class="num">{i}</td><td>{esc(r["name"])}</td>'
+                      f'<td class="num">{money(r["revenue"])}</td>'
+                      f'<td class="num">{num(r["units"])}</td>'
+                      f'<td class="num">{_change_cell(r["change"])}</td>'
+                      f'<td class="num">{num(r["stores"])}</td></tr>')
+    if not rows:
+        empty = ('<tr><td colspan="6">The items register returned no ranked rows; '
+                 'nothing is published rather than a guess.</td></tr>')
+    else:
+        empty = ""
+    lead = rows[0] if rows else None
+    return {
+        "ROWS": body_rows,
+        "EMPTY": empty,
+        "RANKED": num(len(rows)),
+        "COVERED": num(covered_n),
+        "STORES_TOTAL": num(total_n),
+        "COVERAGE": coverage,
+        "NAMES": num(meta.get("items")),
+        "LEADING": esc(lead["name"]) if lead else "—",
+        "LEADING_REV": money(lead["revenue"]) if lead else "—",
+    }
+
+
+items_gap = [
+    ("ROWS", '<tr><td colspan="6">The items register is unreachable; no item rows are published.</td></tr>'),
+    ("EMPTY", ""), ("RANKED", "—"), ("COVERED", "—"), ("STORES_TOTAL", "—"),
+    ("COVERAGE", "—"), ("NAMES", "—"), ("LEADING", "—"), ("LEADING_REV", "—"),
+]
+ITEMS_GAP = dict(items_gap)
+
+
+def items_page(self):
+    """Top movers by revenue: one fetch, flattened in memory, ≤200 rows."""
+    try:
+        payload = upstream_json("/api/items.json")
+        built = items_built(payload)
+    except Exception:
+        payload, built = None, dict(ITEMS_GAP)
+    try:
+        f = facts()
+    except Exception:
+        f = None
+    body = chrome.render_body("pages/items.html", built=built, f=f, prefix=PREFIX)
+    doc = chrome.render_locked(title="Atlas — items",
+                               description="What individual items actually sell: top movers by revenue.",
+                               active="items", body=body, f=f, prefix=PREFIX)
+    return doc, 200  # items failure is a labelled gap, never a 5xx (task spec)
+
+
 def sitemap_doc(self) -> str:
     base = "https://atlas.manisahome.com"
-    paths = ["/", "/homes", "/retail", "/market", "/modisoft", "/parcels", "/stores", "/about", "/contact"]
+    paths = ["/", "/homes", "/retail", "/market", "/modisoft", "/parcels", "/stores", "/items", "/cities", "/coverage", "/about", "/contact"]
     try:
         f = facts()
         paths += [f"/store/{key_path(s.get('key'))}" for s in f["stores"] if s.get("key")]
@@ -1157,6 +1291,8 @@ class Handler(BaseHTTPRequestHandler):
             doc, code = cities_page(self)
         elif path == "/coverage":
             doc, code = coverage_page(self)
+        elif path == "/items":
+            doc, code = items_page(self)
         elif path.startswith("/store/"):
             doc, code = store_page(self, path[len("/store/"):])
         elif path == "/about":
