@@ -1,0 +1,71 @@
+  <section class="hero">
+    <div class="reveal">
+      <div class="eyebrow">Door 04 · the counter register, live</div>
+      <h1>Every counter the register<br>can see, <em>one record each.</em></h1>
+      <p class="lede">Sales and gross profit per department, per period, read from the operator's own till. {{MAPPED}} counters mapped across {{CITIES}} cities; {{OPEN}} open now. Anchor: {{ANCHOR}}.</p>
+      <form class="search" action="{{PREFIX}}/search" method="get" role="search">
+        <label class="vh" for="q">Search counters</label>
+        <input id="q" name="q" type="search" placeholder="Counter, city or ZIP" autocomplete="off">
+        <button type="submit">Search</button>
+      </form>
+      <p class="note mt">Every counter, {{MAPPED}} of them, <a href="{{PREFIX}}/stores">one row each →</a></p>
+    </div>
+    <div class="insight reveal u8b237f9">
+      <div class="insight-tag">Read the register, not a guess</div>
+      <h3>One till reading per counter, per period.</h3>
+      <p>The roll-up below sums what the counters actually returned. A counter that stopped reporting keeps its last reading on its own record and is counted, never estimated.</p>
+      <div class="metric">
+        <div><span>Counters</span><b>{{MAPPED}}</b></div>
+        <div><span>Cities</span><b>{{CITIES}}</b></div>
+        <div><span>Open now</span><b>{{OPEN}}</b></div>
+      </div>
+    </div>
+  </section>
+
+  {{ATTEMPT}}
+
+  <section class="bento" id="totals">
+    <div class="card third reveal">
+      <div class="k-label">Counters mapped</div>
+      <div class="k-num">{{MAPPED}}</div>
+      <div class="k-sub">One record each · <a href="{{PREFIX}}/stores">see every counter</a></div>
+    </div>
+    <div class="card third reveal udb3b07f">
+      <div class="k-label">Cities</div>
+      <div class="k-num">{{CITIES}}</div>
+      <div class="k-sub">City totals by year to date below</div>
+    </div>
+    <div class="card third reveal u7f21c97">
+      <div class="k-label">Open now</div>
+      <div class="k-num">{{OPEN}}</div>
+      <div class="k-sub">Not marked closed, read {{ANCHOR}}</div>
+    </div>
+
+    <div class="card wide reveal">
+      <div class="k-label">Roll-up by period</div>
+      <h2 class="u240bf92">Sales and gross profit, <em>fleet-wide.</em></h2>
+      <div class="tw" id="periods">
+        <table>
+          <caption>Register totals by period, fleet-wide</caption>
+          <thead><tr><th scope="col">Period</th><th scope="col" class="num">Sales</th><th scope="col" class="num">Gross profit</th><th scope="col" class="num">GP %</th><th scope="col" class="num">Counters</th></tr></thead>
+          <tbody>{{TOTAL_ROWS}}</tbody>
+        </table>
+      </div>
+      <p class="note mt">Counters is the number of counters with a reading in that period. The open-now figure above is a different measure: counters not marked closed.</p>
+    </div>
+  </section>
+
+  <section class="bento" id="cities">
+    <div class="card full reveal">
+      <div class="k-label">Cities by year-to-date sales</div>
+      <h2 class="u240bf92">Sales by city, <em>year to date.</em></h2>
+      <div class="tw">
+        <table>
+          <caption>City totals, year to date</caption>
+          <thead><tr><th scope="col">City</th><th scope="col" class="num">Year to date</th><th scope="col" class="num">Counters</th></tr></thead>
+          <tbody>{{CITY_ROWS}}</tbody>
+        </table>
+      </div>
+      <p class="note mt">City names are grouped case-insensitively, so “HOUSTON”, “Houston” and “houston” count once. Counters not marked closed roll up here; the <a href="{{PREFIX}}/stores">counter list</a> names every one.</p>
+    </div>
+  </section>

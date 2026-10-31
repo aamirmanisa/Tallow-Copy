@@ -433,30 +433,40 @@ def attempt_note() -> str:
             f'was actually fetched, not a rebuild.</p>')
 
 
-def modisoft_page(self):
-    state = register_state()
-    try:
-        f = facts()
-    except Exception:
-        return page("section.html", title="Atlas — Modisoft", description="Counter register",
-                    active="modisoft", state="offline",
-                    body="<p>The counter register is unreachable and no reading is cached.</p>", status=503)
-    totals = "".join(
+def modisoft_period_rows(f: dict) -> str:
+    return "".join(
         f'<tr><td>{esc(PERIOD_LABEL.get(k, k))}</td><td class="num">{money(v.get("sales"))}</td>'
         f'<td class="num">{money(v.get("gp"))}</td><td class="num">{pct((v.get("gp") or 0) / (v.get("sales") or 1) * 100)}</td>'
         f'<td class="num">{num(v.get("n"))}</td></tr>'
-        for k, v in f["totals"].items()
+        for k, v in (f.get("totals") or {}).items()
     )
-    cities = "".join(
+
+
+def modisoft_city_rows(f: dict, limit: int = 15) -> str:
+    return "".join(
         f'<tr><td>{esc(c)}</td><td class="num">{money(sales)}</td><td class="num">{num(n)}</td></tr>'
-        for c, sales, n in city_rows(f, 15)
+        for c, sales, n in city_rows(f, limit)
     )
-    body = fill(read("modisoft.html"),
-                mapped=num(f["mapped"]), cities=num(f["cities"]), open=num(f["open"]),
-                anchor=esc(nice_date(f["anchor"])), total_rows=totals, city_rows=cities,
-                search_action=f"{PREFIX}/search", attempt=attempt_note())
-    return page("modisoft.html", title="Atlas — Modisoft", description="Every counter, one record each.",
-                active="modisoft", body=body, state=state, anchor=f["anchor"])
+
+
+def modisoft_page(self):
+    """Door 04 on the locked chrome: period roll-up + cities by YTD, register payload."""
+    try:
+        f = facts()
+    except Exception:
+        f = None
+    built = {
+        "MAPPED": num((f or {}).get("mapped") or 0),
+        "CITIES": num((f or {}).get("cities") or 0),
+        "OPEN": num((f or {}).get("open") or 0),
+        "TOTAL_ROWS": modisoft_period_rows(f) if f else "",
+        "CITY_ROWS": modisoft_city_rows(f) if f else "",
+        "ATTEMPT": attempt_note(),
+    }
+    body = chrome.render_body("pages/modisoft.html", built=built, f=f, prefix=PREFIX)
+    doc = chrome.render_locked(title="Atlas — Modisoft", description="Every counter, one record each.",
+                               active="modisoft", body=body, f=f, prefix=PREFIX)
+    return doc, (503 if f is None or register_gap() else 200)
 
 
 def retail_page(self):
