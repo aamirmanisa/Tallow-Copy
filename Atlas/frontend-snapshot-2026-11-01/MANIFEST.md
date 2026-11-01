@@ -1,7 +1,8 @@
 # Production front-door snapshot — 2026-11-01
 
 Files pulled from `root@204.168.219.219:/opt/atlas/frontend/` at 02:5x CDT on 2026-11-01,
-immediately after the owner-approved AA + accessibility pass. md5s verified on copy (`md5sum -c`: 8/8 OK).
+immediately after the owner-approved AA + accessibility pass, including the
+stacked-form submit button width. md5s verified on copy (`md5sum -c`: 8/8 OK).
 
 These are the exact bytes serving https://atlas.manisahome.com (asset hash `cf2fc41ed754`'s
 predecessors). They were never tracked in git before this snapshot; server-side `.bak-*` files
@@ -9,7 +10,7 @@ are the only other copies.
 
 | File | md5 |
 |---|---|
-| assets/shell-v2.css | cf2fc41ed75475b6c4d795eddfb3f269 |
+| assets/shell-v2.css | eea62ca366259ce92301b3d7b65899a1 |
 | assets/store-calendar.css | 334c3116e2969b17122067421e4e03e4 |
 | assets/atlas-utils.css | 381eda054e4a6d114fc8094d450f3a73 |
 | templates/shell.html | 836beff396e263f38aceeced308a0d08 |

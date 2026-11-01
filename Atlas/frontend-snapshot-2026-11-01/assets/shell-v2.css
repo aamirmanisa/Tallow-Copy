@@ -227,11 +227,17 @@ label input,label select,label textarea{margin-top:8px}
 form.stack > div{margin:0 0 18px}
 input:focus-visible,select:focus-visible,textarea:focus-visible{
   outline:2px solid var(--clay); outline-offset:2px; border-color:var(--ink)}
-form button:not([class]){display:inline-flex; align-items:center; justify-content:center;
+form button:not([class]){
+  display:inline-flex; align-items:center; justify-content:center;
   min-height:44px; min-width:44px; padding:0 22px; cursor:pointer;
   font:500 13.5px/1 var(--font-ui); color:var(--on-night); background:var(--night);
   border:1px solid var(--night); border-radius:var(--r-pill);
-  transition:background .2s var(--ease), color .2s var(--ease)}
+  transition:background .2s var(--ease), color .2s var(--ease);
+}
+/* A form's primary button is as wide as the form it submits. The stacked access-request
+   form looked like a full-width dark bar without this, which reads as a header rather than
+   a button; only that stacked form is scoped, so an inline search button keeps its size. */
+form.stack button:not([class]){width:100%}
 form button:not([class]):hover{background:var(--clay); border-color:var(--clay)}
 form button:not([class]):focus-visible{outline:2px solid var(--clay); outline-offset:2px}
 form.search{display:flex; gap:8px; align-items:stretch}
