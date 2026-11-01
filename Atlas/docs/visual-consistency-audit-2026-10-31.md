@@ -423,3 +423,23 @@ not mistaken for clean coverage:** `All 2,481 →`, `Next →`, `All 2,481 count
 `request form`, the `/homes` product links, the leaf node links inside store rows, and the `/contact`
 honeypot input (30×46, `aria-hidden`, `tabindex=-1`).
 Updated 2026-11-01: the production source lives in /opt/atlas/frontend/ on 204.168.219.219. A byte-verified snapshot of it (8 files, md5s in MANIFEST.md) is committed at Atlas/frontend-snapshot-2026-11-01/ — use it for review and recovery, not as a deploy source; deploy is systemctl restart atlas-frontend after editing the server copy.
+
+---
+
+## Production front door is now under version control (2026-11-01)
+
+Every file this pass touched lived only in `/opt/atlas/frontend/` on 204.168.219.219; server-side
+`.bak-*` copies were the only rollback and `Atlas/mockups/` is not the front door. A lost box meant no
+recovery point for the AA palette, the form component or the 44 px work.
+
+Committed at `Atlas/frontend-snapshot-2026-11-01/` — 8 files, md5-verified on copy and re-verified
+against the server after the last edit (`shell-v2.css` = `eea62ca366259ce92301b3d7b65899a1` both sides).
+`MANIFEST.md` records each hash and states plainly that the snapshot is review/recovery material, not a
+deploy source: deploy remains `systemctl restart atlas-frontend` after editing the server copy, and
+restoring the snapshot wholesale would roll back anything shipped later.
+
+**Last change in the pass:** the stacked access-request form's submit is now `width:100%`, so it reads as
+a button at the form's width instead of a full-bleed dark bar (`form.stack button:not([class])`, scoped
+so the inline search button stays 79×44 at 1440).
+Final gate after that edit: `site_health.py` **OK**; contrast **3,950 elements / 0 failures**; `/contact`
+submit measured 1372×44 against a 1372 px form.
