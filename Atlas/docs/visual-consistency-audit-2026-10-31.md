@@ -422,3 +422,4 @@ WCAG-exempt cases below.
 not mistaken for clean coverage:** `All 2,481 →`, `Next →`, `All 2,481 counters, on one page`,
 `request form`, the `/homes` product links, the leaf node links inside store rows, and the `/contact`
 honeypot input (30×46, `aria-hidden`, `tabindex=-1`).
+Updated 2026-11-01: the production source lives in /opt/atlas/frontend/ on 204.168.219.219. A byte-verified snapshot of it (8 files, md5s in MANIFEST.md) is committed at Atlas/frontend-snapshot-2026-11-01/ — use it for review and recovery, not as a deploy source; deploy is systemctl restart atlas-frontend after editing the server copy.
