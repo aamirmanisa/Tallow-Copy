@@ -1,0 +1,150 @@
+<div class="page">
+
+  <!-- ================= HERO ================= -->
+  <section class="hero-wrap">
+    <p class="eyebrow">Texas counter register — read {{ANCHOR}}</p>
+    <div class="hero-grid">
+      <div class="hero">
+        <h1>Every counter,<br>every till,<br><span class="hl">one living record.</span></h1>
+        <p class="hero-lede">{{MAPPED}} licensed counters across {{CITIES}} Texas cities, read straight
+          from operator tills. No estimates, no panels, no guesswork — the register itself,
+          as it stands today.</p>
+        <div class="hero-cta">
+          <a class="btn btn-accent" href="{{PREFIX}}/stores">Browse counters</a>
+          <a class="btn" href="{{PREFIX}}/about">What we read</a>
+        </div>
+      </div>
+      <div class="hero-figures">
+        <div class="fig night">
+          <p class="fig-k">Year to date</p>
+          <p class="fig-v"><small class="fig-cur">$</small>{{YTD_RAW_TEXT}}</p>
+          <p class="fig-d">{{READ}} counters with a year-to-date reading</p>
+        </div>
+        <div class="fig">
+          <p class="fig-k">Last 30 days</p>
+          <p class="fig-v"><small class="fig-cur">$</small>{{M30_RAW_TEXT}}</p>
+          <p class="fig-d">{{M30_COUNTERS}} counters read · never annualised</p>
+        </div>
+        <div class="fig">
+          <p class="fig-k">Gross profit · YTD</p>
+          <p class="fig-v"><small class="fig-cur">$</small>{{GP_RAW_TEXT}}</p>
+          <p class="fig-d">{{GP_PCT}}% blended margin</p>
+        </div>
+        <div class="fig tint">
+          <p class="fig-k">Counters mapped</p>
+          <p class="fig-v">{{MAPPED_RAW_TEXT}}</p>
+          <p class="fig-d">{{CITIES}} cities · {{OPEN}} trading now</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= MAIN + RAIL ================= -->
+  <div class="home-split">
+    <div class="home-main">
+
+      <!-- period chart -->
+      <section class="blk">
+        <div class="blk-hd">
+          <div>
+            <p class="fig-k">Period totals · network</p>
+            <h2 class="blk-t">{{CHART_TOTAL}} <span class="blk-t-sub">TODAY</span></h2>
+          </div>
+          <p class="blk-note">Five period readings, drawn as the register reports them.</p>
+        </div>
+        <div class="chart-wrap">
+          <svg id="revChart" viewBox="0 0 800 240" preserveAspectRatio="none" role="img"
+               aria-label="Revenue across the five reported periods">
+            <defs>
+              <linearGradient id="areaGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#AC4126" stop-opacity=".26"/>
+                <stop offset="100%" stop-color="#AC4126" stop-opacity="0"/>
+              </linearGradient>
+            </defs>
+            <g id="gridLines"></g>
+            <path id="areaPath" fill="url(#areaGrad)" d=""></path>
+            <path id="linePath" fill="none" stroke="#AC4126" stroke-width="2.6"
+                  stroke-linecap="round" stroke-linejoin="round" d=""></path>
+            <g id="xLabels"></g>
+          </svg>
+          {{CHART_TABLE}}
+        </div>
+        <div class="chart-legend">
+          <span><i class="sw-clay"></i> Reported period total</span>
+          <span class="mono-note">Peak: {{PEAK}} · {{PEAK_DAY}}</span>
+        </div>
+      </section>
+
+      <!-- leaderboard -->
+      <section class="blk" id="stores">
+        <div class="sh">
+          <div>
+            <p class="fig-k">Top counters</p>
+            <h2>Counter <em>leaderboard</em></h2>
+          </div>
+          <a href="{{PREFIX}}/stores">All {{MAPPED}} →</a>
+        </div>
+        <ol class="lead">
+          {{STORE_ROWS}}
+        </ol>
+      </section>
+
+      <!-- departments -->
+      <section class="blk" id="inventory">
+        <div class="sh">
+          <div>
+            <p class="fig-k">Inventory &amp; merchandising</p>
+            <h2>Where the <em>sales</em> go</h2>
+          </div>
+          <span class="meta">YTD · lottery excluded</span>
+        </div>
+        <div class="dept">{{DEPT_BARS}}</div>
+        <p class="blk-note">Year-to-date sales by Modisoft department across the mapped estate,
+          read {{ANCHOR}}. Lottery is shown separately and never counted as retail.</p>
+      </section>
+
+      <!-- department cards -->
+      <section class="blk">
+        <div class="prod-grid">{{DEPT_CARDS}}</div>
+      </section>
+    </div>
+
+    <!-- rail -->
+    <aside class="rail">
+      <div class="r-card dark">
+        <p class="fig-k">Top counters · last month GP</p>
+        <ul class="feed" id="liveFeed"></ul>
+      </div>
+
+      <div class="r-card">
+        <p class="fig-k">Where the money is</p>
+        <div class="radial-wrap">
+          <svg width="132" height="132" viewBox="0 0 132 132" role="img"
+               aria-label="Top city share of year-to-date sales">
+            <circle cx="66" cy="66" r="52" fill="none" stroke="rgba(23,19,16,.1)" stroke-width="15"/>
+            {{CITY_ARCS}}
+            <text x="66" y="62" text-anchor="middle" fill="#171310"
+                  font-family="Fraunces,serif" font-size="24" font-weight="600">{{TOP_CITY_PCT}}</text>
+            <text x="66" y="80" text-anchor="middle" fill="#6E6151"
+                  font-family="DM Mono,monospace" font-size="8" letter-spacing="2">TOP CITY</text>
+          </svg>
+          <div class="rlist">{{CITY_LIST}}</div>
+        </div>
+      </div>
+
+      <div class="r-card">
+        <p class="fig-k">Business types</p>
+        <div class="bars">{{BIZ_BARS}}</div>
+      </div>
+
+      <div class="r-card">
+        <p class="fig-k">Anchor</p>
+        <p class="r-v">{{ANCHOR}}</p>
+        <p class="fig-d">Every figure names the day it was read — never annualised from a part period.</p>
+        <p style="margin:14px 0 0"><a class="btn" href="{{PREFIX}}/about">What we read</a></p>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<script type="application/json" id="atlas-data">{"feed": {{FEED_JSON}}, "chart": {{CHART_SERIES}}}</script>

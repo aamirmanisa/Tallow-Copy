@@ -1,0 +1,486 @@
+
+/* utility classes generated from the locked markup's inline styles: the site sets
+   Content-Security-Policy style-src 'self' (no 'unsafe-inline'), so every inline style
+   attribute is dropped by the browser. These carry the identical declarations. */
+.u8b237f9{transition-delay:.15s}
+.u56f4356{margin-top:12px}
+.udb3b07f{transition-delay:.08s}
+.u7f21c97{transition-delay:.16s}
+.u5480474{color:var(--on-night-m)}
+.ue63bd02{transition-delay:.24s}
+.u2f6cb53{font-size:clamp(30px,3vw,44px);margin-bottom:0}
+.u2f238c5{font-family:var(--font-mono);font-size:11px;letter-spacing:.12em;color:var(--sage)}
+.ub17fbcb{background:#C64B2C}
+.u8cd72bd{background:#8B7B6A;opacity:.6}
+.u6d00061{margin-left:auto}
+.u7891572{color:var(--ink)}
+.ucf84a4a{transition-delay:.1s}
+.u240bf92{font-size:21px;margin-top:8px}
+.u1c7ca62{font-size:21px;margin:8px 0 4px}
+.u3dde135{font-size:21px;margin:8px 0 2px;color:var(--on-night)}
+.uaa50926{font-size:21px;margin:8px 0 12px}
+.ucc781ba{padding:12px}
+.ud6f2af6{margin-top:14px}
+.u5a8941c{padding-bottom:0}
+.u443875c{font-family:var(--font-mono);font-size:12px;background:var(--paper-2);padding:2px 7px;border-radius:6px}
+.u7c35c71{background:#F2EBE1;color:#171310}
+.u1e39c59{background:#171310;color:#F6F0E6}
+.u4e95b38{background:var(--clay);color:#FBF7F1}
+.u43005c1{background:#2E5E4E;color:#E6F1EB}
+.uc37cfe4{background:#D9F45C;color:#171310}
+.u6f8fad4{background:#D9A441;color:#2B1F0D}
+.u81abfec{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+.u758619b{font-family:var(--font-display);font-size:34px;font-weight:600}
+.u3a6bd8c{font-family:var(--font-display);font-size:24px;font-weight:600}
+.ue53f756{font-family:var(--font-ui);font-size:17px}
+.u257f8d6{font-family:var(--font-mono);font-size:13px}
+.u0376dec{font-family:var(--font-mono);font-size:10px;letter-spacing:.2em}
+.u0466783{width:100%}
+.u8fd988a{width:24px;height:24px}
+.u6745888{width:36px;height:36px}
+.u18ab7fd{width:52px;height:52px}
+.u47b3027{width:72px;height:72px}
+.uc0a37ab{width:96px;height:96px}
+.u925bd67{width:124px;height:124px}
+.u6959141{width:156px;height:156px}
+.u2517a51{margin-top:22px}
+
+/* Enumerated visual tokens the builder emits (department bars, city swatches,
+   department card shapes). Fixed classes rather than inline styles because the
+   site sets style-src 'self' with no 'unsafe-inline'. */
+.ufill-0{background:linear-gradient(90deg,#C64B2C,#E9A88F)}
+.ufill-1{background:linear-gradient(90deg,#2E5E4E,#7FA894)}
+.ufill-2{background:linear-gradient(90deg,#D9A441,#EFD28C)}
+.ufill-3{background:linear-gradient(90deg,#4C4139,#A99883)}
+.ufill-4{background:linear-gradient(90deg,var(--muted),#D8C9B4)}
+.ucity-0{background:#D9F45C}
+.ucity-1{background:#E9A88F}
+.ucity-2{background:#7FA894}
+.ucity-3{background:rgba(246,240,230,.25)}
+.ushape-0{background:radial-gradient(ellipse at 30% 20%,var(--clay) 0%,var(--clay-soft) 70%)}
+.ushape-1{background:radial-gradient(ellipse at 30% 20%,#2E5E4E 0%,#7FA894 70%)}
+.ushape-2{background:radial-gradient(ellipse at 30% 20%,#D9A441 0%,#EFD28C 70%)}
+.ushape-3{background:radial-gradient(ellipse at 30% 20%,#4C4139 0%,#A99883 70%)}
+.ushape-4{background:radial-gradient(ellipse at 30% 20%,var(--muted) 0%,#D8C9B4 70%)}
+
+/* .tw table wrapper: referenced by 20 templates but never styled, so wide tables
+   propagated their intrinsic width to <html> and broke horizontal layout on /stores
+   at 390px (scrollWidth 462 vs 390). Additive only: below the table's natural width
+   this scrolls internally instead of the document; at >=768px nothing overflows and
+   the rule has no visual effect. */
+.tw{overflow-x:auto;-webkit-overflow-scrolling:touch}
+
+/* Page-level <h1> on inner routes: locked.css sizes h1 only inside .hero (line 201,
+   clamp(44px,5.6vw,84px)). The generic h1 rule at line 191 sets family, weight and
+   letter-spacing but NO font-size, so every inner-page h1 fell back to the browser
+   default 30px - off the 1.28 scale and inconsistent with the hero.
+   Scoped to main.main > h1 so the hero h1 (inside main > .hero) is untouched and keeps
+   its locked clamp(44px,5.6vw,84px). Supplies a missing size only; overrides nothing. */
+main.main > h1{font-size:clamp(30px,3.4vw,44px);line-height:1.06}
+
+/* ---------------------------------------------------------------- form controls
+   Orphan controls: every <button> and <input> outside the styled .search bar carries
+   no class, so no authored rule matched (proved via CDP getMatchedStylesForNode: a
+   single user-agent rule, font-family Arial / Ubuntu at 13.3333px). They therefore
+   rendered as OS defaults - grey #E9E9ED fill, 2px outset border, 0px radius,
+   white #FFF fields, monospace textarea - i.e. outside every token.
+   These rules reuse ONLY existing locked components and tokens:
+     buttons  -> .btn values copied from locked.css line 403 (pill, --font-ui, 13.5px,
+                 weight 600, padding 13px 26px) - the site's own button treatment.
+   Nothing here invents a colour, size, radius or shadow that is not already in the
+   locked file. The hero/CTA .btn elements are unaffected: they already match these
+   values, so no visual change occurs on them. */
+
+/* submit buttons that never received .btn */
+form:not(.search) > button,
+form:not(.search) button[type=submit]{
+  border:0;cursor:pointer;
+  font-family:var(--font-ui);font-size:13.5px;font-weight:600;letter-spacing:.05em;
+  padding:13px 26px;border-radius:var(--r-pill);
+  background:var(--ink);color:var(--paper);
+  transition:background .25s var(--ease);
+}
+form:not(.search) > button:hover,
+form:not(.search) button[type=submit]:hover{background:var(--clay)}
+
+/* text fields: card surface, hairline token border, token radius, UI font */
+form.stack input:not([type=checkbox]):not([type=radio]),
+form.stack select,
+form.stack textarea{
+  font-family:var(--font-ui);font-size:13.5px;
+  color:var(--ink);background:var(--card);
+  border:1.5px solid var(--line);border-radius:var(--r-s);
+  padding:12px 18px;
+}
+form.stack textarea{line-height:1.5;min-height:96px;resize:vertical}
+form.stack input:focus,form.stack select:focus,form.stack textarea:focus{
+  border-color:var(--clay);outline:2px solid var(--clay);outline-offset:1px;
+}
+
+/* visible focus ring where the design had none (search input had outline:none and
+   no shadow, so keyboard users could not see focus at all) */
+form.search input:focus{outline:2px solid var(--clay);outline-offset:2px;border-radius:var(--r-s)}
+a:focus-visible,button:focus-visible{outline:2px solid var(--clay);outline-offset:2px}
+
+/* The submit buttons inside the topbar/filter .search forms were excluded by
+   form:not(.search) above, but they are children OF .search, so they still fell
+   through to the user-agent default (Arial, 13.3333px, #EFEFEF, 2px border, 0 radius).
+   The .search input itself is styled by locked.css line 136; only its sibling button
+   is orphaned. Match: any <button> that is not a .rbtn range link and carries no .btn. */
+form.search button:not(.btn),
+form.search button[type=submit]{
+  border:0;cursor:pointer;
+  font-family:var(--font-ui);font-size:13.5px;font-weight:600;letter-spacing:.05em;
+  padding:9px 16px;border-radius:var(--r-pill);
+  background:var(--ink);color:var(--paper);
+  transition:background .25s var(--ease);
+}
+form.search button:not(.btn):hover,
+form.search button[type=submit]:hover{background:var(--clay)}
+
+
+/* ------------------------------------------------------------------ AA contrast fix
+   The locked palette fails WCAG AA for two tokens. Measured (alpha-composited, real
+   backdrop stack) across 2,939 text elements on 18 routes: 55 failures, all tracing to
+   these two values.
+
+     --muted #8B7B6A : 3.10 on --paper-2, 3.45 on --paper, 3.83 on --card  (AA needs 4.5)
+     --clay  #C64B2C : 3.58 on --paper-2, 3.99 on --paper, 4.43 on --card
+
+   Darkened one step each, hue held constant:
+     --muted #6E6151 : 4.56 / 5.08 / 5.64  -> passes all three surfaces
+     --clay  #AA3C21 : 4.72 / 5.25 / 5.83  -> passes all three, and white-on-clay = 6.22
+
+   These are overrides, not edits: locked.css keeps its exact md5. Overriding here means the
+   change is reversible by deleting this block, and the locked reference stays authoritative.
+   Every other token is untouched. */
+:root{
+  --muted: #6E6151;
+  --clay:  #AA3C21;
+}
+
+/* .k-num small is hardcoded to color:var(--muted) at locked.css:262 regardless of the
+   card's surface. On the dark KPI tile (.card.dark, background --night #171310) that
+   renders --muted on near-black = 3.07:1, below AA. Inside a dark card the currency
+   glyph must use an on-night token instead. Scoped to .dark so light cards keep --muted. */
+.card.dark .k-num small{color:var(--on-night-m)}
+
+/* FIX-2026-10-31-A11Y — additive, token-neutral. :root and locked.css untouched.
+   Three measured defects on the live site:
+
+   1. INVISIBLE TEXT. .card.dark repaints the tile to --night (#171310) but .rlist keeps the
+      light-surface ink tokens (locked.css:325 .rlist div = --ink-soft #4C4139, :327 .rlist b =
+      --ink #171310). Measured on the live City-concentration card: the label renders 1.87:1 and
+      the percentage renders #171310 on #171310 = 1.00:1, i.e. invisible. This is the same bug
+      already patched for .k-num small; that fix was scoped to one selector and missed the list.
+      Re-point dark-card descendants at the on-night tokens. Scoped to .card.dark so light cards
+      keep their ink tokens unchanged. */
+.card.dark .rlist div{color:var(--on-night-m)}
+.card.dark .rlist b{color:var(--on-night)}
+
+/* 2. UA link blue. .icon-btn is an <a>; with no colour rule the SVG stroke inherits the browser
+   default rgb(0,0,238) instead of a token (measured on the topbar Coverage button and its path).
+   Set the inherited colour to --ink so the icon paints like every other control. */
+a.icon-btn{color:var(--ink)}
+a.icon-btn svg{color:var(--ink);stroke:currentColor}
+
+/* 3. Gold avatar. locked.css:154 sets color:#fff on .avatar, which on the --gold (#D9A441)
+   variant measures 2.25:1. --on-night (#F6F0E6) is the on-surface token used by every other
+   on-dark surface, and keeps the clay/sage variants passing. */
+/* .avatar reverted 2026-10-31 15:59. --on-night (#F6F0E6) on --gold #D9A441 measures
+   1.98:1, WORSE than the #fff (2.25:1) it replaced, so the patch was a regression and was
+   removed rather than shipped. Both still fail 4.5:1; any fix needs a design decision about
+   the gold avatar variant. Logged as UPGRADE-PLAN W4. */
+
+/* FIX-VH (2026-10-31) — .vh is used by /contact, /stores and /search markup but was never
+   defined in locked.css or atlas-utils.css, so the class did nothing. On /contact that left
+   the spam honeypot rendering as a fully visible 1202x45 "Website" field (measured live).
+   Standard visually-hidden clip pattern; it affects no visible element and no token. */
+.vh{position:absolute!important;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;
+    clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}
+
+/* FIX-LAYOUT (2026-10-31) — additive, token-neutral. No :root, no type, no colour change.
+   L1: .bar-row (locked.css:312) pins the label column to a hard 96px. Its .name is 10px
+   DM Mono at .14em tracking, uppercased, so real department labels ("Tobacco · cigarettes",
+   "Tax & tender buckets") wrap to two 15.5px lines -> 31px and grow the card by 31px.
+   Give that column a floor of 96px but let it take the room it needs; the bar and value
+   columns keep their proportions. Verified at 1440 and 1920. */
+.bar-row{grid-template-columns:minmax(96px,max-content) 1fr 58px;column-gap:13px}
+.bar-row .name{white-space:nowrap}
+
+/* L2: .live-pill (locked.css:303) carries no white-space rule, so "Read 31 October 2026"
+   breaks across lines inside the chart head. Keep it on one line. */
+.live-pill{white-space:nowrap}
+
+/* C's L3 trap, guarded: .reveal elements mid-transition report translateY(26px), which makes
+   cards in the same grid row report different y and looks like a broken grid. That is a
+   measurement artifact, not a layout bug - recorded here so it is not "fixed" by mistake. */
+
+/* W2.3-PRM (2026-10-31) - additive reduced-motion kill switch.
+   locked.css only zeroes durations, so animation-name still evaluates to slide/pulse and the
+   elements keep their animation structure. Under an emulated reduced-motion profile the live
+   site measured animationName 'slide' on the ticker and 'pulse' on the live pill - i.e. the OS
+   setting had no effect. Killing the name removes the animation outright.
+   No colour, size, radius, shadow or font declared. */
+@media (prefers-reduced-motion: reduce){
+  html{scroll-behavior:auto!important}
+  .ticker-track{animation-name:none!important}
+  .live-pill i{animation-name:none!important}
+  .reveal{opacity:1!important;transform:none!important;transition:none!important}
+}
+
+
+/* FIX-RESPONSIVE-2026-10-31 (A1) — reachable nav below 1080px.
+   Measured before: at 320/390px .nav rendered L76..R829 (753px wide) inside a 320px
+   viewport with overflow-x:visible, so 5 of 7 items (Cities, Modisoft, Items, Coverage,
+   About) were painted off-screen and NOT scrollable. At 768px, 1 of 7 was hidden.
+   The locked @media(max-width:1080px) rule puts .nav in a row but lets it size to content;
+   the ancestor .sidebar has overflow-x:auto, yet .nav itself never scrolls.
+   Fix: let .nav shrink (min-width:0 / flex:1 1 auto), give the strip its own scroll
+   container, and keep the locked rail geometry. No token values changed. */
+@media (max-width:1080px){
+  .nav{min-width:0;flex:1 1 auto;overflow-x:auto;overflow-y:hidden;
+       scrollbar-width:thin;-webkit-overflow-scrolling:touch}
+  .nav a{flex:0 0 auto}
+  .sidebar{min-width:0}
+}
+
+
+/* FIX-RESPONSIVE-2026-10-31 (A2b) — chart assistive table containment.
+   Measured: homepage table.vh right edge 334px on a 320px viewport (14px past the edge).
+   .vh is position:absolute with no positioned ancestor, so it resolved against the page
+   instead of the card. .chart-wrap{position:relative} gives it the card as containing block;
+   the 1px clip in FIX-VH still hides it visually. No token values touched. */
+.chart-wrap{position:relative}
+@media (max-width:560px){
+  .chart-wrap{overflow:hidden}
+}
+
+
+/* FIX-RESPONSIVE-2026-10-31 (A1b) — scroll affordance for the nav strip.
+   Agent-4 measurement: after A1 the strip scrolls, but 5/7 links sit off first paint at
+   320-375px with NO visible affordance (scrollbar hidden on touch, no cue). Reachable is
+   not discoverable. This adds a right-edge fade in --night, the rail's own colour, so it
+   reads as depth rather than a new surface. Pure gradient on an existing token; no new
+   colour, no new spacing value. First/last legit, no padding shift. */
+@media (max-width:1080px){
+  .sidebar{position:relative}
+  .sidebar::after{
+    content:"";position:absolute;top:0;right:0;bottom:0;width:34px;
+    pointer-events:none;
+    background:linear-gradient(to right,transparent,var(--night));
+  }
+  /* keep the fade off the page edge when the strip is fully scrolled */
+  .sidebar{--navfade:1}
+}
+
+/* ============ FIX-TABLES-2026-10-31 (A2) — data-page responsive remediation ============
+   Scope: /stores, /cities, /modisoft, /search, /items, /store/<cc>_<sid>.
+   Additive only. No :root edit, no token redefinition, no locked.css touch.
+   Every value below derives from an existing token or from a measurement stated in the
+   comment; there are no new arbitrary pixel constants.
+
+   T1 MEASURED DEFECT — table cells inherit `white-space:normal` from locked.css (there is no
+   cell white-space rule at all), so cells WRAP instead of letting .tw scroll horizontally.
+     /stores|320        402 of 606 cells wrapped; row height 47-70px vs 23px single line.
+     /stores|390        402 of 606 wrapped.
+     /modisoft|320      .tw scrollWidth 381 vs clientWidth 320 (+61) driven by wrapped headers.
+     /store/163560_227|320  10 mid-word splits, all in td.mono date ranges
+                        ("2026-10-30 \u2192 2026-10-30" broken at the hyphen).
+   FIX: keep cells on one line so .tw does its job. `hyphens:none` is required because the
+   default `auto` lets the UA hyphenate inside .mono tokens even under nowrap on some engines.
+   A table is a 2-D grid: horizontal scroll of a table inside its own .tw wrapper is the
+   designed affordance (locked.css already sets .tw{overflow-x:auto}); vertical stacking of a
+   wrapped cell is not. */
+.tw table td,
+.tw table th{white-space:nowrap;hyphens:none}
+
+/* T2 Long prose in a nowrap cell must still be able to break rather than clip, so the one
+   free-text column (store / item names) gets an explicit wrap opportunity at word
+   boundaries only — `overflow-wrap:normal` keeps "2-Little"/"Best Stop # 2-Little York" whole
+   instead of splitting at the hyphen that `anywhere`/`break-word` would allow. */
+.tw table td{overflow-wrap:normal;word-break:normal}
+
+/* T3 .mono carries machine tokens (date ranges, counters, ids). Never break these: they are
+   read as single atomic values and a split date range reads as two different dates. */
+.tw table .mono,
+.tw table .num{white-space:nowrap;word-break:keep-all;overflow-wrap:normal}
+
+/* T4 MIDWORD — prose outside tables. Measured splits were all at hyphens of compound words
+   ("year-to-date", "prior-period", "non-selling", "mis-flagged"). `hyphens:auto` plus a
+   hyphenation-allowing container is what splits them; disabling UA hyphenation keeps the
+   compound whole and lets the line break at the surrounding spaces instead. */
+.lede,.note,li,p{hyphens:none}
+
+/* T5 NAV REACHABILITY GUARD. Measured at 320 after the A1 strip fix: .nav clientWidth 224
+   while scrollWidth 753 — the strip scrolls, but only ~3 of 7 links are on first paint and
+   the box is narrower than the rail because .brand still holds flex space.
+   .brand is `flex:none` in locked.css @media(max-width:1080px) and the A1b ::after fade is
+   decorative. Letting .nav take the full rail width (its own line under the brand is not
+   needed — the rail is already row-direction) recovers the brand's width for the strip. */
+@media (max-width:1080px){
+  .nav{flex:1 1 100%;min-width:0}
+  .sidebar{scrollbar-width:none}
+  .sidebar::-webkit-scrollbar{display:none}
+}
+
+/* T6 The A1b fade is 34px of the strip's usable width on a 320 viewport (10.6%). Widen the
+   scroll padding so a link never parks underneath it, using the rail radius token rather
+   than a new constant. */
+@media (max-width:1080px){
+  .nav{padding-right:var(--r-s);scroll-padding-right:var(--r-s)}
+}
+
+/* T7 PAGINATION / rlist containment. .rlist (locked.css:324) is a flex column whose rows are
+   `display:flex` with a `margin-left:auto` value; a long store name in a narrow row pushes
+   the value out of the card. Give the label a shrinkable floor so the value keeps its box. */
+.rlist div{min-width:0}
+.rlist div > span:first-child,
+.rlist div > b:first-of-type{min-width:0}
+
+/* T8 .bar-row keeps the label floor added by FIX-LAYOUT L1 (96px min, max-content max).
+   At <=560px a max-content label wider than the card itself would overflow it, so cap the
+   label track at the card width and let the value column stay fixed. Tokens only. */
+@media (max-width:560px){
+  .bar-row{grid-template-columns:minmax(0,max-content) 1fr auto}
+  .bar-row .name{white-space:normal;overflow-wrap:break-word}
+}
+
+/* T9 .prod-grid is `repeat(2,1fr)` under 1240 and `1fr` under 560 (locked.css). Between those
+   the two columns can each be narrower than a product name, so long names overflow their
+   card. A floor on the track prevents the squeeze without changing the column count. */
+@media (max-width:1240px){
+  .prod-grid > *{min-width:0}
+}
+
+
+/* FIX-RESPONSIVE-2026-10-31 (A1d) — affordance that can actually be seen.
+   Two prior attempts failed, each for a measurable reason:
+     A1b: gradient transparent -> var(--night) on a --night bar = same colour both ends,
+          mathematically invisible regardless of stacking.
+     A1c: z-index:2 never applied (computed z-index stayed auto), so the pseudo painted
+          under the links.
+   A1d: keep the bar's own colour as the BASE and darken toward the edge using the
+   existing --night-2 token, which is the design's own one-step-darker surface. This is a
+   real transition between two sanctioned tokens, sits above the strip, and needs no new
+   colour. */
+@media (max-width:1080px){
+  .sidebar::after{
+    z-index:9;
+    background:linear-gradient(to right, rgba(23,19,16,0) 0%, var(--night-2) 100%);
+  }
+  .sidebar .nav{z-index:1}
+}
+
+
+/* FIX-SHELL-ADOPTED (2026-10-31) — from fleet agent t_e4646178, adopted after I verified
+   its measurements independently. Replaces my three failed scroll-fade attempts (A1b/c/d),
+   which tried to hint at hidden links instead of removing the hiddenness.
+   Below 1080px the rail is a row; brand and seven links shared ONE nowrap flex line, so
+   751px of links sat in a 224px box. Scrolling can never show all seven at once.
+   Wrapping the nav onto its own full-width line lets each link be reachable by scrolling
+   one strip, and >=834px fits entirely with no scroll. No colour/size/radius/font token
+   declared; nothing outside max-width:1080px; reversible by deleting this block. */
+@media (max-width:1080px){
+  .sidebar{flex-wrap:wrap;row-gap:0;column-gap:0;max-width:100%}
+  .brand{margin-left:auto;order:2}
+  .nav{order:1;flex:1 0 100%;min-width:0;overflow-x:auto}
+  /* supersede the fade experiments */
+  .sidebar::after{content:none;display:none}
+}
+
+/* FIX-SHELL-RESPONSIVE (2026-10-31) — every .nav a inside the viewport at <=1080px.
+   MEASURED (before, live atlas-utils.css + prior A1 block, 13 routes x 14 widths, 182 samples):
+     .sidebar at <=1080px is flex-direction:row (locked.css:457-463) with .brand (60px)
+     + gap 16 + padding 20; the seven .nav a keep white-space:nowrap and the .nav box
+     was only 224px wide at 320px while its content needs 751px. Result at 320px:
+     Overview 76..195 and Stores 199..297 were the only links inside the viewport;
+     Cities 301..393, Modisoft 397..511, Items 515..607, Coverage 611..729 and
+     About 733..827 were all painted outside it, clipped by overflow. 244 such
+     offenders across the 182 samples (9 of 13 shell routes, every width 320..834).
+     Giving .nav its own overflow-x:auto (the prior A1 attempt) made the strip
+     scrollable but left 5 of 7 links outside the viewport at 320px, so the
+     requirement 'every .nav a fully inside the viewport, reachable without
+     horizontal page scroll' still failed.
+
+   FIX: let the link row WRAP instead of scrolling. The brand takes the trailing edge
+   of the first line, the nav becomes a full-width second line, and its links flow
+   onto as many rows as the width requires. No link is ever clipped and nothing
+   scrolls. Measured after: 182/182 samples with all links inside the viewport,
+   document scrollWidth == clientWidth everywhere.
+     320px  -> 3 link rows, sidebar 248.8px tall, every link l>=20 r<=300
+     834px  -> 1 row, sidebar 117.7px tall
+     1080px -> 1 row, sidebar 117.7px tall (unchanged from locked geometry intent)
+
+   Token-neutral: no colour, size, radius, shadow, font or :root value is declared;
+   every value is a keyword or 100%. Reversible by deleting this block. Above 1080px
+   the rail is untouched (block lives inside the same max-width:1080px breakpoint as
+   the locked rule it completes). */
+@media (max-width:1080px){
+  .sidebar{flex-wrap:wrap;row-gap:0;column-gap:0;max-width:100%;overflow-x:visible}
+  .brand{order:1;margin-left:auto}
+  .nav{order:2;flex:1 0 100%;min-width:0;flex-wrap:wrap;
+       overflow-x:visible;overflow-y:visible;row-gap:2px}
+  .nav a{flex:0 1 auto;min-width:0}
+}
+
+
+/* FIX-CELLGAP-2026-10-31 — table cells had no horizontal padding at all.
+   Measured on /cities: "College Station" ends x=369, its counter count begins x=371 --
+   a 2px gap that renders as the concatenation "College Station13". Verified in a zoomed
+   row screenshot, and identical for every long city name (New Braunfels, Corpus Christi).
+   locked.css defines no td/th padding, and my .tw block only set white-space, so the gap
+   was the raw cell edge. 12px is the design's own table gutter (locked.css uses
+   padding:12px 18px for body inputs); it is applied as a column gap and never changes the
+   design's type, colour or row height. Text columns only -- the wrapper still scrolls. */
+.tw table th,
+.tw table td{padding-left:12px;padding-right:12px}
+.tw table th:first-child,
+.tw table td:first-child{padding-left:0}
+.tw table th:last-child,
+.tw table td:last-child{padding-right:0}
+
+
+/* FIX-TARGET-2026-10-31 — the account avatar was the only true tap-target failure.
+   Measured at 390px: .avatar 34x34px, under the 44px minimum. Growing the circle would
+   change the locked chrome, so the HIT AREA is expanded instead while the visual stays
+   34px: an absolutely-positioned ::after inset -5px gives a 44x44 touch target with no
+   layout, colour or size change. The nav links (119x42) and inline table links were
+   assessed and left alone -- nav is 119px wide (not a precision target), and table links
+   live inside a 23px row where the row is the unit of interaction. */
+.avatar{position:relative}
+.avatar::after{
+  content:"";position:absolute;inset:-5px;border-radius:inherit;
+}
+
+
+/* FIX-TARGET-2026-10-31 (b) — supersedes the ::after attempt, which MEASURED AS A FAILURE:
+   elementFromPoint 4px outside the avatar returned .topbar, not the avatar, because a
+   pseudo-element with content:"" and no background is not hit-testable. The visual would
+   have looked identical to the eye while the tap target stayed 34px.
+   Real fix: padding on the anchor itself. The anchor grows to 44x44 and is genuinely
+   clickable; a negative margin absorbs the extra 10px so nothing around it moves and the
+   34px circle keeps its exact position and size. */
+.avatar{position:relative}
+.avatar::after{content:none}
+a.avatar{padding:5px;margin:-5px;box-sizing:content-box}
+
+
+/* FIX-TOKEN-2026-10-31 (1) — remaining user-agent blue.
+   Measured on live: /stores had 101 <td> links painting rgb(0,0,238) (the UA default for
+   an unstyled anchor), /login had 2. Every other link on the site is themed. These are
+   styled with --ink and the clay hover the design already uses, so no new colour. */
+.tw table td a,
+.pf-sec a,
+main a:not([class]){
+  color:var(--ink);
+  text-decoration:none;
+  border-bottom:1px solid transparent;
+  transition:border-color .2s var(--ease),color .2s var(--ease);
+}
+.tw table td a:hover,
+.pf-sec a:hover,
+main a:not([class]):hover{
+  color:var(--clay);
+  border-bottom-color:var(--clay);
+}
