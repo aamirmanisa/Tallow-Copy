@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Security — Atlas · redesign</title>
+<meta name="robots" content="noindex">
+<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+<link rel="stylesheet" href="/static/fonts.css">
+<link rel="stylesheet" href="../assets/atlas-auth.css">
+</head>
+<body>
+<main class="pf">
+
+  <div class="pf-top">
+    <p class="crumb"><a href="/">Atlas</a> · account</p>
+    <nav class="pf-nav" aria-label="Account">
+      <a href="profile.html" aria-current="page">Security</a>
+      <a href="/">Public site</a>
+      <a href="admin.html">Admin</a>
+      <a href="/logout">Sign out</a>
+    </nav>
+  </div>
+
+  <header class="pf-head">
+    <div class="pf-avatar" aria-hidden="true">AM</div>
+    <div>
+      <p class="eyebrow">Account</p>
+      <h1>Aamir Manisa</h1>
+      <p class="sub" id="who">owner@manisahome.com · owner</p>
+    </div>
+  </header>
+
+  <div class="pf-cols">
+
+    <div>
+      <section class="panel pf-sec">
+        <h2>Your account</h2>
+        <dl class="pf-facts" id="facts">
+          <div><dt>Role</dt><dd>owner</dd></div>
+          <div><dt>State</dt><dd>Active</dd></div>
+          <div><dt>Two-factor</dt><dd id="f-2fa">Not enabled</dd></div>
+          <div><dt>Member since</dt><dd id="f-since">—</dd></div>
+        </dl>
+        <p class="note">Name and role can only be changed by the owner from the admin surface.</p>
+      </section>
+
+      <section class="panel pf-sec">
+        <h2>Two-factor authentication</h2>
+        <p>Adds a 6-digit code from an authenticator app to every sign-in. Recovery codes are shown once — keep them offline.</p>
+        <button class="atlas-btn" type="button" id="setup">Set up 2FA</button>
+        <div id="setup-out" hidden>
+          <p class="note">Add this secret to your authenticator app:</p>
+          <code id="secret">JBSWY3DPEHPK3PXP</code>
+          <p class="note">Recovery codes (single use):</p>
+          <code id="codes">4c81-9ae2 · 77b0-1f3d · 2d95-88ac</code>
+          <div class="form-grid otp-grid">
+            <label><span class="k">6-digit code</span>
+              <input inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="one-time-code"></label>
+            <button class="atlas-btn" type="button">Turn on</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel pf-sec">
+        <h2>Recent sign-ins</h2>
+        <table id="signins">
+          <thead><tr><th>When</th><th>Where</th><th class="n">Result</th></tr></thead>
+          <tbody>
+            <tr><td data-l="When">2026-11-01 17:28</td><td data-l="Where">204.168.219.219 · this session</td><td data-l="Result" class="n"><span class="badge ok">ok</span></td></tr>
+            <tr><td data-l="When">2026-11-01 09:14</td><td data-l="Where">98.42.117.6 · Dallas</td><td data-l="Result" class="n"><span class="badge ok">ok</span></td></tr>
+            <tr><td data-l="When">2026-10-31 22:03</td><td data-l="Where">98.42.117.6 · Dallas</td><td data-l="Result" class="n"><span class="badge bad">wrong password</span></td></tr>
+          </tbody>
+        </table>
+      </section>
+    </div>
+
+    <aside>
+      <section class="panel pf-sec">
+        <h2>Password</h2>
+        <p>A change signs out every other session.</p>
+        <button class="atlas-btn quiet block ma" type="button" id="pw">Change password</button>
+      </section>
+
+      <section class="panel pf-sec">
+        <h2>What this account can reach</h2>
+        <ul class="auth-list reach">
+          <li>Every public register page</li>
+          <li>The admin surface</li>
+          <li>Account and security settings</li>
+        </ul>
+      </section>
+
+      <section class="panel pf-sec">
+        <h2>Sessions</h2>
+        <p class="pf-empty">19 live sessions across this account.</p>
+        <button class="atlas-btn quiet block ma" type="button">Sign out everywhere else</button>
+      </section>
+    </aside>
+
+  </div>
+</main>
+
+<script>
+/* preview: reveal the 2FA block, nothing is submitted */
+document.getElementById('setup').addEventListener('click', function () {
+  document.getElementById('setup-out').hidden = false;
+  this.textContent = 'Regenerate secret';
+});
+document.querySelectorAll('button[id=pw]').forEach(function (b) {
+  b.addEventListener('click', function () {
+    b.textContent = 'Preview only — posts to /auth/password';
+  });
+});
+</script>
+</body></html>

@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in — Atlas · redesign</title>
+<meta name="robots" content="noindex">
+<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+<link rel="stylesheet" href="/static/fonts.css">
+<link rel="stylesheet" href="../assets/atlas-auth.css">
+</head>
+<body>
+<div class="auth">
+
+  <!-- night panel: identity, provenance -->
+  <aside class="auth-panel">
+    <a class="auth-mark" href="/">
+      <i aria-hidden="true">A</i>
+      <span><b>Atlas</b><span>Texas counter register</span></span>
+    </a>
+
+    <div>
+      <p class="auth-claim">Every counter, every till, <em>one living record.</em></p>
+      <ul class="auth-list">
+        <li>Figures read from operator tills, never estimated.</li>
+        <li>Access granted per person, not per domain.</li>
+        <li>Invite-only. No data is sold or shared.</li>
+      </ul>
+    </div>
+
+    <p class="auth-anchor">2,481 counters · 585 cities · read 31 october 2026</p>
+  </aside>
+
+  <!-- form side -->
+  <main class="auth-main">
+    <div class="auth-form">
+      <p class="eyebrow">Access</p>
+      <h1 class="display">Sign <em>in.</em></h1>
+      <p class="sub">Access is restricted to the operator.</p>
+
+      <form data-mode="login" novalidate>
+        <div class="field">
+          <label for="li-email"><span class="k">Email</span></label>
+          <input id="li-email" name="email" type="email" autocomplete="username"
+                 required maxlength="254" placeholder="you@example.com">
+        </div>
+
+        <div class="field">
+          <label for="li-pw"><span class="k">Password</span></label>
+          <input id="li-pw" name="password" type="password" autocomplete="current-password"
+                 required minlength="12" maxlength="200" placeholder="At least 12 characters">
+        </div>
+
+        <div class="field" id="otpwrap" hidden>
+          <label for="li-otp"><span class="k">6-digit code <span class="hint">authenticator</span></span></label>
+          <input id="li-otp" name="otp" inputmode="numeric" maxlength="7"
+                 autocomplete="one-time-code" placeholder="000000">
+        </div>
+
+        <div class="field" id="recwrap" hidden>
+          <label for="li-rec"><span class="k">Or a recovery code</span></label>
+          <input id="li-rec" name="recovery" autocomplete="off" spellcheck="false" placeholder="xxxx-xxxx">
+        </div>
+
+        <button class="atlas-btn block" type="submit">Sign in</button>
+        <p class="msg" role="status" aria-live="polite"></p>
+      </form>
+
+      <p class="switch">No account? <a href="register.html">Register</a> · <a class="tlink" href="/">Dashboard</a></p>
+    </div>
+  </main>
+
+</div>
+<script src="/static/auth.js" defer></script>
+</body></html>

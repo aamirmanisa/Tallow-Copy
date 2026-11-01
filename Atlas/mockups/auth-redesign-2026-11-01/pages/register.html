@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Create account — Atlas · redesign</title>
+<meta name="robots" content="noindex">
+<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+<link rel="stylesheet" href="/static/fonts.css">
+<link rel="stylesheet" href="../assets/atlas-auth.css">
+</head>
+<body>
+<div class="auth">
+
+  <aside class="auth-panel">
+    <a class="auth-mark" href="/">
+      <i aria-hidden="true">A</i>
+      <span><b>Atlas</b><span>Texas counter register</span></span>
+    </a>
+
+    <div>
+      <p class="auth-claim">Invite-only, <em>per person.</em></p>
+      <ul class="auth-list">
+        <li>The code comes from the operator, one use, 24 hours.</li>
+        <li>New accounts can read the register; they cannot change it.</li>
+        <li>Two-factor can be enabled from your account page afterwards.</li>
+      </ul>
+    </div>
+
+    <p class="auth-anchor">Registration requires a valid invitation code</p>
+  </aside>
+
+  <main class="auth-main">
+    <div class="auth-form">
+      <p class="eyebrow">Invitation</p>
+      <h1 class="display">Create <em>account.</em></h1>
+      <p class="sub">Registration requires a valid invitation code. New accounts are viewers.</p>
+
+      <form data-mode="register" novalidate>
+        <div class="field">
+          <label for="rg-invite"><span class="k">Invitation code <span class="hint">16+ characters</span></span></label>
+          <input id="rg-invite" name="invite" type="text" autocomplete="off" required minlength="16"
+                 maxlength="64" autocapitalize="characters" autocorrect="off" spellcheck="false"
+                 placeholder="Paste the code from the operator">
+        </div>
+
+        <div class="field">
+          <label for="rg-name"><span class="k">Name</span></label>
+          <input id="rg-name" name="name" type="text" autocomplete="name" required minlength="2"
+                 maxlength="80" placeholder="How you should appear on the register">
+        </div>
+
+        <div class="field">
+          <label for="rg-email"><span class="k">Email</span></label>
+          <input id="rg-email" name="email" type="email" autocomplete="username" required
+                 maxlength="254" placeholder="you@example.com">
+        </div>
+
+        <div class="field">
+          <label for="rg-pw"><span class="k">Password <span class="hint">12+ characters</span></span></label>
+          <input id="rg-pw" name="password" type="password" autocomplete="new-password" required
+                 minlength="12" maxlength="200" placeholder="At least 12 characters">
+        </div>
+
+        <div class="strength" aria-hidden="true">
+          <div class="track"><div class="fill" id="strength-fill"></div></div>
+          <p class="note" id="strength-note">12 characters minimum</p>
+        </div>
+
+        <button class="atlas-btn block" type="submit">Create account</button>
+        <p class="msg" role="status" aria-live="polite"></p>
+      </form>
+
+      <p class="switch">Already registered? <a href="login.html">Sign in</a></p>
+    </div>
+  </main>
+
+</div>
+
+<script>
+/* Presentation only. The real password rule lives in the auth service
+   (valid_password); this bar must never claim more than length, because the
+   server is the only thing that decides. */
+(function () {
+  var pw = document.getElementById('rg-pw');
+  var fill = document.getElementById('strength-fill');
+  var note = document.getElementById('strength-note');
+  if (!pw) return;
+  pw.addEventListener('input', function () {
+    var v = pw.value.length;
+    var pct = Math.min(100, Math.round(v / 20 * 100));
+    fill.style.width = pct + '%';
+    var label = v === 0 ? '12 characters minimum'
+      : v < 12 ? (12 - v) + ' more to go'
+      : v < 16 ? 'Long enough — a passphrase is stronger'
+      : 'Good length';
+    fill.style.background = v >= 12 ? 'var(--sage)' : 'var(--clay)';
+    note.textContent = label;
+    note.style.color = v >= 12 ? 'var(--sage)' : 'var(--muted)';
+  });
+})();
+</script>
+<script src="/static/auth.js" defer></script>
+</body></html>

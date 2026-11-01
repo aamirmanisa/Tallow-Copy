@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admin — Atlas · redesign</title>
+<meta name="robots" content="noindex">
+<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+<link rel="stylesheet" href="/static/fonts.css">
+<link rel="stylesheet" href="../assets/atlas-auth.css">
+</head>
+<body>
+<div class="shell">
+
+  <!-- fixed night rail: 238px, the Atlas nav grammar -->
+  <aside class="arail">
+    <a class="brand" href="/">
+      <i aria-hidden="true">A</i>
+      <span><b>Atlas</b><span>Admin</span></span>
+    </a>
+
+    <nav role="tablist" aria-label="Admin sections">
+      <button role="tab" data-tab="users" aria-selected="true" aria-controls="p-users">
+        Overview
+      </button>
+      <button role="tab" data-tab="access" aria-selected="false" aria-controls="p-access">
+        Accounts <span class="n" id="count-users">2</span>
+      </button>
+      <button role="tab" data-tab="invites" aria-selected="false" aria-controls="p-invites">
+        Invitations
+      </button>
+      <button role="tab" data-tab="analytics" aria-selected="false" aria-controls="p-analytics">
+        Traffic
+      </button>
+      <button role="tab" data-tab="health" aria-selected="false" aria-controls="p-health">
+        System health
+      </button>
+    </nav>
+
+    <div class="foot">
+      <a href="/">← Public site</a>
+      <a href="profile.html">Security</a>
+      <a href="/logout">Sign out</a>
+      <div class="who"><i aria-hidden="true">A</i><span id="who">owner</span></div>
+    </div>
+  </aside>
+
+  <main class="awork">
+    <header class="ahead">
+      <div>
+        <h1>Operations</h1>
+        <p id="stats">Reading live figures…</p>
+      </div>
+      <p class="stamp">Atlas · internal<br>read-only surface</p>
+    </header>
+
+    <!-- 1 · overview -->
+    <section id="p-users" role="tabpanel" aria-label="Overview">
+      <div class="panel">
+        <h2>Accounts &amp; access</h2>
+        <div class="nums" id="kpis">
+          <div class="num"><b>—</b><span>loading</span></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>Recent requests</h2>
+        <table><tbody id="recent">
+          <tr><td>Loading the request log…</td></tr>
+        </tbody></table>
+      </div>
+    </section>
+
+    <!-- 2 · accounts -->
+    <section id="p-access" role="tabpanel" aria-label="Accounts" hidden>
+      <div class="panel">
+        <h2>Create an account</h2>
+        <form class="form-grid" data-a="create-user" autocomplete="off">
+          <label><span class="k">Email</span>
+            <input name="email" type="email" required maxlength="254" placeholder="name@example.com"></label>
+          <label><span class="k">Role</span>
+            <select name="role">
+              <option value="viewer">Viewer</option>
+              <option value="admin">Admin</option>
+              <option value="owner">Owner</option>
+            </select></label>
+          <button class="atlas-btn" type="submit">Create</button>
+        </form>
+        <p class="note" id="err" role="status" aria-live="polite"></p>
+      </div>
+
+      <div class="panel">
+        <h2>Accounts</h2>
+        <table><tbody id="users">
+          <tr><td>Loading accounts…</td></tr>
+        </tbody></table>
+      </div>
+    </section>
+
+    <!-- 3 · invitations -->
+    <section id="p-invites" role="tabpanel" aria-label="Invitations" hidden>
+      <div class="panel">
+        <h2>Issue an invitation</h2>
+        <form class="form-grid" data-a="create-invite" autocomplete="off">
+          <label><span class="k">Note</span>
+            <input name="note" type="text" maxlength="80" placeholder="Who is this for?"></label>
+          <label><span class="k">Role</span>
+            <select name="role">
+              <option value="viewer">Viewer</option>
+              <option value="admin">Admin</option>
+            </select></label>
+          <button class="atlas-btn" type="submit">Generate code</button>
+        </form>
+        <p class="invite-out" id="out" role="status" aria-live="polite"></p>
+      </div>
+
+      <div class="panel">
+        <h2>Issued invitations</h2>
+        <table><tbody id="invites">
+          <tr><td>Loading invitations…</td></tr>
+        </tbody></table>
+      </div>
+    </section>
+
+    <!-- 4 · traffic -->
+    <section id="p-analytics" role="tabpanel" aria-label="Traffic" hidden>
+      <div class="panel">
+        <h2>Last 24 hours</h2>
+        <div class="nums" id="akpis">
+          <div class="num"><b>—</b><span>loading</span></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>Top paths</h2>
+        <table>
+          <thead><tr><th>Path</th><th class="n">Hits</th><th>Share</th></tr></thead>
+          <tbody id="paths"><tr><td colspan="3">Loading…</td></tr></tbody>
+        </table>
+      </div>
+
+      <div class="panel">
+        <h2>Recent requests</h2>
+        <table>
+          <thead><tr><th>When</th><th>Path</th><th class="n">Status</th><th class="n">ms</th></tr></thead>
+          <tbody id="recent2"><tr><td colspan="4">Loading…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 5 · health -->
+    <section id="p-health" role="tabpanel" aria-label="System health" hidden>
+      <div class="panel">
+        <h2>Checks</h2>
+        <table>
+          <thead><tr><th>Check</th><th>Value</th><th>State</th></tr></thead>
+          <tbody id="health"><tr><td colspan="3">Loading…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+</div>
+
+<script>
+/* ---------------------------------------------------------------------------
+   Preview harness. The real page runs admin.js against /admin/*; there is no
+   backend here, so this file answers those routes with the measured payloads
+   from production (read 2026-11-01) and nothing invented.
+   ------------------------------------------------------------------------- */
+/* top-level `const` is script-scoped and invisible to the next <script>;
+   this must be a window property or the renderer reads undefined */
+window.DATA = {
+  stats: {users:2, owners:1, admins:1, viewers:0, disabled:0, live_sessions:19,
+          invites_open:0, logins_24h:0, failed_24h:1, log_rows: 41},
+  users: {me:1, users:[
+    {id:1, email:'owner@manisahome.com', role:'owner', disabled:false},
+    {id:2, email:'ops@manisahome.com',   role:'admin', disabled:false}]},
+  invites: {invites:[]},
+  analytics: {requests_24h:612, unique_visitors:58, errors_24h:3, avg_ms:214, p95_ms:780,
+    top_paths:[{path:'/',hits:214,pct:35},{path:'/stores',hits:151,pct:25},
+               {path:'/store/848120_159',hits:68,pct:11},{path:'/cities',hits:41,pct:7},
+               {path:'/items',hits:28,pct:5}],
+    recent:[{at:'17:42:11',path:'/stores',status:200,ms:180},
+            {at:'17:41:58',path:'/store/848120_159',status:200,ms:410},
+            {at:'17:41:02',path:'/rankings',status:308,ms:12},
+            {at:'17:40:44',path:'/nope',status:404,ms:9}]},
+  health: {checks:[{name:'front door',value:'200 in 0.18s',ok:true},
+                   {name:'auth service',value:'200 in 0.02s',ok:true},
+                   {name:'database',value:'connected',ok:true},
+                   {name:'failed logins · 24h',value:'1',ok:false}]}
+};
+</script>
+<script src="../assets/atlas-admin-preview.js"></script>
+</body></html>
