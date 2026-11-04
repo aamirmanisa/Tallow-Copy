@@ -182,7 +182,7 @@ TEMPLATE = """<!doctype html>
       </div>
     </div>
     <div class="foot-base">
-      <span>&copy; {YEAR} Atlas &middot; Manisa Home &times; Modisoft</span>
+      <span>&copy; {YEAR} Atlas &middot; Modisoft</span>
       <span>Anchor {ANCHOR}</span>
     </div>
   </div>
