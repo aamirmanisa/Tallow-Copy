@@ -7,7 +7,7 @@ Cloudflare challenge, curl does not).
 
 Exit 0 = all green, exit 1 = failures printed.
 """
-import os, subprocess, sys
+import os, subprocess, sys, time
 
 HN = os.path.expanduser("~/.local/bin/hn")
 ORIGIN = "http://127.0.0.1:8091"      # txstore API, inside the remote shell
@@ -149,16 +149,33 @@ def responsive():
         # market/homes/parcels were never measured, so a regression there was invisible.
         pages = ("/", "/stores", "/modisoft", "/homes", "/market", "/parcels",
                  "/store/848120_159", "/about", "/contact")
+        # 2026-11-03: the stall escalated (4-5 of 10 requests, 10-20s each) and outgrew the
+        # 3 x 30s budget, so a real edge stall and a genuinely dead page looked identical.
+        # Nav is now 5 attempts x 60s. The gate itself did not move: every path that fails all
+        # five attempts is still recorded in FAILS, with the attempt count that failed.
+        #
+        # A retry budget must not extend run time without bound. 9 pages x 5 x 60s = 45 min,
+        # and the cron job would be killed having printed no verdict at all (measured
+        # 2026-10-31). So retries share ONE wall-clock budget across the whole pass: an edge
+        # stall consumes it, and a genuinely dead page cannot spend 45 minutes proving it.
+        ATTEMPTS, NAV_TIMEOUT_MS, BUDGET_S = 5, 60000, 1200
+        budget_start = time.monotonic()
         for path in pages:
             # The public path (Cloudflare edge -> origin) stalls intermittently: measured
             # 1 stall in 8 requests with the origin answering 127.0.0.1:8091 in 1-5 ms, so a
             # single attempt reported the site as broken (2026-10-29). Retry, and keep going
             # to the remaining pages so one stall cannot hide every later invariant.
-            nav_err = None
-            for _ in range(3):
+            nav_err, tries = None, 0
+            for attempt in range(ATTEMPTS):
+                remaining = BUDGET_S - (time.monotonic() - budget_start)
+                if remaining <= 5:
+                    nav_err, tries = f"spent the {BUDGET_S}s budget", attempt
+                    break
+                tries = attempt + 1
                 try:
-                    pg.goto(PUBLIC + path, wait_until="load", timeout=30000)
-                    nav_err = False
+                    pg.goto(PUBLIC + path, wait_until="load",
+                            timeout=int(min(NAV_TIMEOUT_MS, remaining * 1000)))
+                    nav_err = None
                     break
                 except Exception as e:
                     nav_err = str(e)[:60]
@@ -172,11 +189,11 @@ def responsive():
                     status = r.status
                 except Exception as e:
                     status = "unreadable: " + str(e)[:40]
-                fail(f"responsive probe failed on {path} after 3 attempts: {nav_err} [public status {status}]")
+                fail(f"responsive probe failed on {path} after {tries} attempt(s): {nav_err} [public status {status}]")
                 continue
             try:
                 pg.wait_for_timeout(1500)
-                r = pg.evaluate("""([MINC, MINT])=>{
+                r = pg.evaluate("""([MINC, MINT, CTL_LOG])=>{
                   // Inline links in running text are not controls: WCAG 2.5.8 exempts them,
                   // and forcing 44px there would wreck the typography.
                   // A borderless input inside a padded pill is tap-targeted through that
@@ -258,7 +275,7 @@ def responsive():
                   const u=[...document.querySelectorAll('a,button,input,select')]
                     .filter(e=>{const b=e.getBoundingClientRect();
                       const keep = b.height>0&&b.height<MINC&&!inline(e)&&!wrapped(e);
-                      if (keep && window.__ctlDebug) window.__ctlDebug.push([e.tagName,(e.textContent||e.value||'').trim().slice(0,20),Math.round(b.height*10)/10,e.parentElement?e.parentElement.tagName:null, e.parentElement?Math.round(e.parentElement.getBoundingClientRect().height*10)/10:null, e.parentElement?(e.parentElement.className||'').toString():null, !!e.closest('form.stack')]);
+                      if (keep && (window.__ctlDebug || CTL_LOG)) (window.__ctlDebug || (window.__ctlDebug = [])).push([e.tagName,(e.textContent||e.value||'').trim().slice(0,20),Math.round(b.height*10)/10,Math.round(b.width*10)/10,(e.className||'').toString().slice(0,30),e.parentElement?e.parentElement.tagName:null, e.parentElement?Math.round(e.parentElement.getBoundingClientRect().height*10)/10:null, e.parentElement?(e.parentElement.className||'').toString().slice(0,30):null]);
                       return keep;}).length;
                   const s=[...document.querySelectorAll('body *')].filter(e=>{
                     const b=e.getBoundingClientRect();
@@ -296,6 +313,28 @@ def responsive():
                     if (stuck(host) && b.width > 0 && b.height >= 20 && cs.display !== 'none'
                         && strip.querySelectorAll('a').length >= 3) nav = 'sticky-strip';
                   }
+                  // 2026-11-04: the masthead now hides .tabs below ~1024px (shell-v2.css:1146)
+                  // and ships a .sec-menu drawer opened by a 44px button.menu-btn. The strip
+                  // test above requires the strip to be visible, so a working drawer pattern
+                  // was reported as "no mobile navigation" on all 9 pages.
+                  // A drawer counts when: a visible >=40px button in the masthead opens it,
+                  // and the drawer holds >=3 section links. Opening it here also proves the
+                  // JS wired it - an unwired button leaves .is-open off and the drawer hidden.
+                  if (!nav) {
+                    const btn = document.querySelector('.masthead button.menu-btn, .masthead [aria-label*="menu" i], .menu-btn');
+                    const menu = document.querySelector('.sec-menu');
+                    if (btn && menu) {
+                      const bb = btn.getBoundingClientRect(), bs = getComputedStyle(btn);
+                      let opened = false;
+                      try { btn.click(); opened = menu.classList.contains('is-open'); } catch (e) {}
+                      const mb = menu.getBoundingClientRect(), ms = getComputedStyle(menu);
+                      const ml = menu.querySelectorAll('a').length;
+                      // Close it again so it cannot leak into the overflow/type measurements.
+                      try { btn.click(); } catch (e) {}
+                      if (bb.height >= 40 && bb.width >= 40 && bs.display !== 'none' && bs.visibility !== 'hidden'
+                          && opened && mb.width > 0 && mb.height > 0 && ms.display !== 'none' && ml >= 3) nav = 'drawer-menu';
+                    }
+                  }
                   if (!nav && rail) {
                     const cs = getComputedStyle(rail), b = rail.getBoundingClientRect();
                     const links = rail.querySelectorAll('.nav a').length;
@@ -307,9 +346,15 @@ def responsive():
                   }
                   return {under44:u, sub12:s, nav,
                     overflow:document.documentElement.scrollWidth>innerWidth+1};}""",
-                    [MIN_CONTROL_PX, MIN_TYPE_PX])
+                    [MIN_CONTROL_PX, MIN_TYPE_PX, os.environ.get("ATLAS_HEALTH_DEBUG") == "1"])
                 totals["sub12"] += r["sub12"]
                 totals["under44"] += r["under44"]
+                if os.environ.get("ATLAS_HEALTH_DEBUG") == "1":
+                    dbg = pg.evaluate("()=>window.__ctlDebug||[]")
+                    if dbg:
+                        print(f"  [{path}] " + "; ".join(
+                            f"{d[0]}.{d[4] or d[7] or '-'} '{d[1]}' {d[2]}x{d[3]}px" for d in dbg),
+                            file=sys.stderr)
                 totals["overflow"] += 1 if r["overflow"] else 0
                 totals["nobar"] += 0 if r["nav"] else 1
                 totals["nav_kind"].add(r["nav"] or "none")

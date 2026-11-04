@@ -66,7 +66,7 @@ async fn main() -> anyhow::Result<()> {
     let tor_pool_config = PoolConfig {
         max_size: cli.pool_size,
         browser_config: stealth_browser,
-        proxies: vec!["socks5://127.0.0.1:9050".to_string()],
+        proxies: vec![engine::tor_socks_url()],
         recycle_on_release: true,
         ..Default::default()
     };

@@ -79,7 +79,7 @@ impl JugglerClient {
             Some(dir) if !dir.to_string_lossy().is_empty() => dir.clone(),
             _ => std::env::temp_dir().join(format!("tallow-juggler-{}", std::process::id())),
         };
-        prepare_profile(&profile_dir).map_err(|e| {
+        prepare_profile(&profile_dir, config).map_err(|e| {
             BrowserError::ConnectionFailed(format!("failed to prepare profile: {e}"))
         })?;
         cmd.arg("-profile");
@@ -621,16 +621,107 @@ fn drain_lines(stream: impl Read, tx: mpsc::Sender<String>) {
 }
 
 /// Prepare a Firefox profile directory with the prefs needed to enable the
-/// Juggler remote protocol (`remote.enabled`).
-fn prepare_profile(dir: &std::path::Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    let prefs = r#"user_pref("remote.enabled", true);
+/// Juggler remote protocol (`remote.enabled`) plus the proxy/leak prefs.
+/// Render the profile `user.js`.
+///
+/// Besides enabling Juggler (`remote.enabled`, without which `-juggler-pipe`
+/// silently does nothing), this applies the proxy and the leak-hardening prefs
+/// **before the browser starts**. Passing a proxy through Juggler
+/// `Browser.setBrowserProxy` after launch was never called, so Camoufox ran
+/// with no proxy at all — every `--tor` claim on that backend was unproxied —
+/// and Firefox's default `failover_direct=true` would silently fall back to a
+/// direct connection if the proxy ever failed.
+fn render_user_js(config: &BrowserConfig) -> String {
+    let mut prefs = String::from(
+        r#"user_pref("remote.enabled", true);
 user_pref("browser.startup.homepage", "about:blank");
 user_pref("browser.startup.page", 0);
 user_pref("browser.shell.checkDefaultBrowser", false);
 user_pref("browser.warnOnQuit", false);
-"#;
-    std::fs::write(dir.join("user.js"), prefs)
+// Never fall back to a direct connection when the proxy is unavailable.
+user_pref("network.proxy.failover_direct", false);
+user_pref("network.proxy.allow_hijacking_localhost", false);
+user_pref("network.proxy.no_proxies_on", "");
+// WebRTC: never gather non-proxied candidates (they expose the real address).
+user_pref("media.peerconnection.ice.proxy_only", true);
+user_pref("media.peerconnection.ice.default_address_only", true);
+// No DNS prefetch / speculative / predictor traffic outside the proxy.
+user_pref("network.dns.disablePrefetch", true);
+user_pref("network.prefetch-next", false);
+user_pref("network.predictor.enabled", false);
+user_pref("network.http.speculative-parallel-limit", 0);
+user_pref("browser.urlbar.speculativeConnect.enabled", false);
+// Do not route around the proxy with DoH (5 = off).
+user_pref("network.trr.mode", 5);
+"#,
+    );
+
+    if let Some(ref pac) = config.proxy_pac {
+        prefs.push_str(&format!(
+            "user_pref(\"network.proxy.type\", 2);\n\
+             user_pref(\"network.proxy.autoconfig_url\", \"{pac}\");\n"
+        ));
+    } else if let Some(ref proxy) = config.proxy {
+        let (typ, host, port) = parse_proxy_url(proxy);
+        prefs.push_str("user_pref(\"network.proxy.type\", 1);\n");
+        match typ {
+            "socks" => prefs.push_str(&format!(
+                "user_pref(\"network.proxy.socks\", \"{host}\");\n\
+                 user_pref(\"network.proxy.socks_port\", {port});\n\
+                 user_pref(\"network.proxy.socks_version\", 5);\n\
+                 // Resolve hostnames at the proxy/exit, never locally.
+                 user_pref(\"network.proxy.socks_remote_dns\", true);\n"
+            )),
+            "https" => prefs.push_str(&format!(
+                "user_pref(\"network.proxy.ssl\", \"{host}\");\n\
+                 user_pref(\"network.proxy.ssl_port\", {port});\n"
+            )),
+            _ => prefs.push_str(&format!(
+                "user_pref(\"network.proxy.http\", \"{host}\");\n\
+                 user_pref(\"network.proxy.http_port\", {port});\n"
+            )),
+        }
+    }
+    prefs
+}
+
+fn prepare_profile(
+    dir: &std::path::Path,
+    config: &BrowserConfig,
+) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    std::fs::write(dir.join("user.js"), render_user_js(config))
+}
+
+#[cfg(test)]
+mod user_js_tests {
+    use super::*;
+
+    #[test]
+    fn socks_proxy_and_leak_prefs_are_written_before_launch() {
+        let mut config = BrowserConfig::default();
+        config.proxy = Some("socks5h://127.0.0.1:9150".to_string());
+        let js = render_user_js(&config);
+        assert!(js.contains("user_pref(\"remote.enabled\", true);"));
+        assert!(js.contains("user_pref(\"network.proxy.type\", 1);"));
+        assert!(js.contains("user_pref(\"network.proxy.socks\", \"127.0.0.1\");"));
+        assert!(js.contains("user_pref(\"network.proxy.socks_port\", 9150);"));
+        assert!(js.contains("user_pref(\"network.proxy.socks_remote_dns\", true);"));
+        // The two prefs that stop a silent direct-egress fallback.
+        assert!(js.contains("user_pref(\"network.proxy.failover_direct\", false);"));
+        assert!(js.contains("user_pref(\"media.peerconnection.ice.proxy_only\", true);"));
+    }
+
+    #[test]
+    fn pac_config_uses_firefox_autoconfig() {
+        let mut config = BrowserConfig::default();
+        config.proxy_pac = Some("file:///tmp/tallow_analytics.pac".to_string());
+        let js = render_user_js(&config);
+        assert!(js.contains("user_pref(\"network.proxy.type\", 2);"));
+        assert!(js.contains(
+            "user_pref(\"network.proxy.autoconfig_url\", \"file:///tmp/tallow_analytics.pac\");"
+        ));
+    }
 }
 
 /// Block (with timeout) until `Juggler listening to the pipe` appears on the

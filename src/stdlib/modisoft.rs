@@ -57,10 +57,28 @@ use std::sync::{LazyLock, Mutex};
 // =====================================================================
 
 /// Public locator endpoint (cartzie.com front door for Modisoft stores).
-const LOCATOR_URL: &str = "https://cartzie.com/service/OnGetBusinessNearMe";
+///
+/// 2026-10-22: the apex `cartzie.com` now answers "Not a valid Cartzie store"
+/// and 302s the service path to `/home/nourl`; the locator is served from
+/// `www.cartzie.com`. The site certificate also expired at 14:34:47Z that day,
+/// which makes a verified handshake fail with a transport error that looks like
+/// bot blocking. `TALLOW_INSECURE_TLS=1` disables verification for this agent
+/// only (see `MODISOFT_AGENT`); leave it unset to keep verification on.
+const LOCATOR_URL: &str = "https://www.cartzie.com/service/OnGetBusinessNearMe";
 
 /// io-df public forecasting API base (no auth; client_code/store_id params).
-const IODF_BASE: &str = "https://io-df-api-prod.modisoft.com";
+///
+/// Overridable because the prod host can lose its tenant database while `/health`
+/// still reports `status:"healthy"`: on 2026-10-28 it published
+/// `database_connected:false` and 84/84 sampled clients returned HTTP 404
+/// "No reachable database for client_code N", while `iodfapi1n` served the same
+/// v2.0.0 schema and the same stores. A compiled-in const makes every Tallow
+/// Modisoft script silently collect nothing during such an outage; `IODF_BASE`
+/// lets the caller follow the service to the host that is actually answering.
+fn iodf_base() -> String {
+    std::env::var("IODF_BASE")
+        .unwrap_or_else(|_| "https://io-df-api-prod.modisoft.com".to_string())
+}
 
 /// Pinned desktop UA — io-df may fingerprint; matches the Chrome-136-class
 /// UA used by the wave-7/8 capture tooling.
@@ -68,7 +86,10 @@ const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 \
 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36";
 
 /// Retry ceiling for governed requests (429/5xx get backoff + retry).
-const MAX_RETRIES: u32 = 3;
+// 2026-10-22: the locator answers 302 to /home/nourl on ~1 request in 3 at 2 rps
+// (measured 10/30), and the 302s cluster. 3 retries left ~4% of grid points
+// failing outright; 8 brings that to ~1.5e-4.
+const MAX_RETRIES: u32 = 8;
 
 /// Legal `group_by` values for `/sales-by-department`. The real server-side
 /// vocabulary is `department` / `department_type` / `category` (observed in
@@ -107,7 +128,13 @@ static GOV_MODISOFT: LazyLock<Mutex<RateGovernor>> =
 /// Shared agent for the locator POST (GETs go through `http::governed_get`,
 /// which pools its own agent inside `http.rs`). Mirror of `http.rs::build_agent`
 /// with the same timeouts + optional TALLOW_PROXY/TALLOW_TOR proxy support.
-fn modisoft_agent() -> ureq::Agent {
+///
+/// PERF (2026-10-20): this used to call `.new_agent()` on EVERY call, so each
+/// `modisoft.locate()` paid a fresh TCP + TLS handshake (through Tor, ~5s each,
+/// measured 5,770 ms/call over 10 calls). `ureq::Agent` is Arc-backed and
+/// clones cheaply while SHARING its connection pool, so building it once per
+/// process and cloning it enables keep-alive reuse of the same Tor stream.
+static MODISOFT_AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
     let mut builder = ureq::Agent::config_builder()
         .timeout_global(None)
         .timeout_per_call(Some(std::time::Duration::from_secs(30)))
@@ -117,13 +144,34 @@ fn modisoft_agent() -> ureq::Agent {
         .timeout_send_body(Some(std::time::Duration::from_secs(30)))
         .timeout_recv_response(Some(std::time::Duration::from_secs(30)))
         .timeout_recv_body(Some(std::time::Duration::from_secs(30)))
-        .https_only(false);
+        .https_only(false)
+        // 2026-10-22: the locator intermittently answers 302 to /home/nourl
+        // (measured ~8% of POSTs, header-independent). Do not follow it: a
+        // followed redirect returns HTML and surfaces as a shape error, which
+        // is not retryable. Expose the 3xx instead so locator_post can retry.
+        .max_redirects(0);
+    // 2026-10-22: cartzie.com served an expired certificate. Verification stays
+    // ON unless the operator explicitly opts out for this process.
+    let insecure = std::env::var("TALLOW_INSECURE_TLS")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+    if insecure {
+        builder = builder.tls_config(
+            ureq::tls::TlsConfig::builder()
+                .disable_verification(true)
+                .build(),
+        );
+    }
     if let Some(url) = super::http::detect_proxy_url() {
         if let Ok(proxy) = ureq::Proxy::new(&url) {
             builder = builder.proxy(Some(proxy));
         }
     }
     builder.build().new_agent()
+});
+
+fn modisoft_agent() -> ureq::Agent {
+    MODISOFT_AGENT.clone()
 }
 
 /// Exponential backoff in ms with ±25% jitter (same curve as
@@ -679,7 +727,7 @@ fn validate_body(body: &str, kind: ReportKind) -> Result<String, String> {
 
 /// Build a query URL for an io-df path from `(name, value)` params.
 fn iodf_url(path: &str, params: &[(String, String)]) -> String {
-    let mut url = format!("{IODF_BASE}{path}");
+    let mut url = format!("{}{path}", iodf_base());
     if !params.is_empty() {
         let qs: Vec<String> = params
             .iter()
@@ -751,7 +799,9 @@ fn locator_post(body: &str) -> Result<String, String> {
             Ok(resp) => {
                 let status = resp.status().as_u16();
                 let resp_body = resp.into_body().read_to_string().unwrap_or_default();
-                if retries < MAX_RETRIES && (status == 429 || (500..=599).contains(&status)) {
+                if retries < MAX_RETRIES
+                    && (status == 429 || (300..=399).contains(&status) || (500..=599).contains(&status))
+                {
                     std::thread::sleep(std::time::Duration::from_millis(modisoft_backoff_ms(
                         retries,
                     )));
@@ -764,7 +814,9 @@ fn locator_post(body: &str) -> Result<String, String> {
                 return Ok(resp_body);
             }
             Err(ureq::Error::StatusCode(code)) => {
-                if retries < MAX_RETRIES && (code == 429 || (500..=599).contains(&code)) {
+                if retries < MAX_RETRIES
+                    && (code == 429 || (300..=399).contains(&code) || (500..=599).contains(&code))
+                {
                     std::thread::sleep(std::time::Duration::from_millis(modisoft_backoff_ms(
                         retries,
                     )));
@@ -795,9 +847,21 @@ fn validate_locations(body: &str) -> Result<String, String> {
     }
     let v: serde_json::Value = serde_json::from_str(body)
         .map_err(|e| shape_err(&format!("locator: invalid JSON: {e}")))?;
-    if !v.is_array() {
-        return Err(shape_err("locator: expected a JSON array of stores"));
-    }
+    // The cartzie locator returns an envelope `{Count, RewardsBalance, Data:[…],
+    // RecentStores:[…]}`; older captures were a bare array. Accept both, and
+    // always hand the store array to the typed decoder.
+    let v = match v {
+        serde_json::Value::Array(a) => serde_json::Value::Array(a),
+        serde_json::Value::Object(mut o) => match o.remove("Data") {
+            Some(serde_json::Value::Array(a)) => serde_json::Value::Array(a),
+            _ => {
+                return Err(shape_err(
+                    "locator: expected a JSON array of stores (or an object with Data[])",
+                ))
+            }
+        },
+        _ => return Err(shape_err("locator: expected a JSON array of stores")),
+    };
     let hits: Vec<LocatorHit> =
         serde_json::from_value(v).map_err(|e| shape_err(&format!("locator: {e}")))?;
     canonical(&hits, "locator")

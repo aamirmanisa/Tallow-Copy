@@ -1871,7 +1871,11 @@ def _store_page(self, key: str):
     # formatting a page out of one raised before the response was written, killing the
     # connection with no status line (curl 000, browser ERR_EMPTY_RESPONSE). There is no
     # record to show, so say so instead of half-rendering it.
-    if rec.get("error") or not rec.get("periods"):
+    # Key off the DATA, not the presence of an error string. Some captures carry a stale
+    # "unparsed: ..." note from one host attempt while holding a complete period set from
+    # another; those are working pages, and treating them as errors 404s real stores.
+    # Only a payload with nothing to render is a genuine miss.
+    if not rec.get("periods"):
         sys.stderr.write("store_page: no record for %s (%s)\n"
                          % (key, rec.get("error") or "no periods"))
         return not_found_page()

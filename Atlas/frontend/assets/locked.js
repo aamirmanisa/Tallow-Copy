@@ -22,6 +22,13 @@
   }, {threshold:.12, rootMargin:'0px 0px -40px 0px'});
   document.querySelectorAll('.reveal').forEach(function(el){ io.observe(el); });
 
+  /* W2.3 (2026-10-31): honour the OS reduced-motion setting. Read once at boot; every
+     animation below checks it and falls back to the final state instead of animating.
+     Without this the setting did nothing: measured live with reduced motion emulated,
+     scrollBehavior was still 'smooth', the ticker still ran animation-name 'slide' and the
+     live pill still 'pulse'. */
+  var REDUCE = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
   /* ---------- animated counters ---------- */
   function fmt(n, dec){
     var s = dec ? n.toFixed(dec) : Math.round(n).toString();
@@ -44,6 +51,7 @@
       var target = parseFloat(el.dataset.target),
           dec = parseInt(el.dataset.decimals || '0', 10),
           dur = 1500, t0 = null;
+      if(REDUCE){ el.textContent = fmt(target, dec); return; }  // W2.3: no animation
       function step(ts){
         if(!t0) t0 = ts;
         var p = Math.min((ts - t0) / dur, 1);
@@ -78,9 +86,14 @@
     var max = Math.max.apply(null, now) || 1;
     // scale to chart space
     now = now.map(function(v){ return v / max * 600; });
-    return { '7D': {now:now, prev:[], labels:labels},
-             '30D': {now:now, prev:[], labels:labels},
-             'YTD': {now:now, prev:[], labels:labels} };
+    // These five values are DIFFERENT periods (today, yesterday, last week, last month,
+    // year to date), not consecutive observations of one series. Joining them with a line
+    // states a trend the data does not contain — the line only rises because each bucket
+    // is a longer window than the last. Until a real per-day series exists, the chart is
+    // labelled as a comparison of period totals rather than a time series.
+    return { '7D': {now:now, prev:[], labels:labels, grain:'mixed'},
+             '30D': {now:now, prev:[], labels:labels, grain:'mixed'},
+             'YTD': {now:now, prev:[], labels:labels, grain:'mixed'} };
   })();
 
   var svg = document.getElementById('revChart'),
@@ -129,7 +142,10 @@
     labelG.innerHTML = g;
   }
   function render(range, animate){
+    // A missing series must not throw: DATA[range] is undefined when the chart has no
+    // data for that tab, and dereferencing d.now killed the whole script.
     var d = DATA[range];
+    if(!d){ return; }
     var pts = points(d.now), ptsPrev = points(d.prev);
     if(!pts.length){ return; }
     var lineD = smooth(pts);
@@ -159,56 +175,42 @@
     window.__chartLabels = d.labels;
   }
 
-  // Inner pages have no chart DOM. Guard every access so the feed, ticker and
-  // reveal observers still run on a page whose MAIN is not the dashboard.
-  var hasChart = !!(svg && linePath && gridG && labelG && areaPath && prevPath);
+  drawGrid();
+  render('7D', true);
 
-  if(hasChart){
-    drawGrid();
-    render('7D', true);
-  }
+  document.getElementById('chartTabs').addEventListener('click', function(e){
+    var b = e.target.closest('button');
+    if(!b) return;
+    this.querySelectorAll('button').forEach(function(x){ x.classList.remove('on'); });
+    b.classList.add('on');
+    render(b.dataset.range, true);
+  });
 
-  var chartTabs = document.getElementById('chartTabs');
-  if(hasChart && chartTabs){
-    chartTabs.addEventListener('click', function(e){
-      var b = e.target.closest('button');
-      if(!b) return;
-      this.querySelectorAll('button').forEach(function(x){ x.classList.remove('on'); });
-      b.classList.add('on');
-      render(b.dataset.range, true);
-    });
-  }
-
-  var topRanges = document.getElementById('topRanges');
-  if(topRanges){
-    topRanges.addEventListener('click', function(e){
-      var b = e.target.closest('button');
-      if(!b) return;
-      this.querySelectorAll('button').forEach(function(x){ x.classList.remove('on'); });
-      b.classList.add('on');
-    });
-  }
+  document.getElementById('topRanges').addEventListener('click', function(e){
+    var b = e.target.closest('button');
+    if(!b) return;
+    this.querySelectorAll('button').forEach(function(x){ x.classList.remove('on'); });
+    b.classList.add('on');
+  });
 
   /* hover dot on chart */
   var hoverDot = document.getElementById('hoverDot');
-  if(hasChart && hoverDot){
-    svg.addEventListener('mousemove', function(ev){
-      if(!window.__chartPts) return;
-      var r = svg.getBoundingClientRect(),
-          x = (ev.clientX - r.left) / r.width * W,
-          best = null, bestD = Infinity;
-      window.__chartPts.forEach(function(p){
-        var d2 = Math.abs(p[0] - x);
-        if(d2 < bestD){ bestD = d2; best = p; }
-      });
-      if(best){
-        hoverDot.setAttribute('cx', best[0]);
-        hoverDot.setAttribute('cy', best[1]);
-        hoverDot.setAttribute('opacity', 1);
-      }
+  svg.addEventListener('mousemove', function(ev){
+    if(!window.__chartPts) return;
+    var r = svg.getBoundingClientRect(),
+        x = (ev.clientX - r.left) / r.width * W,
+        best = null, bestD = Infinity;
+    window.__chartPts.forEach(function(p){
+      var d2 = Math.abs(p[0] - x);
+      if(d2 < bestD){ bestD = d2; best = p; }
     });
-    svg.addEventListener('mouseleave', function(){ hoverDot.setAttribute('opacity', 0); });
-  }
+    if(best){
+      hoverDot.setAttribute('cx', best[0]);
+      hoverDot.setAttribute('cy', best[1]);
+      hoverDot.setAttribute('opacity', 1);
+    }
+  });
+  svg.addEventListener('mouseleave', function(){ hoverDot.setAttribute('opacity', 0); });
 
   /* ---------- live feed (server data) ---------- */
   var feedEl = document.getElementById('liveFeed');
@@ -224,7 +226,7 @@
   if(feedEl) items.slice(0,6).forEach(function(it){ feedEl.appendChild(feedRow(it)); });
 
   var pool = items.slice();
-  if(feedEl && pool.length){ setInterval(function(){
+  if(pool.length && !REDUCE){ setInterval(function(){  // W2.3: static under reduced motion
     var it = pool[Math.floor(Math.random()*pool.length)].slice();
     var now = new Date();
     it[0] = String(now.getHours()).padStart(2,'0') + ':' + String(now.getMinutes()).padStart(2,'0');
@@ -234,5 +236,18 @@
 
   /* ---------- ticker: duplicate for seamless loop ---------- */
   var track = document.getElementById('tickerTrack');
-  if(track) track.innerHTML += track.innerHTML;
+  if(track && !REDUCE) track.innerHTML += track.innerHTML;  // W2.3
+
+  /* W2.4 (2026-10-31): Cmd/Ctrl+K focuses the rail search. The .kbd chip advertises Enter,
+     which is honest for submitting the form; this adds the shortcut users expect from the
+     chip's styling without changing what the chip says. */
+  document.addEventListener('keydown', function(e){
+    if(!(e.metaKey || e.ctrlKey)) return;
+    if(String(e.key).toLowerCase() !== 'k') return;
+    var input = document.querySelector('form.search input');
+    if(!input) return;
+    e.preventDefault();
+    input.focus();
+    if(input.select) input.select();
+  });
 })();

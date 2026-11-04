@@ -23,7 +23,7 @@
 //! The receiver only ever writes at `offset`, so streams cannot collide, and no
 //! stream depends on any other — a dropped connection can be retried alone.
 
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
@@ -80,51 +80,158 @@ fn parse_header(h: &[u8; HEADER]) -> std::io::Result<(u64, u64, u64)> {
 /// Receive `streams` connections and write them into `out`. Blocks until the
 /// expected number of connections has been served. Returns bytes written.
 pub fn serve(listener: &TcpListener, out: &Path, streams: usize) -> std::io::Result<u64> {
-    let file = Arc::new(std::sync::Mutex::new(
-        OpenOptions::new()
-            .create(true)
-            .write(true)
-            .read(true)
-            .open(out)?,
-    ));
-    let written = Arc::new(AtomicU64::new(0));
-    let mut handles = Vec::with_capacity(streams);
+    let (h, _p) = serve_async(listener, out, streams)?;
+    h.join()
+        .map_err(|_| std::io::Error::other("stream thread panicked"))?
+}
 
-    for _ in 0..streams {
-        let (sock, _peer) = listener.accept()?;
-        let file = Arc::clone(&file);
-        let written = Arc::clone(&written);
-        handles.push(std::thread::spawn(move || -> std::io::Result<()> {
-            let mut sock = sock;
-            let mut h = [0u8; HEADER];
-            sock.read_exact(&mut h)?;
-            let (offset, len, total) = parse_header(&h)?;
-            {
-                let f = file.lock().unwrap();
-                if f.metadata()?.len() < total {
-                    f.set_len(total)?; // preallocate so offsets are valid
+/// Shared view of an in-flight receive.
+///
+/// `written` is how many bytes are on disk so far; `finished` is set when the
+/// accept loop is done, so a reader can tell "nothing yet" from "nothing more".
+#[derive(Clone)]
+pub struct Progress {
+    pub written: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    pub finished: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+struct FinishGuard(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for FinishGuard {
+    fn drop(&mut self) {
+        // Set even on error: a reader waiting for bytes must never hang because
+        // the receiver died. It will see EOF and fail the unpack instead.
+        self.0.store(true, std::sync::atomic::Ordering::Release);
+    }
+}
+
+/// Start receiving in the background and return a handle plus a progress view.
+///
+/// This is what makes unpacking concurrent with the transfer possible: the
+/// caller can begin reading the bundle file while streams are still arriving,
+/// instead of waiting for the slowest one to finish.
+pub fn serve_async(
+    listener: &TcpListener,
+    out: &Path,
+    streams: usize,
+) -> std::io::Result<(
+    std::thread::JoinHandle<std::io::Result<u64>>,
+    Progress,
+)> {
+    // Create the file before returning, so the caller can open it immediately.
+    OpenOptions::new()
+        .create(true)
+        .write(true)
+        .read(true)
+        .open(out)?;
+
+    let written = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let progress = Progress {
+        written: std::sync::Arc::clone(&written),
+        finished: std::sync::Arc::clone(&finished),
+    };
+
+    let out = out.to_path_buf();
+    // The spawned thread outlives this borrow, so it needs its own handle.
+    let listener = listener.try_clone()?;
+    let handle = std::thread::spawn(move || -> std::io::Result<u64> {
+        let _guard = FinishGuard(std::sync::Arc::clone(&finished));
+        let file = std::sync::Arc::new(std::sync::Mutex::new(
+            OpenOptions::new().write(true).read(true).open(&out)?,
+        ));
+        let mut handles = Vec::with_capacity(streams);
+
+        for _ in 0..streams {
+            let (sock, _peer) = listener.accept()?;
+            let file = std::sync::Arc::clone(&file);
+            let written = std::sync::Arc::clone(&written);
+            handles.push(std::thread::spawn(move || -> std::io::Result<()> {
+                let mut sock = sock;
+                let mut h = [0u8; HEADER];
+                sock.read_exact(&mut h)?;
+                let (offset, len, total) = parse_header(&h)?;
+                {
+                    let f = file.lock().unwrap();
+                    if f.metadata()?.len() < total {
+                        f.set_len(total)?; // preallocate so offsets are valid
+                    }
                 }
-            }
-            let mut buf = vec![0u8; STREAM_BUF];
-            let mut done = 0u64;
-            while done < len {
-                let want = STREAM_BUF.min((len - done) as usize);
-                sock.read_exact(&mut buf[..want])?;
-                let mut f = file.lock().unwrap();
-                f.seek(SeekFrom::Start(offset + done))?;
-                f.write_all(&buf[..want])?;
-                drop(f);
-                done += want as u64;
-                written.fetch_add(want as u64, Ordering::Relaxed);
-            }
-            Ok(())
-        }));
+                let mut buf = vec![0u8; STREAM_BUF];
+                let mut done = 0u64;
+                while done < len {
+                    let want = STREAM_BUF.min((len - done) as usize);
+                    sock.read_exact(&mut buf[..want])?;
+                    let mut f = file.lock().unwrap();
+                    f.seek(SeekFrom::Start(offset + done))?;
+                    f.write_all(&buf[..want])?;
+                    drop(f);
+                    done += want as u64;
+                    // Release: the reader acquires this counter before reading, so
+                    // it must observe the write that was just issued above.
+                    written.fetch_add(want as u64, Ordering::Release);
+                }
+                // Acknowledge what this stream actually persisted. The sender waits
+                // for this: without it, "sent" only means the bytes reached the local
+                // socket buffer, so a peer that dies mid-transfer still looks like a
+                // success.
+                sock.write_all(&done.to_le_bytes())?;
+                sock.flush()?;
+                Ok(())
+            }));
+        }
+        for h in handles {
+            h.join()
+                .map_err(|_| std::io::Error::other("stream thread panicked"))??;
+        }
+        Ok(written.load(std::sync::atomic::Ordering::Acquire))
+    });
+
+    Ok((handle, progress))
+}
+
+/// A reader over a file that is still being written, which blocks until the bytes
+/// it needs have actually landed.
+///
+/// The file is preallocated to its final size, so its length says nothing about
+/// progress — reading blind would return zeroes that pass a length check and fail
+/// a hash. This waits on the byte counter instead, which is why a bundle can be
+/// unpacked while the last streams are still in flight.
+pub struct ProgressReader {
+    file: File,
+    progress: Progress,
+    pos: u64,
+}
+
+impl ProgressReader {
+    pub fn open(path: &Path, progress: Progress) -> std::io::Result<Self> {
+        Ok(Self {
+            file: File::open(path)?,
+            progress,
+            pos: 0,
+        })
     }
-    for h in handles {
-        h.join()
-            .map_err(|_| std::io::Error::other("stream thread panicked"))??;
+}
+
+impl std::io::Read for ProgressReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        loop {
+            let avail = self.progress.written.load(std::sync::atomic::Ordering::Acquire);
+            if self.pos < avail {
+                let want = buf.len().min((avail - self.pos) as usize);
+                self.file.read_exact(&mut buf[..want])?;
+                self.pos += want as u64;
+                return Ok(want);
+            }
+            if self.progress.finished.load(std::sync::atomic::Ordering::Acquire) {
+                return Ok(0); // everything that will ever arrive has arrived
+            }
+            std::thread::sleep(std::time::Duration::from_micros(200));
+        }
     }
-    Ok(written.load(Ordering::Relaxed))
 }
 
 /// Split `src` across `streams` connections to `peer` and send concurrently.
@@ -169,6 +276,17 @@ pub fn send(peer: &str, src: &Path, streams: usize) -> std::io::Result<SendStats
                 left -= want as u64;
             }
             sock.flush()?;
+            // Wait for the receiver to confirm this range landed. Timings taken
+            // before the ack measure the local kernel buffer, not the network.
+            let mut ack = [0u8; 8];
+            sock.read_exact(&mut ack)?;
+            let acked = u64::from_le_bytes(ack);
+            if acked != len {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("receiver acknowledged {acked} of {len} bytes"),
+                ));
+            }
             Ok(len)
         }));
     }
@@ -279,5 +397,70 @@ mod tests {
         assert_eq!(std::fs::read(&dst).unwrap(), b"tiny");
         let _ = std::fs::remove_file(&src);
         let _ = std::fs::remove_file(&dst);
+    }
+}
+
+#[cfg(test)]
+mod progress_tests {
+    use super::*;
+
+    fn tmp(tag: &str) -> std::path::PathBuf {
+        let n = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let d = std::env::temp_dir().join(format!("tc-prog-{tag}-{n}"));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// The whole point of serve_async: a consumer can read the payload while the
+    /// transfer is still running, and still receive every byte.
+    #[test]
+    fn reader_consumes_while_streams_are_still_arriving() {
+        let payload: Vec<u8> = (0..2_000_003u32).map(|i| (i % 251) as u8).collect();
+        let d = tmp("live");
+        let src = d.join("src.bin");
+        let dst = d.join("dst.bin");
+        std::fs::write(&src, &payload).unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let (handle, progress) = serve_async(&listener, &dst, 4).unwrap();
+
+        // Start reading immediately — before the sender has connected at all.
+        let dst2 = dst.clone();
+        let reader = std::thread::spawn(move || {
+            let mut r = ProgressReader::open(&dst2, progress).unwrap();
+            let mut got = Vec::new();
+            std::io::copy(&mut r, &mut got).unwrap();
+            got
+        });
+
+        let stats = send(&addr, &src, 4).unwrap();
+        let written = handle.join().unwrap().unwrap();
+        let got = reader.join().unwrap();
+
+        assert_eq!(stats.bytes, payload.len() as u64);
+        assert_eq!(written, payload.len() as u64);
+        assert_eq!(got, payload, "pipelined reader must see every byte");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn reader_terminates_when_the_receiver_finishes_empty() {
+        let d = tmp("empty");
+        let dst = d.join("dst.bin");
+        std::fs::write(&dst, b"").unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let (handle, progress) = serve_async(&listener, &dst, 1).unwrap();
+        // No sender: the guard must release the reader rather than hang it.
+        drop(listener);
+        let _ = handle.join();
+        let mut r = ProgressReader::open(&dst, progress).unwrap();
+        let mut out = Vec::new();
+        std::io::copy(&mut r, &mut out).unwrap();
+        assert!(out.is_empty());
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

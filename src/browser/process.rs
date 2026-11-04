@@ -182,6 +182,66 @@ fn normalize_proxy_scheme(url: &str) -> String {
     }
 }
 
+/// Proxy arguments for the Chromium backend.
+///
+/// Chromium **ignores** `--proxy-pac-url`: a live test against
+/// check.torproject.org with a `file://`, a `data:` and an `http://` PAC all
+/// reported "Sorry. You are not using Tor" (i.e. a direct connection), while
+/// `--proxy-server=socks5://127.0.0.1:9150` reported the Tor success page. The
+/// analytics PAC is therefore Firefox-only; Firefox loads PACs from `user.js`
+/// prefs, so this function emits nothing for Firefox-family backends and
+/// Chromium always gets a plain `--proxy-server`.
+fn proxy_args(config: &BrowserConfig) -> Vec<String> {
+    if matches!(
+        config.backend,
+        BrowserBackend::Camoufox | BrowserBackend::Firefox
+    ) {
+        return Vec::new();
+    }
+
+    let mut args = Vec::new();
+    if let Some(ref proxy) = config.proxy {
+        args.push(format!(
+            "--proxy-server={}",
+            normalize_proxy_scheme(proxy)
+        ));
+        // Bypass proxy for localhost (CDP debugging connection).
+        args.push("--proxy-bypass-list=localhost;127.0.0.1".to_string());
+    }
+    args
+}
+
+#[cfg(test)]
+mod pac_arg_tests {
+    use super::*;
+
+    fn config(backend: BrowserBackend, proxy: &str) -> BrowserConfig {
+        let mut config = BrowserConfig::default();
+        config.backend = backend;
+        config.proxy = Some(proxy.to_string());
+        config.proxy_pac = Some("file:///tmp/tallow_analytics.pac".to_string());
+        config
+    }
+
+    #[test]
+    fn chromium_gets_a_plain_proxy_never_a_pac_url() {
+        let args = proxy_args(&config(BrowserBackend::Chromium, "socks5h://127.0.0.1:9150"));
+        assert!(args.iter().any(|a| a == "--proxy-server=socks5://127.0.0.1:9150"));
+        assert!(!args.iter().any(|a| a.starts_with("--proxy-pac-url")));
+    }
+
+    #[test]
+    fn firefox_family_gets_no_command_line_proxy() {
+        // Firefox applies network.proxy.* from the profile user.js; Chrome
+        // flags on a Firefox launch are noise and imply a proxy that is set
+        // somewhere else.
+        for backend in [BrowserBackend::Camoufox, BrowserBackend::Firefox] {
+            let args = proxy_args(&config(backend, "socks5h://127.0.0.1:9150"));
+            assert!(args.is_empty());
+        }
+    }
+}
+
 impl Default for BrowserConfig {
     fn default() -> Self {
         Self {
@@ -369,10 +429,11 @@ impl BrowserProcess {
             ]);
         }
 
-        // Proxy: route ALL browser traffic through proxy (Tor, SOCKS5, HTTP).
-        // Clear inherited proxy env vars so Chrome relies solely on
-        // `--proxy-server` — otherwise a `socks5h://` env var (Hermes Tor drop-in)
-        // leaks into the child and Chrome can't parse it (ERR_TUNNEL_CONNECTION_FAILED).
+        // Proxy: route ALL browser traffic through the proxy (Tor, SOCKS5, HTTP).
+        // Clear inherited proxy env vars so the child relies solely on the
+        // explicit config — otherwise a `socks5h://` env var (Hermes Tor
+        // drop-in) leaks into the child and Chrome can't parse it
+        // (ERR_TUNNEL_CONNECTION_FAILED).
         for key in [
             "http_proxy",
             "https_proxy",
@@ -385,14 +446,25 @@ impl BrowserProcess {
         ] {
             cmd.env_remove(key);
         }
-        if let Some(ref pac) = config.proxy_pac {
-            cmd.arg(format!("--proxy-pac-url={pac}"));
-            cmd.arg("--proxy-bypass-list=localhost;127.0.0.1");
-        } else if let Some(ref proxy) = config.proxy {
-            let proxy = normalize_proxy_scheme(proxy);
-            cmd.arg(format!("--proxy-server={proxy}"));
-            // Bypass proxy for localhost (CDP debugging connection)
-            cmd.arg("--proxy-bypass-list=localhost;127.0.0.1");
+        // Firefox-family egress is applied through the profile `user.js`
+        // (network.proxy.*), and Chromium ignores proxy PAC URLs altogether —
+        // verified live: `--proxy-pac-url` with a file://, data: and even an
+        // http:// PAC all fell through to a DIRECT connection while
+        // `--proxy-server=socks5://…` went through Tor correctly. So Chromium
+        // gets the proxy directly and Firefox gets nothing on the command line.
+        cmd.args(proxy_args(config));
+
+        // Egress-leak hardening whenever a proxy is configured (Chromium only;
+        // Firefox applies the equivalents as prefs in user.js).
+        if config.backend == BrowserBackend::Chromium
+            && (config.proxy.is_some() || config.proxy_pac.is_some())
+        {
+            cmd.args([
+                "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+                "--disable-quic",
+                "--dns-prefetch-disable",
+                "--no-pings",
+            ]);
         }
 
         // User data directory — always use a temp dir to avoid conflicts with

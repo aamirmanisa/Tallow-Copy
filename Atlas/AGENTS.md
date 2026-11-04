@@ -24,11 +24,27 @@ Verified 2026-10-30 — see `docs/front-door-2026-10-30.md`.
 **The front door is the running `atlas-frontend` app on `127.0.0.1:8101`**, reverse-proxied by the
 catch-all `handle { reverse_proxy 127.0.0.1:8101 }` in `/etc/caddy/atlas.caddy` (imported from
 `/etc/caddy/Caddyfile`). Its sources live in `/opt/atlas/frontend/` — `app.py`, `shellpage_v2.py`,
-`dashboard_v2.py`, `templates/`, `assets/`. Apply a change with `systemctl restart atlas-frontend`.
+`dashboard_v2.py`, `templates/`, `assets/`.
+
+**Deploy with `atlasctl deploy`. This is the only way a page change reaches production.**
+
+    /opt/atlas/deploy/atlasctl.py deploy /opt/atlas/frontend --note "what changed"
+
+**Do NOT edit `/opt/atlas/frontend/` and run `systemctl restart atlas-frontend`.** The service does
+not run from `frontend/`; it runs from `/opt/atlas/current`, a symlink to an immutable release
+directory under `/opt/atlas/releases/`. A restart re-reads the *active release*, so an in-place edit
+is silently ignored and the page keeps serving the old bytes. This is not theoretical: a footer edit
+was made and restarted with no effect on 2026-11-03 before the real path was found.
+
+`atlasctl deploy` runs: **preflight** (syntax, auth suites, changelog freshness) → **validate** →
+**health gate** on a private canary port → **atomic symlink swap** → **health verify**, with
+automatic rollback to the previous release on failure. A candidate that fails preflight or the gate
+never touches `current`.
 
 Prove the door before editing it:
 - `systemctl is-active atlas-frontend` → `active`
 - `grep -n reverse_proxy /etc/caddy/atlas.caddy` → the `8101` catch-all
+- `readlink /opt/atlas/current` → the release actually serving
 - fetch a public page and check it carries the live asset hash
 
 Assets are cache-busted by a content hash (`shellpage_v2._v()` → `?v=<sha1>`) computed over

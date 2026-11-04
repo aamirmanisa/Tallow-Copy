@@ -88,18 +88,38 @@ impl TorManager {
     /// Returns `Some(TorInstance)` if a Tor daemon is listening and accepts
     /// authentication, or `None` otherwise.
     pub async fn detect_system_tor() -> Option<TorInstance> {
-        let addr: SocketAddr = ([127, 0, 0, 1], 9051).into();
-        let mut ctrl = TorControlPort::connect(addr).await.ok()?;
-        ctrl.authenticate(AuthMethod::AutoDetect).await.ok()?;
+        Self::detect_system_tor_ports(&[(9150, 9151), (9050, 9051)]).await
+    }
 
-        Some(TorInstance {
-            pid: 0, // unknown for system Tor
-            socks_port: 9050,
-            control_port: 9051,
-            data_dir: PathBuf::from("/var/lib/tor"),
-            child: None,
-            control: Some(ctrl),
-        })
+    /// Probe an explicit list of `(socks_port, control_port)` pairs and return
+    /// the first daemon that accepts control-port authentication.
+    ///
+    /// The SOCKS port of a daemon is **not** derivable from its control port
+    /// (Tor Browser uses 9150/9151, a user-unit daemon may use anything), so
+    /// callers pass the pairs they know about — `TALLOW_TOR_SOCKS`, then the
+    /// configured `tor.toml` ports, then the common layouts. A hardcoded
+    /// 9050/9051 probe reports "no system Tor" on any box that runs Tor
+    /// elsewhere, which then drives `--tor` onto a dead proxy.
+    pub async fn detect_system_tor_ports(candidates: &[(u16, u16)]) -> Option<TorInstance> {
+        for &(socks_port, control_port) in candidates {
+            let addr: SocketAddr = ([127, 0, 0, 1], control_port).into();
+            let Ok(mut ctrl) = TorControlPort::connect(addr).await else {
+                continue;
+            };
+            if ctrl.authenticate(AuthMethod::AutoDetect).await.is_err() {
+                continue;
+            }
+
+            return Some(TorInstance {
+                pid: 0, // unknown for system Tor
+                socks_port,
+                control_port,
+                data_dir: PathBuf::from("/var/lib/tor"),
+                child: None,
+                control: Some(ctrl),
+            });
+        }
+        None
     }
 
     /// Spawn `count` Tor daemon processes with sequential port pairs.
