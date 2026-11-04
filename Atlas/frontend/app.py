@@ -2127,8 +2127,11 @@ def about_page(self):
                 **{"DEPT_LINES_ALL": num(_dl.get("all_lines") or 0),
                    "DEPT_LINES_ALL_STORES": num(_dl.get("all_stores") or 0),
                    "GEO_DATE": nice_date(GEO_LAST_VERIFIED)})
+    # active="about": About is a header destination, so it must be able to show
+    # itself as current. It carried "" and rendered with data-sec="" and no
+    # aria-current, so a link the header advertises never lit up.
     return page("about.html", title="Atlas — about", description="What Atlas reads, and what it does not claim.",
-                active="", body=body, state=register_state(), anchor=GEO_LAST_VERIFIED, handler=self)
+                active="about", body=body, state=register_state(), anchor=GEO_LAST_VERIFIED, handler=self)
 
 
 def contact_page(self, sent: bool = False, error: str = ""):
