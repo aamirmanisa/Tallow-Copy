@@ -6,21 +6,24 @@
 <title>{{title}}</title>
 <meta name="description" content="{{description}}">
 <meta name="theme-color" content="#171310">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300..900;1,9..144,300..900&family=Bricolage+Grotesque:opsz,wght@12..96,200..800&family=DM+Mono:ital,wght@0,300;0,400;0,500;1,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{{PREFIX}}/assets/fonts.css?v={{ASSET_V}}">
 <link rel="stylesheet" href="{{PREFIX}}/assets/locked.css?v={{ASSET_V}}">
+<link rel="stylesheet" href="{{PREFIX}}/assets/acct-menu.css?v={{ASSET_V}}">
   <link rel="stylesheet" href="{{PREFIX}}/assets/atlas-utils.css?v={{ASSET_V}}">
 <link rel="icon" href="{{PREFIX}}/assets/favicon.svg" type="image/svg+xml">
+  <noscript><style>.reveal{opacity:1!important;transform:none!important}</style></noscript>
 </head>
 <body>
+<div class="grain"></div>
+
+
 <div class="grain"></div>
 
 <!-- ================= SIDEBAR ================= -->
 <aside class="sidebar">
   <div class="brand">
     <div class="brand-mark">A</div>
-    <div class="brand-text"><b>Atlas</b><span>Manisa Home × Modisoft</span></div>
+    <div class="brand-text"><b>Atlas</b><span>Modisoft</span></div>
   </div>
 
   <nav class="nav">
@@ -68,8 +71,8 @@
   <!-- topbar -->
   <header class="topbar">
     <form class="search" action="{{PREFIX}}/search" method="get" role="search">
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8B7B6A" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
-      <input type="text" name="q" placeholder="Search store, city or ZIP…" aria-label="Search the register">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#6E6151" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+      <input type="text" name="q" placeholder="Search store, city or ZIP" aria-label="Search the register" autocomplete="off" enterkeyhint="search" spellcheck="false">
       <span class="kbd">↵</span>
     </form>
     <div class="ranges" id="topRanges">
@@ -82,11 +85,12 @@
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 8a6 6 0 10-12 0c0 7-3 8-3 8h18s-3-1-3-8M13.7 20a2 2 0 01-3.4 0"/></svg>
       
     </a>
-    <div class="avatar-row">
-      <div class="avatar">EK</div>
-      <div class="avatar">MA</div>
-      <div class="avatar">+4</div>
-    </div>
+    <!-- Real account slot, rendered server-side from the validated session cookie.
+         Replaced three hardcoded avatars (EK / MA / +4) that named people who do not exist.
+         No JS: Cloudflare injects an inline beacon that script-src 'self' blocks anyway, so a
+         client-side fetch could never paint this. Empty when nobody is signed in, so nothing
+         is invented. Same .avatar class and 34px geometry as the locked design. -->
+    <div class="avatar-row"{{ACCOUNT_SLOT}}</div>
   </header>
 
   <!-- ticker -->
@@ -94,10 +98,11 @@
     <div class="ticker-track" id="tickerTrack">{{TICKER}}</div>
   </div>
 
-  {{BODY}}
+  <!-- hero -->
+  
+{{BODY}}
 
-  <!-- FOOTER -->
-  <footer class="footer">
+<footer class="footer">
     <div class="footer-grid">
       <div>
         <h2>Read the register,<br><em>not a guess.</em></h2>
@@ -124,7 +129,7 @@
       </div>
     </div>
     <div class="footer-base">
-      <span>© {{YEAR}} Atlas · Manisa Home × Modisoft</span>
+      <span>© {{YEAR}} Atlas · Modisoft</span>
       <span>Theme v2.6 — “Warm Tactile Editorial”</span>
       <span>Anchor {{ANCHOR}}</span>
     </div>
@@ -134,5 +139,6 @@
 
 <script type="application/json" id="atlas-data">{"feed": {{FEED_JSON}}, "chart": {{CHART_SERIES}}}</script>
 <script src="{{PREFIX}}/assets/locked.js?v={{ASSET_V}}"></script>
+<script src="{{PREFIX}}/assets/acct-menu.js?v={{ASSET_V}}" defer></script>
 </body>
 </html>
