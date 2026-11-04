@@ -22,3 +22,14 @@ are the only other copies.
 Deploy is still `systemctl restart atlas-frontend` after editing `/opt/atlas/frontend/`; this
 snapshot is recovery/review material, not a deploy source. Restoring it wholesale would roll back
 anything shipped after 2026-11-01.
+
+## Archived 2026-11-04
+
+Moved from Atlas/frontend-snapshot-2026-11-01 to Atlas/archive/ and archived out of the live tree.
+Not deployed and never was. The "Manisa Home" brand string was removed from three files
+(shellpage_v2.py, templates/dashboard.html, templates/shell.html) per the owner's instruction that
+no Manisa/Aamir naming appears in Atlas branding, so the md5s in the table above no longer match
+those three files. Everything else is byte-identical to the 2026-11-01 capture.
+
+The captions/URLs in this manifest still reference atlas.manisahome.com: the domain was explicitly
+left in place.
