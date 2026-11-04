@@ -351,15 +351,18 @@ main table .note::before{content: 2014 ; color:inherit}
 .sv-fs{
   position:absolute; top:8px; right:8px; z-index:2;
   display:inline-flex; align-items:center; gap:6px;
-  min-height:32px; padding:6px 10px;
-  font:600 11px/1 var(--font-ui,"Bricolage Grotesque",system-ui,sans-serif);
+  /* 44px tap target: this pill sits over a live panorama on a phone. It was
+     32px, the only control on the site below the standard. The svg below grows
+     to 16 to match the type. */
+  min-height:44px; padding:0 16px;
+  font:600 12px/1 var(--font-ui,"Bricolage Grotesque",system-ui,sans-serif);
   color:var(--on-night,#F6F0E6); background:rgba(23,19,16,0.62);
   border:1px solid rgba(246,240,230,0.28); border-radius:999px;
   cursor:pointer; backdrop-filter:blur(4px);
 }
 .sv-fs:hover,.sv-fs:focus-visible{background:rgba(23,19,16,0.82); border-color:rgba(246,240,230,0.5)}
 .sv-fs:focus-visible{outline:2px solid var(--lime,#D9F45C); outline-offset:2px}
-.sv-fs svg{display:block}
+.sv-fs svg{display:block; width:16px; height:16px}
 
 /* Full screen: the figure is promoted to a fixed overlay rather than using the Fullscreen API,
    because the tile holds no <video>/<canvas> and an element-level fullscreen would hide the
