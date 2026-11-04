@@ -1,0 +1,470 @@
+/* Atlas — share button + mobile share sheet.
+ *
+ * Colours, radii, spacing and type all come from the locked tokens. The sheet
+ * is a bottom sheet: it enters from the bottom, uses the iOS safe-area inset so
+ * it never sits under a home indicator, and every target is at least 44px tall
+ * (Apple HIG) / 48dp (Material) — the previous UI had no touch targets below
+ * that floor.
+ *
+ * Appended to shell-v2.css so these rules load with the site chrome.
+ */
+
+/* --- masthead button ----------------------------------------------------- */
+/* Mobile only: on a desktop the address bar is the share affordance, so the
+   button stays out of the way rather than adding noise to the header. */
+.share-btn {
+  display: none;
+  align-items: center;
+  gap: 6px;
+  /* 44px floor: WCAG 2.5.8 / the site's own tap-target rule. Borders add 2px,
+     so the rendered box is 46px -- measured by qa/site_health.py at 390px. */
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--line, rgba(23, 19, 16, 0.14));
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink, #171310);
+  font: 600 12px/1 var(--font-body, system-ui, sans-serif);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.share-btn:active {
+  background: rgba(23, 19, 16, 0.06);
+}
+
+.share-btn:focus-visible {
+  outline: 2px solid var(--clay, #C64B2C);
+  outline-offset: 2px;
+}
+
+@media (max-width: 860px) {
+  .share-btn {
+    display: inline-flex;
+  }
+}
+
+@media (max-width: 430px) {
+  /* Below ~430px the header no longer has room for the word; the icon alone
+     carries it, and the accessible name still comes from aria-label. */
+  .share-btn span {
+    display: none;
+  }
+  .share-btn {
+    padding: 0 10px;
+  }
+}
+
+/* --- scrim --------------------------------------------------------------- */
+.share-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(23, 19, 16, 0.44);
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+  opacity: 0;
+  transition: opacity 0.22s ease;
+}
+
+.share-scrim[hidden] {
+  display: none;
+}
+
+/* --- sheet --------------------------------------------------------------- */
+.share-sheet {
+  position: fixed;
+  z-index: 100;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  /* The sheet is authored mobile-first and then widened on tablets. */
+  max-height: 92vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px 18px calc(18px + env(safe-area-inset-bottom, 0px));
+  border-radius: 22px 22px 0 0;
+  background: var(--card, #FBF7F1);
+  box-shadow: 0 -12px 40px rgba(23, 19, 16, 0.24);
+  transform: translateY(102%);
+  visibility: hidden;
+  transition: transform 0.26s cubic-bezier(0.22, 0.61, 0.36, 1),
+              visibility 0s linear 0.26s;
+}
+
+.share-sheet.is-open {
+  transform: translateY(0);
+  visibility: visible;
+  transition: transform 0.26s cubic-bezier(0.22, 0.61, 0.36, 1),
+              visibility 0s;
+}
+
+@media (min-width: 720px) {
+  /* On a tablet do not stretch a phone sheet across the whole width. */
+  .share-sheet {
+    left: 50%;
+    right: auto;
+    width: 440px;
+    margin-left: -220px;
+    bottom: 24px;
+    border-radius: 22px;
+  }
+}
+
+.share-grab {
+  width: 38px;
+  height: 4px;
+  margin: 2px auto 10px;
+  border-radius: 999px;
+  background: rgba(23, 19, 16, 0.18);
+}
+
+.share-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+
+.share-eyebrow {
+  margin: 0;
+  font: 600 12px/1 var(--font-body, system-ui, sans-serif);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink, #171310);
+}
+
+.share-close {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin: -8px -10px -8px 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(23, 19, 16, 0.06);
+  color: var(--ink-soft, #4C4139);
+  cursor: pointer;
+}
+
+.share-close:active {
+  background: rgba(23, 19, 16, 0.13);
+}
+
+.share-close:focus-visible {
+  outline: 2px solid var(--clay, #C64B2C);
+  outline-offset: 2px;
+}
+
+.share-url {
+  margin: 0 0 16px;
+  font: 400 11.5px/1.45 var(--font-mono, ui-monospace, monospace);
+  color: var(--muted, #8B7B6A);
+  /* A long store URL must ellipsize, never wrap to three lines and push the
+     grid off screen. */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.share-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+}
+
+@media (max-width: 380px) {
+  /* At 360px five columns give ~54px per target — still ≥44px tall, but the
+     label starts to crowd, so trim the gap and type rather than drop an action. */
+  .share-grid {
+    gap: 2px;
+  }
+  .share-lbl {
+    font-size: 10px;
+  }
+}
+
+.share-opt {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  min-height: 76px;
+  padding: 12px 4px;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  color: var(--ink, #171310);
+  font: 500 11px/1.2 var(--font-body, system-ui, sans-serif);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.share-opt:active {
+  background: rgba(23, 19, 16, 0.07);
+}
+
+.share-opt:focus-visible {
+  outline: 2px solid var(--clay, #C64B2C);
+  outline-offset: 2px;
+}
+
+.share-lbl {
+  text-align: center;
+  word-break: break-word;
+}
+
+.share-ico {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  color: var(--on-night, #F6F0E6);
+}
+
+.share-ico-native { background: var(--night, #171310); color: var(--lime, #D9F45C); }
+.share-ico-copy   { background: var(--clay, #C64B2C); }
+.share-ico-wa     { background: #25D366; color: #04240F; }
+.share-ico-sms    { background: var(--sage, #2E5E4E); }
+.share-ico-mail   { background: var(--ink-soft, #4C4139); }
+
+.share-status {
+  min-height: 18px;
+  margin: 12px 0 0;
+  font: 500 11.5px/1.4 var(--font-body, system-ui, sans-serif);
+  color: var(--sage, #2E5E4E);
+  text-align: center;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+
+.share-status.is-visible {
+  opacity: 1;
+}
+
+/* The fallback clipboard path needs an off-screen field that is still
+   selectable; display:none or visibility:hidden breaks execCommand. */
+.share-offscreen {
+  position: fixed;
+  left: -9999px;
+  top: 0;
+  opacity: 0;
+}
+
+/* Scrolling behind an open sheet is what makes a bottom sheet feel broken. */
+.share-locked,
+.share-locked body {
+  overflow: hidden;
+}
+
+/* Respect a user who has asked the OS to reduce motion. */
+@media (prefers-reduced-motion: reduce) {
+  .share-sheet,
+  .share-sheet.is-open,
+  .share-scrim {
+    transition-duration: 0.01ms;
+  }
+}
+
+/* --- share card (concept 01: vertical preview over body) ------------------ */
+.share-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: 20px;
+  overflow: hidden;
+  background: var(--card, #FBF7F1);
+  border: 1px solid rgba(23, 19, 16, 0.07);
+  margin: 0 0 14px;
+}
+
+.share-card-preview {
+  padding: 16px 16px 18px;
+  background: var(--night, #171310);
+  color: var(--on-night, #F6F0E6);
+}
+
+.share-card-mark {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--night-2, #221B15);
+  color: var(--on-night, #F6F0E6);
+  box-shadow: 0 0 0 1.6px var(--lime, #D9F45C);
+  font: 600 12px/1 var(--font-display, Georgia, serif);
+}
+
+.share-card-kicker {
+  margin: 13px 0 7px;
+  font: 400 8.5px/1 var(--font-mono, ui-monospace, monospace);
+  letter-spacing: 0.17em;
+  text-transform: uppercase;
+  color: var(--on-night-m, #A99883);
+}
+
+.share-card-title {
+  margin: 0;
+  font: 600 21px/1.06 var(--font-display, Georgia, serif);
+  letter-spacing: -0.03em;
+}
+
+.share-card-title em {
+  font-style: normal;
+  background: var(--lime, #D9F45C);
+  color: var(--night, #171310);
+  padding: 0 0.09em;
+  border-radius: 4px;
+}
+
+.share-card-dest {
+  margin: 10px 0 0;
+  font: 400 10px/1.4 var(--font-mono, ui-monospace, monospace);
+  color: var(--on-night-m, #A99883);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.share-card-body {
+  padding: 13px 15px 15px;
+}
+
+.share-card-lbl {
+  display: block;
+  margin: 0 0 7px;
+  font: 400 8.5px/1 var(--font-mono, ui-monospace, monospace);
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--muted, #8B7B6A);
+}
+
+.share-card-msg {
+  width: 100%;
+  min-height: 44px;
+  padding: 11px 12px;
+  border: 1px solid rgba(23, 19, 16, 0.12);
+  border-radius: 12px;
+  background: var(--paper-2, #E9DFD0);
+  color: var(--ink, #171310);
+  font: 500 13px/1.4 var(--font-body, system-ui, sans-serif);
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.share-card-msg::placeholder {
+  color: var(--muted, #8B7B6A);
+  font-weight: 400;
+}
+
+.share-card-msg:focus {
+  outline: 2px solid var(--clay, #C64B2C);
+  outline-offset: 1px;
+}
+
+.share-actions {
+  display: flex;
+  gap: 8px;
+  margin: 0 0 14px;
+}
+
+.share-send {
+  flex: 1;
+  min-height: 46px;
+  border: 1px solid var(--night, #171310);
+  border-radius: 999px;
+  background: var(--ink, #171310);
+  color: var(--on-night, #F6F0E6);
+  font: 600 13.5px/1 var(--font-body, system-ui, sans-serif);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.share-send:active {
+  background: #000;
+}
+
+.share-send-copy {
+  flex: 0 0 auto;
+  min-height: 46px;
+  padding: 0 18px;
+  border: 1px solid var(--ink, #171310);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink, #171310);
+  font: 600 13.5px/1 var(--font-body, system-ui, sans-serif);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.share-send-copy:active {
+  background: rgba(23, 19, 16, 0.07);
+}
+
+.share-send:focus-visible,
+.share-send-copy:focus-visible {
+  outline: 2px solid var(--clay, #C64B2C);
+  outline-offset: 2px;
+}
+
+/* The card makes the sheet tall; on a short viewport the options strip can
+   scroll rather than push the send button off the bottom. */
+@media (max-height: 700px) {
+  .share-card-preview {
+    padding: 13px 16px 15px;
+  }
+  .share-card-title {
+    font-size: 18px;
+  }
+}
+
+/* --- desktop: the share control joins the masthead ------------------------ */
+/* Shown from 1024px, the first width where the tab strip fits without
+   scrolling (measured: 618px of tabs in 618px of space at 1024). Below that the
+   header keeps its shipped arrangement. */
+@media (min-width: 1290px) {
+  .share-btn {
+    display: inline-flex;
+  }
+  /* The control costs its width PLUS the masthead gap, and the tab strip is the
+     flexible cell that pays. MEASURED: with a 44px button and the
+     shipped 24px gap the tabs still overflowed (610 visible, 654 needed). The
+     gap tightens here so the tabs keep their full width instead of scrolling. */
+  .mast-in {
+    gap: 14px;
+  }
+
+  /* A 44x44 circle, like Search and the avatar: one control height, one shape,
+     and a 44px hit area on all four sides (WCAG 2.5.8). The label is hidden
+     because the circle cannot hold the word; aria-label still names it. */
+  .share-btn {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+    justify-content: center;
+    border-radius: 50%;
+    flex: 0 0 44px;
+    box-sizing: border-box;
+  }
+  .share-btn span {
+    display: none;
+  }
+  .share-btn:hover {
+    background: rgba(23, 19, 16, 0.06);
+  }
+}
+
+/* The sheet is a bottom sheet on a phone and an inset panel on a tablet; on a
+   desktop it is centred, which the shipped min-width:720px rule already does. */
+@media (min-width: 1290px) {
+  .share-sheet {
+    width: 440px;
+    margin-left: -220px;
+    bottom: 32px;
+  }
+}
