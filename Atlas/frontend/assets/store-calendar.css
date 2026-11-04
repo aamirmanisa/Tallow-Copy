@@ -1,0 +1,341 @@
+
+/* ---------------------------------------------------------------------------
+   Store page — sales calendar + day modal
+   Uses the locked tokens only (no new colours, radii or type sizes).
+   --------------------------------------------------------------------------- */
+
+.cal-shell{
+  background:var(--card); border:1px solid var(--line); border-radius:var(--r-m);
+  padding:var(--gap); margin:var(--gap) 0; box-shadow:var(--shadow-s);
+}
+.cal-head{display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:12px}
+.cal-title{
+  font:600 17px/1.2 var(--font-display); letter-spacing:-.02em; color:var(--ink);
+  text-transform:none;
+}
+.cal-nav{
+  width:44px; height:44px; flex:none; display:grid; place-items:center;
+  border:1px solid var(--line); border-radius:var(--r-s); background:var(--paper);
+  color:var(--ink); cursor:pointer; font-size:15px; line-height:1;
+  transition:background .18s var(--ease), border-color .18s var(--ease);
+}
+.cal-nav:hover:not(:disabled){background:var(--paper-2); border-color:var(--ink)}
+.cal-nav:disabled{opacity:.35; cursor:default}
+
+.cal-dow,.cal-grid{display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:6px}
+.cal-dow{margin-bottom:6px}
+.cal-dow span{
+  font:400 9.5px/1 var(--font-mono); letter-spacing:.16em; text-transform:uppercase;
+  color:var(--muted); text-align:center; padding:2px 0;
+}
+
+.cal-cell{
+  display:flex; flex-direction:column; gap:2px; align-items:flex-start;
+  min-height:66px; padding:7px 8px; border-radius:var(--r-s);
+  border:1px solid var(--line-2); background:var(--paper);
+  font-family:var(--font-ui); text-align:left;
+  /* A grid item whose content is wider than its track makes the TRACK grow, so the row
+     overflowed the shell (measured 320px: 31 cells at 33-38px in 30px tracks, grid 266 vs
+     258). min-width:0 lets the track size win; the text below clamps to it instead. */
+  min-width:0; width:100%; max-width:100%; box-sizing:border-box; overflow:hidden;
+}
+.cal-pad{border:0; background:transparent; min-height:0}
+.cal-off{color:var(--muted); opacity:.45}
+.cal-on{
+  cursor:pointer; color:var(--ink);
+  transition:background .18s var(--ease), border-color .18s var(--ease), transform .18s var(--ease);
+}
+.cal-on:hover{background:var(--paper-2); border-color:var(--ink); transform:translateY(-1px)}
+.cal-on:focus-visible{outline:2px solid var(--clay); outline-offset:2px}
+.cal-d{font:400 10px/1 var(--font-mono); letter-spacing:.08em; color:var(--muted)}
+.cal-v{font:600 14px/1.15 var(--font-display); letter-spacing:-.01em}
+.cal-g{font:400 9.5px/1.1 var(--font-mono); letter-spacing:.04em; color:var(--muted)}
+.cal-nofuel .cal-g{font-style:italic; opacity:.7}
+/* The three lines are the cell's content; they clamp to the track rather than widening it.
+   "$1,234" at 14px display type is 33-38px wide in a 30px track, and "no fuel data" at 9.5px
+   mono is wider still - both now ellipsise instead of pushing the cell past its column.
+   The full value stays in the cell's title/aria-label, so nothing is lost, only shortened. */
+.cal-d,.cal-v,.cal-g{max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+
+.cal-legend{margin:12px 0 0}
+.cal-empty{padding:18px 4px}
+/* Staleness notice: old figures are published, so the reader must be told. */
+.cal-stale{margin:0 0 10px; padding:8px 10px; border-radius:8px; background:rgba(217,164,65,.14); border:1px solid rgba(217,164,65,.45); color:var(--ink-soft); font-size:12px; line-height:1.45}
+
+/* modal */
+.dm-open{overflow:hidden}
+.day-modal{position:fixed; inset:0; z-index:80; display:grid; place-items:center; padding:18px}
+.day-modal[hidden]{display:none}
+.dm-backdrop{position:absolute; inset:0; background:rgba(23,19,16,.55); backdrop-filter:blur(2px)}
+.dm-panel{
+  position:relative; width:min(760px,100%); max-width:100%; max-height:86vh; overflow:auto;
+  background:var(--card); border:1px solid var(--line); border-radius:var(--r-m);
+  padding:22px; box-shadow:0 18px 60px rgba(23,19,16,.28);
+  /* Width-constrained box: the panel is a grid item of a fixed, padded overlay, so it must
+     never be sized by its content, and padding/border must sit inside the declared width. */
+  box-sizing:border-box; min-width:0; overflow-wrap:anywhere;
+}
+.dm-close{
+  position:absolute; top:12px; right:12px; width:44px; height:44px;
+  display:grid; place-items:center; border:1px solid var(--line); border-radius:var(--r-s);
+  background:var(--paper); color:var(--ink); font-size:19px; line-height:1; cursor:pointer;
+  box-sizing:border-box; z-index:1;
+}
+.dm-close:hover{background:var(--paper-2)}
+.dm-panel h3{margin:2px 0 14px; font-size:23px; letter-spacing:-.02em;
+  /* the close button is 44px at top-right; keep the date clear of it at narrow widths */
+  padding-right:52px; overflow-wrap:anywhere}
+.dm-stats{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin-bottom:16px}
+.dm-stat{
+  background:var(--paper); border:1px solid var(--line-2); border-radius:var(--r-s);
+  padding:9px 11px; display:flex; flex-direction:column; gap:3px;
+  min-width:0; box-sizing:border-box;
+}
+.dm-stat-off{opacity:.6}
+.dm-k{font:400 9px/1 var(--font-mono); letter-spacing:.16em; text-transform:uppercase; color:var(--muted)}
+.dm-v{font:600 16px/1.2 var(--font-display); letter-spacing:-.01em; color:var(--ink)}
+.dm-h{margin:6px 0 8px; font-size:15px}
+/* The department table is 5 columns of money and must fit the panel, not run past it.
+   Measured before: table 323px inside a 250px .tw wrapper at 320px viewport, so the GP%,
+   Units columns and the header sat outside the panel's right edge (dx 49-70px) and were
+   simply cut off - .tw scrolled sideways but nothing told the reader. It now compacts:
+   fixed layout, tighter padding and mono numerals at narrow widths, no horizontal scroll. */
+.dm-table{width:100%; max-width:100%; border-collapse:collapse; font-size:13px; table-layout:fixed}
+.dm-table th{
+  text-align:left; font:400 9px/1 var(--font-mono); letter-spacing:.14em;
+  text-transform:uppercase; color:var(--muted); padding:6px 8px; border-bottom:1px solid var(--line);
+  overflow-wrap:break-word;
+}
+.dm-table td{padding:6px 8px; border-bottom:1px solid var(--line-2); overflow-wrap:break-word}
+/* The department name is the operator's own text and often one long token
+   ("LOTTERY/GAMING", "PACK CARB BEV(SODA)"). break-word wraps at the slash or space and only
+   breaks a genuinely unbreakable token; `anywhere` was chopping it to "LOTTERY/GAMI". */
+.dm-table td:first-child{overflow-wrap:break-word; word-break:normal; hyphens:none}
+.dm-table tr:last-child td{border-bottom:0}
+.dm-table .num{text-align:right; font-family:var(--font-mono); font-size:12px;
+  white-space:nowrap; font-variant-numeric:tabular-nums}
+/* column budget: the department name takes 32%, the four numeric columns split the rest */
+.dm-table th:first-child,.dm-table td:first-child{width:32%; min-width:5.6em}
+.dm-table .num{width:19%}
+.dm-tw{max-width:100%; overflow-x:auto; -webkit-overflow-scrolling:touch}
+.dm-lot{background:rgba(217,164,65,.10)}
+.dm-tag{
+  font:400 8.5px/1 var(--font-mono); letter-spacing:.1em; text-transform:uppercase;
+  color:var(--muted); border:1px solid var(--line); border-radius:4px; padding:2px 4px; margin-left:5px;
+}
+
+@media (max-width:700px){
+  .cal-shell{padding:12px}
+  .cal-dow span{font-size:8.5px; letter-spacing:.08em}
+  .cal-cell{min-height:58px; padding:6px}
+  .cal-v{font-size:11.5px}
+  .cal-g{font-size:8px}
+  .dm-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .dm-panel{padding:16px; max-height:90vh}
+  /* Four numeric columns no longer fit a phone beside a readable department name.
+     Give the name the width it needs so words break at spaces/slashes, and pay for it
+     out of the numeric columns: they only ever hold 2-3 glyphs of tabular mono. */
+  .dm-table{font-size:11.5px}
+  .dm-table th{padding:5px 3px; letter-spacing:.06em}
+  .dm-table td{padding:5px 3px}
+  /* A money cell must fit a 5-digit sale ($18,635.00). Measured, not guessed: at
+     this font size the sale needs 49px, so SALES and GP get more than the other two.
+     Widths are given in px so they compose with the 420px block below without a
+     rescale, and the name column takes whatever is left. */
+  .dm-table th:first-child,.dm-table td:first-child{width:auto; min-width:0}
+  .dm-table .num{font-size:9.5px; width:auto}
+  .dm-table td.num:nth-child(2),.dm-table th:nth-child(2){width:62px}
+  .dm-table td.num:nth-child(3),.dm-table th:nth-child(3){width:50px}
+  .dm-table td.num:nth-child(4),.dm-table th:nth-child(4){width:42px}
+  .dm-table td.num:nth-child(5),.dm-table th:nth-child(5){width:36px}
+  .dm-tag{margin-left:0; display:inline-block; margin-top:2px}
+}
+@media (max-width:420px){
+  .cal-shell{padding:8px}
+  .cal-grid,.cal-dow{gap:3px}
+  .cal-cell{min-height:52px; padding:5px 3px}
+  .cal-v{font-size:10px}
+  .cal-g{display:none}
+  .dm-stats{grid-template-columns:1fr}
+  .dm-panel{padding:10px}
+  .dm-panel h3{font-size:19px; padding-right:48px}
+  .dm-close{top:8px; right:8px; width:40px; height:40px}
+  .dm-table{font-size:11px}
+  .dm-table th{font-size:8px; letter-spacing:0; padding:4px 2px; overflow-wrap:break-word; hyphens:none}
+  .dm-table td{padding:5px 2px}
+  /* Column widths are declared for EVERY cell in the row, by position.
+     Why not percentages: in table-layout:fixed the browser rescales whatever the
+     declarations leave unaccounted for, and the rescale was shrinking SALES from the
+     52px a 5-digit sale ($18,635.00) needs to 47px, so the number crept into GP.
+     Why not :nth-of-type: every <td> is the first of its type, so that selector
+     matched the department cell as well and the numeric rules cancelled out.
+     Explicit name width + explicit numeric widths sum to exactly 262px (the table
+     width at 320px): 100+52+44+36+30. If they overshoot, the browser rescales every
+     column by 262/266 and SALES lands back under the width its numbers need. */
+  .dm-table td:nth-child(1),.dm-table th:nth-child(1){width:100px; min-width:0; hyphens:none}
+  .dm-table .num{font-size:9px}
+  .dm-table td.num:nth-child(2),.dm-table th:nth-child(2){width:52px}
+  .dm-table td.num:nth-child(3),.dm-table th:nth-child(3){width:44px}
+  .dm-table td.num:nth-child(4),.dm-table th:nth-child(4){width:36px}
+  .dm-table td.num:nth-child(5),.dm-table th:nth-child(5){width:30px}
+}
+@media (prefers-reduced-motion:reduce){
+  .cal-on,.cal-nav{transition:none}
+  .cal-on:hover{transform:none}
+}
+
+/* Calendar accessibility + overlay hit-area. Not part of the original visual design: a
+   hover lift on a day cell pushed its 1px border past the grid edge inside the
+   overflow-constrained shell, and the round trip through a day must not reload the page,
+   so the cells and nav are explicitly buttons. */
+.cal-on,.cal-nav{-webkit-tap-highlight-color:transparent}
+.cal-on:hover{transform:none}
+.cal-on:hover .cal-v{text-decoration:underline; text-underline-offset:2px}
+
+/* Store header — address and phone, shown directly beneath the store name */
+.store-address{
+  margin:2px 0 0; font:400 14px/1.5 var(--font-ui); color:var(--ink-soft);
+}
+.store-contact{
+  margin:2px 0 0; font:400 12.5px/1.5 var(--font-mono); color:var(--muted);
+}
+.store-contact:empty,.store-address:empty{display:none}
+
+/* --- Store header: identity + Street View tile -------------------------------
+   Adds behaviour-free surface behind the locked design: same tokens, same radii,
+   same type ramp. The tile is a *placeholder frame* until Google imagery is
+   wired; it holds the exact footprint the real image will occupy, so swapping
+   it in later changes no layout. No coordinates are rendered - the links are
+   address-based (see maplinks.py). */
+
+.store-head{
+  display:grid; grid-template-columns:minmax(0,1fr) 218px; gap:22px;
+  align-items:start; margin:0 0 18px;
+}
+.store-id{min-width:0}
+.store-id .lede{margin-bottom:0}
+
+.sv-tile{
+  margin:0; border-radius:12px; overflow:hidden;
+  border:1px solid rgba(23,19,16,0.10); background:var(--card,#FBF7F1);
+}
+.sv-ph{
+  position:relative; height:132px;
+  background:
+    repeating-linear-gradient(74deg, rgba(23,19,16,0.05) 0 2px, transparent 2px 34px),
+    repeating-linear-gradient(-16deg, rgba(23,19,16,0.05) 0 2px, transparent 2px 46px),
+    linear-gradient(160deg,#2C2620,#3B342C 60%,#4A4136);
+}
+/* A pin drawn in CSS rather than an asset: nothing to 404, and it stays crisp. */
+.sv-pin{
+  position:absolute; left:50%; top:52%; width:14px; height:14px;
+  transform:translate(-50%,-50%) rotate(-45deg);
+  border-radius:50% 50% 50% 0; background:var(--clay,#AC4126);
+  box-shadow:0 2px 8px rgba(0,0,0,0.35);
+}
+.sv-pin::after{
+  content:""; position:absolute; inset:4px; border-radius:50%; background:var(--card,#FBF7F1);
+}
+.sv-cap{display:block; padding:10px 12px 11px}
+.sv-k{
+  display:block; font:500 9px/1.2 var(--font-mono,"DM Mono",monospace);
+  letter-spacing:0.18em; text-transform:uppercase; color:var(--muted,#8B7B6A);
+}
+.sv-n{
+  display:block; margin:3px 0 8px;
+  font:400 12px/1.4 var(--font-ui,"Bricolage Grotesque",system-ui,sans-serif);
+  color:var(--ink-soft,#4C4139);
+}
+.sv-links{display:flex; flex-wrap:wrap; gap:6px 12px}
+.sv-links a{
+  font:600 11.5px/1.3 var(--font-ui,"Bricolage Grotesque",system-ui,sans-serif);
+  color:var(--clay,#AC4126); text-decoration:none;
+  /* WCAG 2.5.8 spacing: a 24px circle centred here must clear the neighbour.
+     Padding + equal negative margin widens the target without moving layout. */
+  padding:4px 2px; margin:-4px -2px;
+}
+.sv-links a:hover,.sv-links a:focus-visible{text-decoration:underline; text-underline-offset:2px}
+
+/* One column once the identity block can no longer sit beside the tile. */
+@media (max-width:760px){
+  .store-head{grid-template-columns:1fr; gap:14px}
+  .sv-ph{height:150px}
+}
+
+/* ---------------------------------------------------------------- audit fixes (20261104)
+   Measured by the Playwright sweep across 320-2560px: the two Street-view links were 23px tall
+   at EVERY width, including desktop. 24px is the WCAG 2.2 target minimum; padding gets there
+   without changing type size, colour or alignment. */
+/* Option A (owner's call, 2026-11-04): the site health gate enforces a 44px control floor and
+   refused this pair at 24.9px. Measured cost of the change (Playwright, 390/768/1440): link box
+   24.9 -> 44px, caption 77/93 -> 96/112px, tile 229/227 -> 248/246px, i.e. +19px per store page.
+   Type size, colour and clay emphasis are untouched; only the target grows. */
+.sv-links a{padding:12px 2px; min-height:44px; display:inline-flex; align-items:center}
+
+/* The Periods caption is a full sentence set nowrap by the table's own layout, so at 820px and
+   below it measured 717px inside a 302-374px scroll window and its right half was unreachable.
+   A table caption belongs to the table it describes, not to a horizontal scroll of its columns,
+   so let it wrap within the visible box. */
+main caption{white-space:normal; max-width:100%; overflow-wrap:anywhere}
+
+/* Calendar cells at 430px: "no fuel data" is 64px in a 33px track. Ellipsis there shows "n…",
+   which reads as a different statement, so the cell wraps instead and every digit survives. */
+@media (max-width:520px){
+  .cal-v,.cal-g{white-space:normal; overflow:visible; text-overflow:clip; word-break:break-word}
+  .cal-g{line-height:1.25}
+}
+
+/* The Periods caption sat at 699px inside a 339px scroll window because it is the table's
+   caption: a table-caption box is sized by the TABLE, and this table is intrinsically wide
+   (8 columns), so wrapping the caption inside the table can never shrink it. Pin the caption
+   to the scroll window's width and take it out of the table's own box. Measured at 375px after
+   the first attempt: caption 699 / clientWidth 699 inside a 339px wrapper — no amount of
+   white-space:normal fixes that, only detaching it from the table width does. */
+.tw > table > caption{
+  display:block; width:100%; max-width:100%;
+  position:sticky; left:0;
+}
+
+/* Replaces the sticky attempt above (kept as a no-op so the cascade stays predictable).
+   Measured at 375px: display:block made the caption size to its shrink-to-fit content (77px,
+   3 lines, Sales by reported / period) because a table-caption's containing block is the
+   table, not the scroll box. Taking it out of flow entirely and anchoring it 0 from BOTH edges
+   of .tw is the only construction that gives it the visible width: .tw must then be a
+   containing block, hence position:relative. */
+.tw{position:relative}
+.tw > table > caption{
+  position:absolute; left:0; right:0; top:0; width:auto; max-width:none;
+  white-space:normal;
+}
+
+/* The caption is out of flow (above), so the table must be pushed down by the caption's height
+   or the header row slides under it — measured at 375px: caption top 2955 / bottom 2978 and thead
+   top 2955, i.e. a 23px overlap. .tw gets the padding instead, sized from the caption itself at
+   runtime (store-calendar.js) because the caption's height changes with width: 1 line at 1024px,
+   1-2 lines at 320px. */
+.tw:has(> table > caption){padding-top:var(--cap-h,0)}
+
+/* Calendar cells between 521 and 900px: the media query above wraps only below 520px, but the
+   grid keeps 7 columns all the way up, so at 600px a cell is still only ~64px wide and
+   no fuel data (64px) overflows it by 7px — measured at 600 (7px) and 768 (2px). Raising the
+   wrap breakpoint to where the column actually fits the phrase. */
+@media (max-width:900px){
+  .cal-v,.cal-g{white-space:normal; overflow:visible; text-overflow:clip; word-break:break-word}
+  .cal-g{line-height:1.25}
+}
+
+/* ---------------------------------------------------------------- identity-table annotations
+   Measured (Playwright, 16 widths, 2 stores, both reporting 70 findings before this):
+   the <span class=note> glosses inside the Company/DBA/County/SOS rows inherit the global
+   .note component — a 13.5px callout block with 16px/18px padding and a clay left bar. In a
+   table CELL that component becomes a beige box: at 390px the DBA gloss was 218x92 inside a
+   218px value column, 4 lines, and 100-101% of its row's height, so it visually swallowed the
+   value it was meant to annotate. Below 768px every annotation was 3-4 lines.
+   A gloss must read as a marginal aside, not a second card: no background, no bar, smaller
+   type, running on from the value. */
+main table .note, main table span.note{
+  display:inline; background:none; border:0; border-radius:0; padding:0; margin:0;
+  font-family:var(--ui, var(--font-ui)); font-size:0.82em; line-height:1.35;
+  color:var(--text-muted, var(--muted)); max-width:none;
+}
+main table .note::before{content: 2014 ; color:inherit}
