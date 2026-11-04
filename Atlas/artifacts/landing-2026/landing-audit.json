@@ -1,0 +1,277 @@
+{
+ "layout": {
+  "01-hero-slam.html@mobile": {
+   "overflow": 0,
+   "smallType": 0,
+   "smallSample": [],
+   "smallTaps": 0,
+   "tapSample": [],
+   "h1": 1
+  },
+  "01-hero-slam.html@tablet": {
+   "overflow": 0,
+   "smallType": 0,
+   "smallSample": [],
+   "smallTaps": 0,
+   "tapSample": [],
+   "h1": 1
+  },
+  "01-hero-slam.html@desktop": {
+   "overflow": 0,
+   "smallType": 0,
+   "smallSample": [],
+   "smallTaps": 0,
+   "tapSample": [],
+   "h1": 1
+  },
+  "02-split-hero.html@mobile": {
+   "overflow": 0,
+   "smallType": 0,
+   "smallSample": [],
+   "smallTaps": 0,
+   "tapSample": [],
+   "h1": 1
+  },
+  "02-split-hero.html@tablet": {
+   "overflow": 0,
+   "smallType": 0,
+   "smallSample": [],
+   "smallTaps": 0,
+   "tapSample": [],
+   "h1": 1
+  },
+  "02-split-hero.html@desktop": {
+   "overflow": 0,
+   "smallType": 0,
+   "smallSample": [],
+   "smallTaps": 0,
+   "tapSample": [],
+   "h1": 1
+  },
+  "03-feature-bento.html@mobile": {
+   "overflow": 0,
+   "smallType": 0,
+   "smallSample": [],
+   "smallTaps": 0,
+   "tapSample": [],
+   "h1": 1
+  },
+  "03-feature-bento.html@tablet": {
+   "overflow": 0,
+   "smallType": 0,
+   "smallSample": [],
+   "smallTaps": 0,
+   "tapSample": [],
+   "h1": 1
+  },
+  "03-feature-bento.html@desktop": {
+   "overflow": 0,
+   "smallType": 0,
+   "smallSample": [],
+   "smallTaps": 0,
+   "tapSample": [],
+   "h1": 1
+  },
+  "04-testimonial-led.html@mobile": {
+   "overflow": 0,
+   "smallType": 0,
+   "smallSample": [],
+   "smallTaps": 0,
+   "tapSample": [],
+   "h1": 1
+  },
+  "04-testimonial-led.html@tablet": {
+   "overflow": 0,
+   "smallType": 0,
+   "smallSample": [],
+   "smallTaps": 0,
+   "tapSample": [],
+   "h1": 1
+  },
+  "04-testimonial-led.html@desktop": {
+   "overflow": 0,
+   "smallType": 0,
+   "smallSample": [],
+   "smallTaps": 0,
+   "tapSample": [],
+   "h1": 1
+  },
+  "05-product-tour.html@mobile": {
+   "overflow": 0,
+   "smallType": 0,
+   "smallSample": [],
+   "smallTaps": 0,
+   "tapSample": [],
+   "h1": 1
+  },
+  "05-product-tour.html@tablet": {
+   "overflow": 0,
+   "smallType": 0,
+   "smallSample": [],
+   "smallTaps": 0,
+   "tapSample": [],
+   "h1": 1
+  },
+  "05-product-tour.html@desktop": {
+   "overflow": 0,
+   "smallType": 0,
+   "smallSample": [],
+   "smallTaps": 0,
+   "tapSample": [],
+   "h1": 1
+  },
+  "06-pricing-led.html@mobile": {
+   "overflow": 0,
+   "smallType": 0,
+   "smallSample": [],
+   "smallTaps": 0,
+   "tapSample": [],
+   "h1": 1
+  },
+  "06-pricing-led.html@tablet": {
+   "overflow": 0,
+   "smallType": 0,
+   "smallSample": [],
+   "smallTaps": 0,
+   "tapSample": [],
+   "h1": 1
+  },
+  "06-pricing-led.html@desktop": {
+   "overflow": 0,
+   "smallType": 0,
+   "smallSample": [],
+   "smallTaps": 0,
+   "tapSample": [],
+   "h1": 1
+  },
+  "07-impact-numbers.html@mobile": {
+   "overflow": 0,
+   "smallType": 0,
+   "smallSample": [],
+   "smallTaps": 0,
+   "tapSample": [],
+   "h1": 1
+  },
+  "07-impact-numbers.html@tablet": {
+   "overflow": 0,
+   "smallType": 0,
+   "smallSample": [],
+   "smallTaps": 0,
+   "tapSample": [],
+   "h1": 1
+  },
+  "07-impact-numbers.html@desktop": {
+   "overflow": 0,
+   "smallType": 0,
+   "smallSample": [],
+   "smallTaps": 0,
+   "tapSample": [],
+   "h1": 1
+  },
+  "08-comparison.html@mobile": {
+   "overflow": 0,
+   "smallType": 0,
+   "smallSample": [],
+   "smallTaps": 0,
+   "tapSample": [],
+   "h1": 1
+  },
+  "08-comparison.html@tablet": {
+   "overflow": 0,
+   "smallType": 0,
+   "smallSample": [],
+   "smallTaps": 0,
+   "tapSample": [],
+   "h1": 1
+  },
+  "08-comparison.html@desktop": {
+   "overflow": 0,
+   "smallType": 0,
+   "smallSample": [],
+   "smallTaps": 0,
+   "tapSample": [],
+   "h1": 1
+  },
+  "09-integration-orbit.html@mobile": {
+   "overflow": 0,
+   "smallType": 0,
+   "smallSample": [],
+   "smallTaps": 0,
+   "tapSample": [],
+   "h1": 1
+  },
+  "09-integration-orbit.html@tablet": {
+   "overflow": 0,
+   "smallType": 0,
+   "smallSample": [],
+   "smallTaps": 0,
+   "tapSample": [],
+   "h1": 1
+  },
+  "09-integration-orbit.html@desktop": {
+   "overflow": 0,
+   "smallType": 0,
+   "smallSample": [],
+   "smallTaps": 0,
+   "tapSample": [],
+   "h1": 1
+  },
+  "10-industry-switch.html@mobile": {
+   "overflow": 0,
+   "smallType": 0,
+   "smallSample": [],
+   "smallTaps": 0,
+   "tapSample": [],
+   "h1": 1
+  },
+  "10-industry-switch.html@tablet": {
+   "overflow": 0,
+   "smallType": 0,
+   "smallSample": [],
+   "smallTaps": 0,
+   "tapSample": [],
+   "h1": 1
+  },
+  "10-industry-switch.html@desktop": {
+   "overflow": 0,
+   "smallType": 0,
+   "smallSample": [],
+   "smallTaps": 0,
+   "tapSample": [],
+   "h1": 1
+  },
+  "index.html@mobile": {
+   "overflow": 0,
+   "smallType": 0,
+   "smallSample": [],
+   "smallTaps": 0,
+   "tapSample": [],
+   "h1": 1
+  },
+  "index.html@tablet": {
+   "overflow": 0,
+   "smallType": 0,
+   "smallSample": [],
+   "smallTaps": 0,
+   "tapSample": [],
+   "h1": 1
+  },
+  "index.html@desktop": {
+   "overflow": 0,
+   "smallType": 0,
+   "smallSample": [],
+   "smallTaps": 0,
+   "tapSample": [],
+   "h1": 1
+  }
+ },
+ "interactions": {
+  "01 mobile menu opens": true,
+  "04 carousel advances": true,
+  "05 tab switches pane": true,
+  "06 annual toggle reprices": true,
+  "07 counters animate to value": true,
+  "08 sticky CTA reveals on scroll": true,
+  "10 industry tabs switch": true
+ }
+}

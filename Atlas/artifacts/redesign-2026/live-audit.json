@@ -1,0 +1,74 @@
+{
+ "modisoft.html@mobile": {
+  "overflow": 0,
+  "smallType": 0,
+  "smallSamples": [],
+  "smallTaps": 7,
+  "docWidth": 375,
+  "viewport": 375
+ },
+ "modisoft-store.html@mobile": {
+  "overflow": 184,
+  "smallType": 0,
+  "smallSamples": [],
+  "smallTaps": 1,
+  "docWidth": 559,
+  "viewport": 375
+ },
+ "stores.html@mobile": {
+  "overflow": 0,
+  "smallType": 0,
+  "smallSamples": [],
+  "smallTaps": 1,
+  "docWidth": 375,
+  "viewport": 375
+ },
+ "modisoft.html@tablet": {
+  "overflow": 0,
+  "smallType": 0,
+  "smallSamples": [],
+  "smallTaps": 9,
+  "docWidth": 819,
+  "viewport": 819
+ },
+ "modisoft-store.html@tablet": {
+  "overflow": 0,
+  "smallType": 0,
+  "smallSamples": [],
+  "smallTaps": 3,
+  "docWidth": 819,
+  "viewport": 819
+ },
+ "stores.html@tablet": {
+  "overflow": 0,
+  "smallType": 0,
+  "smallSamples": [],
+  "smallTaps": 3,
+  "docWidth": 819,
+  "viewport": 819
+ },
+ "modisoft.html@desktop": {
+  "overflow": 0,
+  "smallType": 0,
+  "smallSamples": [],
+  "smallTaps": 9,
+  "docWidth": 1425,
+  "viewport": 1425
+ },
+ "modisoft-store.html@desktop": {
+  "overflow": 0,
+  "smallType": 0,
+  "smallSamples": [],
+  "smallTaps": 3,
+  "docWidth": 1425,
+  "viewport": 1425
+ },
+ "stores.html@desktop": {
+  "overflow": 0,
+  "smallType": 0,
+  "smallSamples": [],
+  "smallTaps": 3,
+  "docWidth": 1425,
+  "viewport": 1425
+ }
+}
