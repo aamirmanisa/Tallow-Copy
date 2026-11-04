@@ -1,0 +1,126 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Admin — Atlas</title><meta name="description" content="Administration for the Atlas counter register.">
+<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+<link rel="stylesheet" href="/static/fonts.css">
+<link rel="stylesheet" href="/static/auth-surface.css"></head>
+<body>
+<!-- A11Y 2026-11-01 (F1): first focusable element; targets the <main id="main"> landmark. -->
+<a class="skip" href="#main">Skip to content</a>
+<main class="shell" id="main" tabindex="-1">
+<!-- A11Y 2026-11-01 (F4): the rail is only the tab GROUP. The tablist role belongs on the
+     element that directly contains the tabs, so it sits on .rail-tabs rather than on the
+     <aside> (which keeps its complementary landmark + label). Each tab owns aria-controls
+     pointing at its panel, aria-selected, and a roving tabindex: the selected tab is the
+     only one in the Tab order, ArrowLeft/Right/Home/End move and activate. -->
+<aside class="rail" aria-label="Admin sections">
+  <div class="mark">Atlas<br>Admin</div>
+  <div class="rail-tabs" role="tablist" aria-label="Admin sections" aria-orientation="vertical">
+    <button role="tab" id="tab-overview" aria-controls="p-overview" aria-selected="true" tabindex="0" data-tab="overview">Overview</button>
+    <button role="tab" id="tab-users" aria-controls="p-users" aria-selected="false" tabindex="-1" data-tab="users">Users</button>
+    <button role="tab" id="tab-invites" aria-controls="p-invites" aria-selected="false" tabindex="-1" data-tab="invites">Invitations</button>
+    <button role="tab" id="tab-analytics" aria-controls="p-analytics" aria-selected="false" tabindex="-1" data-tab="analytics">Analytics</button>
+    <button role="tab" id="tab-health" aria-controls="p-health" aria-selected="false" tabindex="-1" data-tab="health">System health</button>
+    <button role="tab" id="tab-support" aria-controls="p-support" aria-selected="false" tabindex="-1" data-tab="support">Support</button>
+  </div>
+</aside>
+<div>
+  <h1>Administration</h1>
+  <p class="lede">Signed in as __EMAIL__ · __ROLE__. Everything below is live: every figure is read from the
+  running service at the moment you open the tab.</p>
+
+  <section role="tabpanel" id="p-overview" aria-labelledby="tab-overview" tabindex="0">
+    <div class="block"><h2>Right now</h2>
+      <div class="nums" id="kpis"></div>
+      <p id="stats" class="lede flush"></p></div>
+  </section>
+
+  <section role="tabpanel" id="p-users" aria-labelledby="tab-users" tabindex="0" hidden>
+    <div class="block"><h2>Create user</h2>
+      <!-- A11Y 2026-11-01 (F2): four controls had no accessible name - placeholders are not
+           labels. Each field is now associated with a visible <label>, styled by the same
+           label>span rule every other auth form already uses, so the design does not move.
+           F5: the form is now method="post" - it carried no method and so defaulted to GET,
+           which would have put the temporary password in the URL if JS ever failed. -->
+      <form id="create" class="form-grid" method="post" action="/admin/users/create">
+        <label for="c-email"><span>Email</span><input id="c-email" name="email" type="email" placeholder="email" autocomplete="off" required></label>
+        <label for="c-name"><span>Name</span><input id="c-name" name="name" type="text" placeholder="name" autocomplete="off" required></label>
+        <label for="c-password"><span>Temporary password</span><input id="c-password" name="password" type="password" placeholder="temporary password (12+)" autocomplete="new-password" required minlength="12"></label>
+        <label for="c-role"><span>Role</span><select id="c-role" name="role"><option value="viewer">viewer</option><option value="admin">admin</option></select></label>
+        <button type="submit">Create user</button></form></div>
+    <div class="block"><h2>Accounts</h2>
+      <!-- caption + th scope are emitted by admin.js, which owns #users' rows. -->
+      <table id="users"></table></div>
+  </section>
+
+  <section role="tabpanel" id="p-invites" aria-labelledby="tab-invites" tabindex="0" hidden>
+    <div class="block"><h2>Invitations</h2>
+      <p><button id="gen" type="button">Generate invite code</button></p>
+      <p class="msg ok" id="out" aria-live="polite"></p>
+      <table id="invites"></table></div>
+  </section>
+
+  <section role="tabpanel" id="p-analytics" aria-labelledby="tab-analytics" tabindex="0" hidden>
+    <div class="block"><h2>Traffic · last 24 hours</h2><div class="nums" id="akpis"></div>
+      <table id="paths"></table></div>
+    <div class="block"><h2>Recent requests</h2><table id="recent"></table></div>
+    <!-- A11Y 2026-11-01 (F7): #err used to sit between the tab panels at this point, so the
+         live region was a sibling of the panels rather than part of any of them. Moved inside
+         the last panel is wrong (it reports on all of them), so it stays outside the tablist
+         panels but AFTER them, which is also where it already was - unchanged. -->
+  </section>
+
+  <section role="tabpanel" id="p-health" aria-labelledby="tab-health" tabindex="0" hidden>
+    <div class="block"><h2>Services &amp; storage</h2><table id="health"></table></div>
+  </section>
+
+  <section role="tabpanel" id="p-support" aria-labelledby="tab-support" tabindex="0" hidden>
+    <div class="block"><h2>Support queue</h2>
+      <div class="nums" id="tk-counts"></div>
+      <p class="lede flush" id="tk-note" aria-live="polite"></p>
+      <p class="tk-filters">
+        <label for="tk-status"><span>Show</span>
+          <select id="tk-status">
+            <option value="">All tickets</option>
+            <option value="open">Open</option>
+            <option value="pending">Pending</option>
+            <option value="resolved">Resolved</option>
+            <option value="closed">Closed</option>
+          </select></label>
+        <label for="tk-mine"><span>Only mine</span>
+          <input type="checkbox" id="tk-mine"></label>
+      </p>
+      <table id="tickets"></table></div>
+
+    <div class="block"><h2>Ticket</h2>
+      <p class="lede flush" id="tk-empty">Choose a ticket above to see its conversation.</p>
+      <div id="tk-detail" hidden>
+        <p id="tk-head"></p>
+        <div class="form-grid">
+          <label for="tk-assign"><span>Assigned to</span>
+            <select id="tk-assign"></select></label>
+          <label for="tk-pri"><span>Priority</span>
+            <select id="tk-pri">
+              <option value="low">low</option><option value="normal">normal</option>
+              <option value="high">high</option><option value="urgent">urgent</option>
+            </select></label>
+        </div>
+        <p class="tk-actions">
+          <button type="button" class="small" id="tk-claim">Claim</button>
+          <button type="button" class="small" id="tk-open">Reopen</button>
+          <button type="button" class="small" id="tk-pend">Pending</button>
+          <button type="button" class="small" id="tk-resolve">Resolve</button>
+          <button type="button" class="small" id="tk-close">Close</button>
+        </p>
+        <label for="tk-reply"><span>Reply or note</span>
+          <textarea id="tk-reply" rows="4" maxlength="3000"></textarea></label>
+        <p><button type="button" id="tk-send">Add reply</button></p>
+        <table id="tk-thread"></table>
+        <h2>Knowledge base</h2>
+        <p class="lede flush" id="tk-kb-note">Nothing matched this ticket yet.</p>
+        <table id="tk-kb"></table></div></div>
+  </section>
+
+  <p class="msg" id="err" aria-live="polite"></p>
+  <p class="switch"><a href="/">Dashboard</a> · <a href="/account">Security</a> · <a href="/auth/logout" id="lo">Sign out</a></p>
+</div>
+</main><script src="/static/admin.js" defer></script></body></html>

@@ -1,0 +1,433 @@
+/* ============================================================================
+   Atlas auth surfaces — visual layer  v1 · 2026-11-01
+   Login · Register · Admin · Security(/account) · Profile(/u/<id>)
+
+   This file is a DROP-IN: it replaces the visual role of auth.css, header.css,
+   admin2.css and profile.css on these pages. No markup contract changes — every
+   element id, name and data-* hook the shipping JS reads is untouched
+   (#start #secret #link #code #confirm #codes #msg, #step1-3, #create, #gen,
+   #out, #err, #lo, .rail button[data-tab], nav.tabs, .msg, form[data-mode]).
+
+   Palette: the locked Atlas tokens; --muted #6E6151 / --clay #AC4126 are the
+   AA values shipped sitewide 2026-11-01. Every pair used is measured in
+   docs/auth-visual-layer-contrast-2026-11-01.md.
+   ========================================================================== */
+
+:root{
+  --paper:#F2EBE1; --paper-2:#E9DFD0; --card:#FBF7F1;
+  --night:#171310; --night-2:#221B15;
+  --ink:#171310; --ink-soft:#4C4139; --muted:#6E6151;
+  --on-night:#F6F0E6; --on-night-m:#A99883;
+  --clay:#AC4126; --clay-soft:#E9A88F; --sage:#2E5E4E;
+  --lime:#D9F45C; --gold:#D9A441;
+  --line:rgba(23,19,16,.12); --line-2:rgba(23,19,16,.07);
+  --line-n:rgba(246,240,230,.13);
+  --font-display:'Fraunces','Fraunces Fallback',Georgia,serif;
+  --font-ui:'Bricolage Grotesque','Bricolage Grotesque Fallback','Segoe UI',sans-serif;
+  --font-mono:'DM Mono','DM Mono Fallback','Courier New',monospace;
+  --r-s:12px; --r-m:20px; --r-l:28px; --r-pill:999px;
+  --gap:18px; --ease:cubic-bezier(.22,.68,.16,1);
+  --shadow:0 18px 44px -22px rgba(60,40,20,.30);
+
+  /* legacy aliases kept so any stale --c-* reference still paints the palette */
+  --c-bg:var(--paper); --c-ink:var(--ink); --c-ink-2:var(--ink-soft); --c-muted:var(--muted);
+  --c-line:var(--line); --c-glass:var(--card); --c-accent:var(--clay); --c-accent-2:var(--sage);
+  --c-danger:var(--clay);
+  --f-sans:var(--font-ui); --f-mono:var(--font-mono);
+  --r-sm:var(--r-s); --r-md:var(--r-m); --r-lg:var(--r-m);
+}
+
+*,*::before,*::after{box-sizing:border-box}
+html{height:100%}
+body{
+  margin:0; min-height:100%; background:var(--paper); color:var(--ink);
+  font:14px/1.55 var(--font-ui); -webkit-font-smoothing:antialiased;
+  -webkit-text-size-adjust:100%;
+}
+a{color:inherit}
+:focus-visible{outline:2px solid var(--clay); outline-offset:2px; border-radius:2px}
+[hidden]{display:none!important}
+code{font:400 12.5px/1.6 var(--font-mono)}
+pre{margin:0}
+h1,h2{font-family:var(--font-display)}
+
+/* ── buttons: .atlas-btn is the only button class this sheet owns ───────────
+   Named .atlas-btn deliberately: a bare .btn collided with the shell's own
+   .btn in an earlier pass and the primary control rendered paper-on-paper. */
+.atlas-btn,button:not([class]){
+  display:inline-flex; align-items:center; justify-content:center; gap:8px;
+  min-height:44px; padding:0 22px; cursor:pointer; text-decoration:none;
+  font:500 13.5px/1 var(--font-ui); color:var(--on-night); background:var(--night);
+  border:1px solid var(--night); border-radius:var(--r-pill);
+  transition:background .2s var(--ease), color .2s var(--ease), border-color .2s var(--ease);
+}
+.atlas-btn:hover,button:not([class]):hover{background:var(--clay); border-color:var(--clay)}
+.atlas-btn.block{width:100%}
+.atlas-btn[disabled]{opacity:.55; cursor:default}
+.atlas-btn.small{min-height:36px; padding:0 14px; font-size:12px}
+button[class~="small"]{min-height:36px; padding:0 12px; font-size:12px}
+.atlas-btn.quiet,button.quiet{background:transparent; color:var(--ink); border-color:var(--line)}
+.atlas-btn.quiet:hover,button.quiet:hover{background:var(--paper-2); color:var(--ink); border-color:var(--ink)}
+
+/* ── inline prose links: real padding so the pointer target clears 44px ──── */
+.tlink,.switch a,.crumb a{color:var(--ink-soft); text-decoration:none;
+  border-bottom:1px solid var(--line); display:inline-flex; align-items:center; min-height:44px; padding:0 1px;
+  transition:color .2s var(--ease), border-color .2s var(--ease)}
+.tlink:hover,.switch a:hover,.crumb a:hover{color:var(--clay); border-bottom-color:var(--clay)}
+.switch{margin:22px 0 0; display:flex; flex-wrap:wrap; align-items:center; gap:4px;
+  font-size:12.5px; color:var(--muted)}
+
+/* ── eyebrow / display / lede ───────────────────────────────────────────── */
+.eyebrow{margin:0 0 14px; display:flex; align-items:center; gap:9px;
+  font:400 10px/1 var(--font-mono); letter-spacing:.2em; text-transform:uppercase; color:var(--clay)}
+.eyebrow::before{content:""; width:6px; height:6px; border-radius:50%; background:var(--clay); flex:none}
+.display{margin:0 0 12px; font:600 clamp(32px,3.4vw,44px)/1.02 var(--font-display); letter-spacing:-.035em}
+.display em{font-style:normal; color:var(--clay)}
+.sub{margin:0 0 22px; max-width:52ch; font-size:12.5px; line-height:1.6; color:var(--muted)}
+
+/* ── fields ─────────────────────────────────────────────────────────────── */
+label{display:block; margin:0 0 16px}
+label > span:not([class]){
+  display:flex; justify-content:space-between; align-items:baseline; gap:10px;
+  margin:0 0 7px; font:400 9.5px/1 var(--font-mono); letter-spacing:.18em;
+  text-transform:uppercase; color:var(--ink-soft);
+}
+input[type=text],input[type=email],input[type=password],input:not([type]),input[inputmode],select{
+  width:100%; min-height:46px; padding:12px 15px;
+  background:var(--card); color:var(--ink); border:1px solid var(--line);
+  border-radius:var(--r-s); font:400 14px/1.4 var(--font-ui);
+  transition:border-color .18s var(--ease), box-shadow .18s var(--ease);
+}
+select{cursor:pointer}
+input::placeholder{color:var(--muted)}
+input:focus,select:focus{border-color:var(--ink); box-shadow:var(--shadow)}
+.msg{margin:14px 0 0; min-height:20px; font-size:12px; color:var(--clay)}
+.msg.ok{color:var(--sage)}
+
+/* ============================================================================
+   AUTH SPLIT — login.html / register.html
+   Explicit two-child structure: .split-panel (night, full height) and
+   .split-form (paper, centred). No auto-placement, no nth-child guessing.
+   ========================================================================== */
+main.card.split{
+  display:grid; grid-template-columns:minmax(320px,40%) 1fr;
+  min-height:100vh; max-width:none; margin:0; padding:0;
+  background:var(--paper); border:0; border-radius:0; box-shadow:none;
+}
+.split-panel{
+  position:relative; display:flex; align-items:flex-end;
+  padding:0 0 26px 34px; overflow:hidden; min-height:100%;
+  background:var(--night);
+}
+.split-panel .wm{
+  font:600 clamp(64px,9vw,132px)/1 var(--font-display); letter-spacing:-.05em;
+  color:rgba(246,240,230,.12); -webkit-text-stroke:1px rgba(246,240,230,.22);
+  user-select:none;
+}
+.split-panel::after{
+  content:""; position:absolute; inset:auto 0 0 0; height:1px; background:var(--line-n);
+}
+.split-form{
+  display:flex; flex-direction:column; justify-content:center;
+  padding:48px 40px; min-width:0;
+}
+.split-form > *{width:100%; max-width:400px; margin-left:auto; margin-right:auto}
+.split-form h1{font:600 clamp(30px,3vw,42px)/1.04 var(--font-display);
+  letter-spacing:-.035em; margin:0 0 8px}
+.split-form .eyebrow{margin:0 0 14px}
+.split-form .sub{margin:0 0 26px}
+.split-form form > button:not([class]){width:100%; margin-top:4px}
+.split-form .switch{margin:20px auto 0; justify-content:center}
+
+@media (max-width:860px){
+  main.card.split{grid-template-columns:1fr; grid-template-rows:auto 1fr}
+  .split-panel{min-height:150px; align-items:flex-end; padding:0 0 14px 22px}
+  .split-panel .wm{font-size:84px}
+  .split-form{padding:26px 22px 44px; justify-content:flex-start}
+}
+
+/* ============================================================================
+   ADMIN WORK SURFACE — admin.html   (main.shell)
+   ========================================================================== */
+main.shell{
+  display:grid; grid-template-columns:238px 1fr; min-height:100vh;
+  max-width:none; margin:0; padding:0; background:var(--paper);
+}
+/* the rail is <aside class="rail"> followed by an unclassed <div> wrapper */
+.rail{
+  position:sticky; top:0; align-self:start; height:100vh; overflow-y:auto;
+  display:flex; flex-direction:column; gap:3px; padding:24px 14px;
+  background:var(--night); color:var(--on-night);
+}
+.rail .mark{
+  margin:0 0 20px; padding:0 10px;
+  font:400 9px/1.4 var(--font-mono); letter-spacing:.2em; text-transform:uppercase;
+  color:var(--on-night-m);
+}
+.rail .mark::first-line{font:600 15px/1.2 var(--font-display); letter-spacing:-.01em; color:var(--on-night)}
+.rail button{
+  display:flex; align-items:center; width:100%; min-height:44px; padding:0 12px;
+  background:none; border:0; border-radius:var(--r-s); cursor:pointer; text-align:left;
+  font:500 13px/1 var(--font-ui); color:var(--on-night-m);
+  transition:background .18s var(--ease), color .18s var(--ease);
+}
+.rail button:hover{background:rgba(246,240,230,.07); color:var(--on-night)}
+.rail button[aria-selected="true"]{background:var(--lime); color:var(--night); font-weight:600}
+.rail button:focus-visible{outline:2px solid var(--lime); outline-offset:2px}
+
+main.shell > div{padding:30px 34px 40px; min-width:0}
+main.shell h1{
+  margin:0 0 8px; font:600 clamp(26px,2.4vw,34px)/1.05 var(--font-display); letter-spacing:-.03em;
+  padding:0 0 18px; border-bottom:1px solid var(--line);
+}
+main.shell .lede{margin:0 0 22px; max-width:70ch; font-size:12.5px; line-height:1.6; color:var(--muted)}
+main.shell .lede.flush{margin:14px 0 0; font:400 11px/1.5 var(--font-mono); letter-spacing:.03em}
+
+.block,.pf-sec{
+  background:var(--card); border:1px solid var(--line); border-radius:var(--r-m);
+  padding:22px 22px 18px; margin:0 0 var(--gap); min-width:0;
+}
+.block > h2,.pf-sec > h2{
+  margin:0 0 16px; display:flex; align-items:center; gap:9px;
+  font:400 9.5px/1 var(--font-mono); letter-spacing:.2em; text-transform:uppercase; color:var(--clay);
+}
+.block > h2::before,.pf-sec > h2::before{
+  content:""; width:5px; height:5px; border-radius:50%; background:var(--clay); flex:none;
+}
+.block p,main.shell p{margin:0 0 10px}
+.block p:last-child{margin-bottom:0}
+
+/* KPI tiles */
+.nums{display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:1px; grid-auto-flow:dense;
+  background:var(--line); border:1px solid var(--line); border-radius:var(--r-s); overflow:hidden}
+.nums .num{background:var(--card); padding:14px}
+.nums b{display:block; font:600 26px/1 var(--font-display); letter-spacing:-.03em; font-variant-numeric:tabular-nums}
+.nums span{display:block; margin-top:7px; font:400 9px/1.2 var(--font-mono); letter-spacing:.16em;
+  text-transform:uppercase; color:var(--muted)}
+
+/* tables — every admin table is built by admin.js with <th> in <tr> */
+table{width:100%; border-collapse:collapse; font-size:13px}
+th{
+  padding:0 12px 9px; text-align:left; white-space:nowrap;
+  font:400 9px/1 var(--font-mono); letter-spacing:.18em; text-transform:uppercase; color:var(--muted);
+  border-bottom:1px solid var(--line);
+}
+td{padding:11px 12px; border-bottom:1px solid var(--line-2); vertical-align:middle}
+tr:last-child td{border-bottom:0}
+tbody tr:hover td{background:rgba(233,223,208,.4)}
+td code{display:inline-block; max-width:38ch; overflow:hidden; text-overflow:ellipsis;
+  white-space:nowrap; vertical-align:bottom; color:var(--ink-soft)}
+.badge{display:inline-flex; align-items:center; gap:5px; padding:4px 9px; border-radius:var(--r-pill);
+  font:400 9.5px/1 var(--font-mono); letter-spacing:.12em; text-transform:uppercase;
+  background:var(--paper-2); color:var(--ink-soft)}
+.badge::before{content:""; width:5px; height:5px; border-radius:50%; background:currentColor; flex:none}
+.ok{color:var(--sage)} .bad{color:var(--clay)}
+.badge.ok{background:rgba(46,94,78,.10); color:var(--sage)}
+.badge.bad{background:rgba(172,65,38,.10); color:var(--clay)}
+.bar{height:4px; margin-top:6px; border-radius:var(--r-pill); background:var(--clay); min-width:2px}
+
+/* create-user grid: admin.js expects form#create with named fields */
+.form-grid{display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:12px; align-items:end}
+.form-grid input,.form-grid select,.form-grid button{margin:0; width:100%}
+
+@media (max-width:860px){
+  main.shell{grid-template-columns:1fr}
+  .rail{position:sticky; top:0; z-index:50; height:auto; flex-direction:row; align-items:center;
+    gap:6px; overflow-x:auto; padding:10px 12px}
+  .rail .mark{display:none}
+  .rail button{min-height:44px; padding:0 13px; white-space:nowrap; border-radius:var(--r-pill); width:auto; flex:none}
+  main.shell > div{padding:20px 16px 40px}
+  .block,.pf-sec{overflow-x:auto}
+  .nums{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+
+/* ============================================================================
+   SECURITY / ACCOUNT and PROFILE — account.html, profile.html
+   ========================================================================== */
+main.card.wide{
+  display:block; max-width:860px; margin:0 auto; padding:34px 22px 60px;
+  background:none; border:0; box-shadow:none;
+}
+main.card.wide h1{font:600 clamp(26px,2.6vw,34px)/1.06 var(--font-display);
+  letter-spacing:-.03em; margin:0 0 8px}
+.crumb{display:inline-flex; align-items:center; min-height:44px; margin:0 0 6px;
+  font:400 9.5px/1 var(--font-mono); letter-spacing:.18em; text-transform:uppercase; color:var(--muted)}
+.crumb a{display:inline-flex; align-items:center; min-height:44px}
+
+.pf-head{display:flex; align-items:center; gap:18px; margin:0 0 24px}
+.pf-avatar{width:66px; height:66px; border-radius:var(--r-pill); flex:none;
+  background:var(--night); color:var(--lime); display:grid; place-items:center;
+  font:600 22px/1 var(--font-display); letter-spacing:.02em; box-shadow:4px 4px 0 var(--clay)}
+.pf-head h1{margin:0}
+.pf-facts{display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:1px;
+  margin:0 0 var(--gap); background:var(--line); border:1px solid var(--line);
+  border-radius:var(--r-s); overflow:hidden}
+.pf-facts > div{background:var(--card); padding:14px}
+.pf-facts dt{margin:0 0 6px; font:400 9px/1 var(--font-mono); letter-spacing:.18em;
+  text-transform:uppercase; color:var(--muted)}
+.pf-facts dd{margin:0; font:500 14px/1.3 var(--font-ui); color:var(--ink)}
+
+/* 2FA: the shipping account.js drives #step1/#step2/#step3 and #secret/#codes */
+.pf-tfa,#step1,#step2,#step3{min-width:0}
+#step2,#step3{margin:0 0 var(--gap)}
+#secret,#codes{display:block; padding:12px 14px; margin:0 0 12px; border-radius:var(--r-s);
+  background:var(--night); color:var(--lime); font:400 13px/1.7 var(--font-mono);
+  letter-spacing:.1em; overflow-wrap:anywhere}
+#link{font-size:11px; color:var(--muted); overflow-wrap:anywhere}
+.pf-tfa .badge{margin-left:8px}
+.empty{padding:18px 14px; border:1px dashed var(--line); border-radius:var(--r-s);
+  font-size:12.5px; color:var(--muted); text-align:center}
+
+@media (max-width:560px){
+  /* the activity log shredded its dates at 390px — stack label/value rows */
+  main.card.wide table thead{display:none}
+  main.card.wide table tr{display:grid; gap:4px; padding:12px 0; border-bottom:1px solid var(--line-2)}
+  main.card.wide table td{display:flex; justify-content:space-between; gap:14px; padding:0; border:0}
+  main.card.wide table td:first-child{white-space:nowrap}
+}
+
+/* A11Y/DEDUPE 2026-11-01 (F8): the legacy global-bar / account-popover rules that
+   lived here (#atlas-hdr, #atlas-avatar, #atlas-pop — built by header.js, which is no
+   longer injected or served) were removed. Nothing in any served page emits those ids. */
+
+@media (prefers-reduced-motion:reduce){
+  *{animation-duration:.01ms!important; transition-duration:.01ms!important}
+}
+
+/* ============================================================================
+   PANEL — bordered content block used by account.html and the admin work
+   surface. It existed in the markup from the first pass but was never styled,
+   so the 2FA block rendered as loose text on the paper (measured on production
+   2026-11-01). Tokens only: card surface, hairline border, locked radius.
+   ========================================================================== */
+.panel{
+  background:var(--card); border:1px solid var(--line); border-radius:var(--r-l);
+  padding:22px 22px 24px; margin:0 0 22px; overflow-x:auto;
+}
+.panel:last-of-type{margin-bottom:0}
+.panel-head{display:flex; align-items:flex-start; justify-content:space-between;
+  gap:14px; flex-wrap:wrap; margin-bottom:16px}
+.panel-title{font:600 20px/1.15 var(--font-display); letter-spacing:-.02em; margin:0}
+.panel .eyebrow{margin:0 0 6px}
+.panel .eyebrow::after{content:none}
+.panel .sub{margin:0 0 14px}
+.panel .sub:last-child{margin-bottom:0}
+.panel .code-block{
+  display:block; background:var(--paper-2); border:1px solid var(--line);
+  border-radius:var(--r-s); padding:12px 14px; margin:0 0 14px;
+  font-family:var(--font-mono); font-size:12.5px; line-height:1.6;
+  color:var(--ink); word-break:break-all; white-space:pre-wrap;
+}
+.panel .msg{margin:12px 0 0; min-height:1em}
+
+@media (max-width:560px){
+  .panel{padding:18px 16px 20px}
+  .panel-title{font-size:18px}
+}
+
+
+/* The profile page uses the legacy wide card; on a phone its tables and the
+   2FA secret block pushed the document 130px past the viewport (measured
+   2026-11-01 at 390px). Contain the overflow to the blocks that own it. */
+.pf-sec, table.tw, .pf-facts{min-width:0; max-width:100%}
+table.tw{display:block; overflow-x:auto}
+#secret, #codes, #link, code, pre{overflow-wrap:anywhere; word-break:break-word; max-width:100%}
+@media (max-width:560px){
+  main.card.wide{max-width:100%; overflow-x:hidden}
+  .pf-head{gap:14px}
+  .pf-avatar{width:54px; height:54px; font-size:18px}
+  .pf-facts{grid-template-columns:1fr}
+}
+
+/* ============================================================================
+   RESPONSIVE PASS 2 — issues found by looking at the rendered page, not by the
+   numeric sweep (all sizes already reported 0 overflow / 0 contrast fails):
+     1. At 320px the admin tab rail is a horizontal scroller whose last tab is
+        clipped ("Analyti") with no affordance. Wrapping it keeps every tab
+        reachable and touch-sized.
+     2. The KPI strip is auto-fit minmax(130px,1fr), so 6 tiles across a wide
+        card leave one dead cell at some widths (visible at 1024-1440).
+        Dense auto-fit fills the row instead of leaving a gap.
+   ========================================================================== */
+@media (max-width:520px){
+  .rail{flex-wrap:wrap; overflow-x:visible; row-gap:6px}
+  .rail button{flex:0 1 auto}
+}
+.nums{grid-auto-flow:dense}
+/* 6 KPIs: auto-fit lands on 5 columns at mid widths and orphans the 6th, leaving a
+   dead cell (measured at 1024px and 1440px). Force 3 or 6 - both divide 6 evenly. */
+.nums > .num{min-width:0}
+@media (min-width:721px){.nums{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (min-width:1500px){.nums{grid-template-columns:repeat(6,minmax(0,1fr))}}
+@media (min-width:900px) and (max-width:1300px){
+  main.shell{grid-template-columns:200px 1fr}
+  .rail{padding:20px 10px}
+  .rail button{padding:0 10px}
+}
+
+/* ============================================================================
+   A11Y 2026-11-01 (F1 / F7)
+   ========================================================================== */
+/* Skip link: first focusable element in <body>, target <main id="main">. Fully clipped
+   and position:absolute at rest so it occupies no space in either the split-auth grid
+   (body{display:grid;place-items:center}) or the admin shell grid, and therefore cannot
+   shift the layout. Becomes a real pill on :focus. Tokens only. */
+.skip{
+  position:absolute; top:0; left:0; z-index:200;
+  display:inline-flex; align-items:center; min-height:44px; padding:0 20px;
+  width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0); clip-path:inset(50%);
+  white-space:nowrap;
+  font:500 13px/1 var(--font-ui); letter-spacing:.04em;
+  color:var(--night); background:var(--lime); text-decoration:none;
+  border-radius:0 0 var(--r-s) 0;
+}
+.skip:focus, .skip:focus-visible{
+  width:auto; height:auto; overflow:visible; clip:auto; clip-path:none;
+  outline:2px solid var(--clay); outline-offset:2px;
+}
+main:focus, main:focus-visible{outline:none}
+
+/* Visually-hidden, layout-neutral. Used for table captions on /admin, /u/<id> and
+   /account, where the design has no caption styling: the caption must reach the
+   accessibility tree without appearing on screen. Deliberately does NOT use
+   !important on display, unlike the neighbouring .vh helper in the frontend shell,
+   because a display override would drop the caption out of the table's own box. */
+.vh{
+  position:absolute; width:1px; height:1px; padding:0; margin:-1px;
+  overflow:hidden; clip:rect(0,0,0,0); clip-path:inset(50%);
+  white-space:nowrap; border:0;
+}
+
+/* --- 2FA toggle (owner-approved auth-surface change, 2026-11-01) ------------ */
+.tfa-row { margin: 4px 0 14px; }
+.tfa-switch { display: inline-flex; align-items: center; gap: 12px; cursor: pointer;
+  min-height: 44px; }
+.tfa-switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.tfa-track { position: relative; flex: 0 0 auto; width: 52px; height: 30px;
+  border-radius: 999px; background: var(--atlas-paper-2, #E9DFD0);
+  border: 1px solid var(--atlas-muted, #6E6151); transition: background .16s ease; }
+.tfa-thumb { position: absolute; top: 3px; left: 3px; width: 22px; height: 22px;
+  border-radius: 999px; background: var(--atlas-ink, #171310);
+  transition: transform .16s ease, background .16s ease; }
+.tfa-switch input:checked + .tfa-track { background: var(--atlas-sage, #2E5E4E);
+  border-color: var(--atlas-sage, #2E5E4E); }
+.tfa-switch input:checked + .tfa-track .tfa-thumb { transform: translateX(22px);
+  background: var(--atlas-on-night, #F6F0E6); }
+.tfa-switch input:focus-visible + .tfa-track { outline: 2px solid var(--atlas-gold, #D9A441);
+  outline-offset: 2px; }
+.tfa-label { font-size: 14px; }
+.atlas-btn.danger { border-color: var(--atlas-clay, #AC4126); color: var(--atlas-clay, #AC4126); }
+
+
+/* the label wraps the input, so a click on the track must reach the input */
+.tfa-track, .tfa-thumb, .tfa-label { pointer-events: none; }
+.tfa-switch input { pointer-events: auto; }
+
+/* ── Support panel layout (2026-11-04) ───────────────────────────────────────
+   Two rows the panel structure needs; every other element borrows the existing
+   .nums / .form-grid / .block / .small rules. Appended — nothing above changes. */
+.tk-filters{display:flex; flex-wrap:wrap; gap:14px; align-items:end; margin:0 0 16px}
+.tk-filters label{margin:0}
+.tk-filters select{min-width:150px}
+.tk-actions{display:flex; flex-wrap:wrap; gap:8px; margin:12px 0}
+#tk-thread td:last-child{max-width:52ch; word-break:break-word}

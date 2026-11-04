@@ -1,0 +1,19 @@
+
+/* Support chat — /contact only. New selectors; nothing existing is restyled. */
+.chat{margin-top:34px; padding-top:26px; border-top:1px solid var(--line-2)}
+.chat .chat-row{margin:0 0 12px}
+.chat label{display:block; margin:0 0 6px; font-size:13px; color:var(--ink-soft)}
+.chat input,.chat textarea{width:100%; max-width:100%; padding:10px 12px; min-height:44px;
+  border:1px solid var(--line-2); border-radius:var(--r-s); background:var(--card);
+  color:var(--ink); font:inherit}
+.chat textarea{min-height:96px; resize:vertical}
+.chat .chat-tools{margin:10px 0 0}
+.chat .linkish{background:none; border:0; padding:0; color:var(--clay); cursor:pointer;
+  font:inherit; text-decoration:underline}
+#chat-log{margin:0 0 16px; display:grid; gap:10px}
+#chat-log .msg{padding:10px 12px; border-radius:var(--r-s); border:1px solid var(--line)}
+#chat-log .msg.me{background:var(--paper-2)}
+#chat-log .msg.them{background:var(--card)}
+#chat-log .msg b{font-size:12px; letter-spacing:.02em}
+#chat-log .msg .when{margin-left:8px; font:400 11px var(--font-mono); color:var(--muted)}
+#chat-log .msg p{margin:6px 0 0; font-size:14px; line-height:1.5}
