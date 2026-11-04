@@ -446,6 +446,14 @@
     return (deg + 360) % 360;
   }
 
+  /* The caption is the only place the page states whether imagery is present, so
+     every state goes through one function. The server renders a neutral value; this
+     replaces it the moment the API tells us something definite. */
+  function setNote(text) {
+    var el = document.querySelector('.sv-tile .sv-n');
+    if (el && el.textContent !== text) el.textContent = text;
+  }
+
   function boot() {
     var startHeading = 0;
     panorama = new google.maps.StreetViewPanorama(panoEl, {
@@ -476,10 +484,16 @@
     }
 
     ph.classList.add('sv-has-pano');
+    setNote('Live panorama');
     panorama.addListener('status_changed', function () {
       /* ZERO_RESULTS means no published imagery at this point — fall back visibly rather than
-         showing an empty dark box that looks like a failed load. */
-      if (panorama.getStatus() === 'ZERO_RESULTS') ph.classList.remove('sv-has-pano');
+         showing an empty dark box that looks like a failed load. The caption must fall back
+         with it: leaving "Live panorama" above a static placeholder tells the reader the
+         opposite of the truth, which is worse than an empty box because it is confident. */
+      if (panorama.getStatus() === 'ZERO_RESULTS') {
+        ph.classList.remove('sv-has-pano');
+        setNote('No imagery here');
+      }
     });
     /* The tile changes size when it enters full screen; the pano is a separate canvas and does
        not inherit that automatically. */
