@@ -1,0 +1,587 @@
+/* Atlas — Map page styles.
+ *
+ * Only layout for the map surfaces. Every colour, radius, gap and type ramp is
+ * taken from the locked design tokens in :root; nothing new is introduced.
+ *
+ * The height on .map-canvas is load-bearing, not cosmetic: MapLibre sizes its
+ * canvas to the container. With no explicit height the container inherits the
+ * document height (measured 7,491px), which exceeds MAX_TEXTURE_SIZE, so WebGL
+ * cannot allocate a drawing buffer and the map renders as an empty box.
+ */
+
+.map-card {
+  padding: 0;
+  overflow: hidden;
+}
+
+.map-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap, 18px);
+  flex-wrap: wrap;
+  padding: 18px 22px 14px;
+  border-bottom: 1px solid rgba(23, 19, 16, 0.10);
+}
+
+.map-head .eyebrow {
+  margin: 0 0 4px;
+}
+
+.map-count {
+  margin: 0;
+  font-size: 0.86rem;
+  color: var(--muted, #8B7B6A);
+}
+
+.map-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+  font-size: 0.78rem;
+  color: var(--ink-soft, #4C4139);
+}
+
+/* The legend key was removed 2026-11-04 (owner instruction) along with the
+   open/closed split. The map now draws every counter in one colour, so a two-item
+   key would have nothing to describe. Upstream IsStoreClosed was found to be
+   unreliable (81.5% flagged, yet 99% of those carry 2026 revenue), so no state is
+   encoded at all. */
+
+/* ---------------------------------------------------------------------------
+ * Map stage: canvas + detail panel.
+ *
+ * The panel is a sibling of the canvas, not an overlay, so it can never cover
+ * the dots a user is trying to click and can never be clipped by the canvas
+ * box. On wide screens the two sit side by side; at 900px and below the panel
+ * becomes a block under the map, which is the only arrangement that keeps a
+ * phone card fully on screen without covering the map.
+ * ------------------------------------------------------------------------ */
+
+.map-stage {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+}
+
+/* Height is required. 62vh keeps the card inside the viewport; the min/max
+ * clamp stops it collapsing on short screens or ballooning on tall ones. */
+.map-canvas {
+  width: 100%;
+  min-width: 0;
+  height: clamp(320px, 62vh, 720px);
+  background: var(--paper-2, #E9DFD0);
+  border-radius: 0;
+}
+
+/* MapLibre ships its own chrome; keep it quiet and on-token.
+ *
+ * ZOOM CONTROL (2026-11-04). MEASURED before this change, on a 390px phone:
+ *   control 32 x 23.3px, each button 16 x 6px, background rgba(0,0,0,0),
+ *   buttons side-by-side in a strip.
+ * That is unusable on touch, and the cause is precise: maplibre-gl.css is NOT
+ * loaded anywhere on this page (map-init.js bundles the JS only, and no <link>
+ * exists), so every stock rule for these controls is missing - no 29px square
+ * buttons, no padding, no absolute stacking. The few positional rules further
+ * down were hand-written to compensate for exactly this gap, but the button
+ * BOXES were never supplied.
+ *
+ * Fix: supply the button geometry explicitly instead of pulling in the whole
+ * stock stylesheet, which would repaint every control in MapLibre's own colours
+ * and fight the locked design. Targets are 44x44 (the project's touch minimum),
+ * stacked vertically, opaque, and on Atlas tokens. */
+.map-canvas .maplibregl-ctrl-group {
+  border-radius: 12px;
+  box-shadow: 0 2px 10px rgba(23, 19, 16, 0.14);
+  overflow: hidden;
+  background: var(--card, #FBF7F1);
+  /* Stock MapLibre stacks these vertically with its own wrapper; without the
+     stylesheet every rule that made the wrapper visible is absent. */
+  display: flex;
+  flex-direction: column;
+}
+
+.map-canvas .maplibregl-ctrl-group button {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  place-items: center;
+  background: var(--card, #FBF7F1);
+  border: 0;
+  border-radius: 0;
+  color: var(--ink, #171310);
+  cursor: pointer;
+  /* Stock MapLibre draws its + / - glyphs as a CSS background-image sprite.
+     Without maplibre-gl.css there is no sprite, so the glyph is drawn from
+     inline SVG instead - see the two rules below. */
+  background-image: none;
+  font: 600 20px/1 var(--font-ui, -apple-system, sans-serif);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.map-canvas .maplibregl-ctrl-group button + button {
+  border-top: 1px solid var(--line, #E2D7C6);
+}
+
+@media (hover: hover) {
+  .map-canvas .maplibregl-ctrl-group button:hover {
+    background: var(--paper-2, #E9DFD0);
+  }
+}
+
+.map-canvas .maplibregl-ctrl-group button:active {
+  background: var(--paper, #F5EDE4);
+}
+
+.map-canvas .maplibregl-ctrl-group button:focus-visible {
+  outline: 3px solid #33427A;
+  outline-offset: -3px;
+}
+
+/* Glyphs. The stock sprite is unavailable, so each button draws its own mark.
+   aria-label already carries "Zoom in" / "Zoom out" for screen readers. */
+.map-canvas .maplibregl-ctrl-zoom-in::before {
+  content: "";
+  width: 18px;
+  height: 18px;
+  background: currentColor;
+  -webkit-mask: linear-gradient(#000 0 0) center / 100% 2px no-repeat,
+                linear-gradient(#000 0 0) center / 2px 100% no-repeat;
+          mask: linear-gradient(#000 0 0) center / 100% 2px no-repeat,
+                linear-gradient(#000 0 0) center / 2px 100% no-repeat;
+}
+
+.map-canvas .maplibregl-ctrl-zoom-out::before {
+  content: "";
+  width: 18px;
+  height: 18px;
+  background: currentColor;
+  -webkit-mask: linear-gradient(#000 0 0) center / 100% 2px no-repeat;
+          mask: linear-gradient(#000 0 0) center / 100% 2px no-repeat;
+}
+
+.map-canvas .maplibregl-ctrl-attrib {
+  font-family: "DM Mono", ui-monospace, monospace;
+  font-size: 0.66rem;
+  background: rgba(251, 247, 241, 0.88);
+}
+
+/* MapLibre positions this control absolutely against its nearest positioned
+   ancestor. .map-canvas is not positioned, so the control was resolving against
+   .map-stage — and at >=1280px it landed at y 1058..1091 while .map-canvas ends at
+   1028, leaving 15px of the attribution clipped by .map-card's overflow:hidden.
+   Attribution is a licence term, not decoration, so contain it inside the canvas. */
+.map-canvas {
+  position: relative;
+}
+
+/* map.html loads maplibre-gl JS but NOT maplibre-gl.css, so none of the control
+   containers get their stock absolute positioning. They fell into normal flow and
+   .map-canvas scrolled to 621px against a 558px box -- the attribution landed 15px
+   below the card edge and was clipped. These are the few positional rules MapLibre's
+   own stylesheet would have supplied; the visual styling stays on Atlas tokens. */
+.map-canvas .maplibregl-control-container {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.map-canvas .maplibregl-ctrl-top-left,
+.map-canvas .maplibregl-ctrl-top-right,
+.map-canvas .maplibregl-ctrl-bottom-left,
+.map-canvas .maplibregl-ctrl-bottom-right {
+  position: absolute;
+  z-index: 2;
+  pointer-events: none;
+  max-width: calc(100% - 16px);
+}
+.map-canvas .maplibregl-ctrl-top-left  { top: 0; left: 0; }
+.map-canvas .maplibregl-ctrl-top-right { top: 0; right: 0; }
+.map-canvas .maplibregl-ctrl-bottom-left  { bottom: 0; left: 0; }
+.map-canvas .maplibregl-ctrl-bottom-right { bottom: 0; right: 0; }
+.map-canvas .maplibregl-ctrl { pointer-events: auto; }
+.map-canvas .maplibregl-ctrl-attrib-inner {
+  overflow-wrap: anywhere;
+}
+
+/* --- detail panel -------------------------------------------------------- */
+
+.map-card-panel {
+  display: none;
+  flex: 0 0 308px;
+  width: 308px;
+  max-width: 308px;
+  box-sizing: border-box;
+  padding: 20px 20px 18px;
+  background: var(--card, #FBF7F1);
+  border-left: 1px solid rgba(23, 19, 16, 0.10);
+  /* Never let a long counter name push the card past its column. */
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.map-card-panel.is-open {
+  display: block;
+}
+
+.map-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.map-card-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  font-family: "Fraunces", Georgia, serif;
+  font-size: 1.06rem;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  color: var(--ink, #171310);
+  /* A long counter name must wrap inside the card, never overflow it. */
+  overflow-wrap: anywhere;
+}
+
+.map-card-status {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-family: "DM Mono", ui-monospace, monospace;
+  font-size: 0.6rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--sage, #2E5E4E);
+  background: rgba(46, 94, 78, 0.10);
+  white-space: nowrap;
+}
+
+.map-card-status.is-closed {
+  color: var(--ink-soft, #4C4139);
+  background: rgba(139, 123, 106, 0.16);
+}
+
+.map-card-close {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted, #8B7B6A);
+  font-size: 1.1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.map-card-close:hover,
+.map-card-close:focus-visible {
+  background: rgba(23, 19, 16, 0.07);
+  color: var(--ink, #171310);
+}
+
+.map-card-facts {
+  margin: 0 0 16px;
+}
+
+.map-card-facts dt {
+  margin: 0 0 2px;
+  font-family: "DM Mono", ui-monospace, monospace;
+  font-size: 0.6rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted, #8B7B6A);
+}
+
+.map-card-facts dd {
+  margin: 0 0 12px;
+  font-size: 0.84rem;
+  line-height: 1.45;
+  color: var(--ink, #171310);
+  overflow-wrap: anywhere;
+}
+
+.map-card-facts dd:last-child {
+  margin-bottom: 0;
+}
+
+.map-card-phone {
+  color: var(--clay, #C64B2C);
+  text-decoration: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.map-card-phone:hover,
+.map-card-phone:focus-visible {
+  text-decoration: underline;
+}
+
+.map-card-na {
+  color: var(--muted, #8B7B6A);
+  font-style: italic;
+}
+
+.map-card-foot {
+  display: flex;
+  padding-top: 14px;
+  border-top: 1px solid rgba(23, 19, 16, 0.10);
+}
+
+.map-card-more {
+  width: 100%;
+  padding: 9px 16px;
+  border: 1px solid rgba(23, 19, 16, 0.16);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink, #171310);
+  font-family: "Bricolage Grotesque", system-ui, sans-serif;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.map-card-more:hover,
+.map-card-more:focus-visible {
+  background: var(--ink, #171310);
+  border-color: var(--ink, #171310);
+  color: var(--on-night, #F6F0E6);
+}
+
+.map-note {
+  margin: 0;
+  padding: 12px 22px 16px;
+  font-size: 0.74rem;
+  color: var(--muted, #8B7B6A);
+}
+
+/* Inline prose links: keep the sentence intact.
+   A real 44px target inside running text is not achievable without either changing the
+   line height of the whole paragraph (which is what broke here) or overlapping the lines
+   above and below. So these links stay inline, get a wider horizontal target, and gain a
+   vertical one that does not move the baseline: padding + negative margin is a no-op on
+   layout, and line-height is left to the paragraph. That satisfies WCAG 2.5.8's spacing
+   exception (a 24px circle centred on the target must not intersect another target) —
+   the neighbouring line's text is not itself a target. */
+.map-note a {
+  display: inline;
+  padding: 3px 2px;
+  margin: -3px -2px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* --- responsive ---------------------------------------------------------- */
+
+/* Tablet and below: the panel moves under the map so it can never cover the
+ * canvas and never truncates a long address. */
+@media (max-width: 900px) {
+  .map-stage {
+    flex-direction: column;
+  }
+  .map-card-panel {
+    flex: 1 1 auto;
+    width: 100%;
+    max-width: 100%;
+    border-left: 0;
+    border-top: 1px solid rgba(23, 19, 16, 0.10);
+  }
+}
+
+@media (max-width: 620px) {
+  .map-head {
+    padding: 14px 16px 12px;
+  }
+  .map-canvas {
+    height: clamp(280px, 54vh, 460px);
+  }
+  .map-card-panel {
+    padding: 16px 16px 14px;
+  }
+  .map-card-name {
+    font-size: 1rem;
+  }
+  .map-note {
+    padding: 10px 16px 14px;
+  }
+}
+
+/* --- Street View slot + outbound links in the counter card -------------------
+ * Holds the exact footprint the panorama will occupy once Google imagery is
+ * wired, so swapping it in later changes no layout. Tokens only: nothing new. */
+
+.map-card-sv {
+  position: relative;
+  height: 104px;
+  margin: 0 0 14px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid rgba(23, 19, 16, 0.10);
+}
+
+.map-card-sv-ph {
+  position: absolute;
+  inset: 0;
+  background:
+    repeating-linear-gradient(74deg, rgba(246, 240, 230, 0.06) 0 2px, transparent 2px 30px),
+    repeating-linear-gradient(-16deg, rgba(246, 240, 230, 0.06) 0 2px, transparent 2px 42px),
+    linear-gradient(160deg, #2C2620, #3B342C 60%, #4A4136);
+}
+
+.map-card-sv-k {
+  position: absolute;
+  left: 8px;
+  bottom: 7px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(23, 19, 16, 0.72);
+  color: var(--on-night, #F6F0E6);
+  font-family: "DM Mono", ui-monospace, monospace;
+  font-size: 0.58rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.map-card-links {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 0 0 16px;
+}
+
+.map-card-link {
+  display: block;
+  padding: 8px 14px;
+  border: 1px solid rgba(23, 19, 16, 0.16);
+  border-radius: 999px;
+  color: var(--ink, #171310);
+  font-family: "Bricolage Grotesque", system-ui, sans-serif;
+  font-size: 0.76rem;
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+}
+
+.map-card-link.is-primary {
+  background: var(--ink, #171310);
+  border-color: var(--ink, #171310);
+  color: var(--on-night, #F6F0E6);
+}
+
+.map-card-link:hover,
+.map-card-link:focus-visible {
+  background: var(--ink, #171310);
+  border-color: var(--ink, #171310);
+  color: var(--on-night, #F6F0E6);
+}
+
+.map-card-link.is-primary:hover,
+.map-card-link.is-primary:focus-visible {
+  background: var(--clay, #C64B2C);
+  border-color: var(--clay, #C64B2C);
+  color: var(--on-night, #F6F0E6);
+}
+
+
+/* ---------------------------------------------------------------------------
+ * Headline accent on the map page: indigo, matching the counters.
+ *
+ * The owner chose this so the headline and the dots are the same colour. It is
+ * scoped to .map-page-hero, which exists ONLY in templates/map.html - not to .ph,
+ * because map.css is linked from the SHARED template and a bare .ph rule leaks
+ * onto /stores and the store detail page (measured once, already reverted).
+ *
+ * History, so this is not "fixed" back into a bug: the accent was briefly set to
+ * indigo (#33427A) to match colourway E's open counters. The owner reverted that
+ * - the headline keeps the site accent (--clay, #AC4126) even though the map's
+ * closed counters are also clayish. The two are separate surfaces and the owner
+ * accepted the visual echo; do not re-tint this without asking.
+ *
+ * Note the surrounding trap if an override is ever wanted here again: map.css is
+ * NOT map-only. shellpage_v2.py links it from the SHARED template, so a bare
+ * `.ph h1 em` rule leaks onto every page (measured: /stores and the store detail
+ * page both went indigo). Scope map-page rules to .map-page-hero, which exists
+ * only in templates/map.html. --clay must never be redefined: it drives 33 rules
+ * site-wide.
+ */
+
+.map-page-hero h1 em{color:#33427A}
+.map-page-hero .eyebrow::before{background:#33427A}
+
+/* Street View inside the map detail card. The placeholder art is the fallback layer; the pano
+   is drawn over it and only revealed once Google attaches a scene at these coordinates. */
+.map-card-sv-pano {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease;
+}
+.map-card-sv.has-pano .map-card-sv-pano {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* Street View full screen inside the map detail card.
+   The card panel is narrow; growing the frame to the viewport is the only way to actually
+   look around. The pano element is reused, so this is pure layout - no second instance. */
+.map-card-sv { position: relative; }
+
+.map-card-sv-fs,
+.map-card-sv-back {
+  position: absolute;
+  z-index: 3;
+  display: none;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(246, 240, 230, 0.28);
+  background: rgba(23, 19, 16, 0.78);
+  color: var(--on-night, #F6F0E6);
+  font: 600 11px/1 var(--font-ui, "Bricolage Grotesque", system-ui, sans-serif);
+  cursor: pointer;
+}
+.map-card-sv.has-pano .map-card-sv-fs { display: inline-flex; top: 8px; right: 8px; }
+.map-card-sv-fs:hover,
+.map-card-sv-back:hover { background: rgba(23, 19, 16, 0.92); }
+.map-card-sv-fs:focus-visible,
+.map-card-sv-back:focus-visible { outline: 2px solid var(--lime, #D9F45C); outline-offset: 2px; }
+
+/* While expanded, the Close pill is replaced by the Back control, exactly as on the store
+   page, so there is one way out at the top of the view. */
+.map-card-sv.is-full {
+  position: fixed;
+  inset: 0;
+  height: auto;
+  margin: 0;
+  border-radius: 0;
+  border: 0;
+  z-index: 1200;
+}
+.map-card-sv.is-full .map-card-sv-fs { display: none; }
+.map-card-sv.is-full .map-card-sv-back {
+  display: inline-flex;
+  top: 14px;
+  left: 14px;
+  min-height: 44px;
+  padding: 10px 18px 10px 12px;
+  font-size: 12px;
+}
+.map-card-sv.is-full .map-card-sv-k { display: none; }
+
+body.sv-card-locked { overflow: hidden; }
+
+/* While the map card street view is expanded, the sticky masthead must not paint over it -
+   it sits in a subtree with its own stacking context, so z-index alone does not settle it.
+   Same fix as the store page tile: hide the chrome rather than rely on layering. */
+body.sv-card-locked .masthead{visibility:hidden}
+body.sv-card-locked .grain{display:none}

@@ -1,0 +1,24 @@
+Atlas address dataset — kept 2026-10-29 08:07 CDT
+
+File: atlas-addresses-2026-10-29.csv
+Rows: 2,850 (all stores, none incomplete)
+Status: 2,647 exact (operator coordinates) + 203 geocoded (address-matched), 0 flagged
+States: TX 2,532 | OK 149 | MO 86 | LA 34 | AR 32 | NM 8 | KS 7 | AZ 1 | TN 1
+Rows carrying a documented correction: 224 (source + reason in the last two columns)
+md5: 055d73384b0491a1d9050d5afc0f9ac7
+
+Correction sources:
+  census_batch               152  full address match, matched ZIP equals the store ZIP
+  osm_nominatim               26  OSM address match where Census had none
+  zip_city_audit              15  ZIP belonged to another town; replaced from the city's own ZIPs
+  google_maps+osm_reverse      8  Google pin located, OSM reverse geocode confirmed ZIP + city
+  census_oneline_variant       7  repaired city spelling / street normalisation
+  state_audit                  7  state abbreviation corrected against postal authority
+  census_usps_expanded         4  USPS abbreviation expansion (IH-37, US HWY, Sta, CR)
+  census_city_confirmed        3  accepted on city-name evidence, not a ZIP-set gate
+  census_oneline               1  single-line Census match (Richmond / Mint Marigold Way)
+  owner_address+census+osm     1  operator-supplied address (quirkverse-1-sherman)
+
+Verification: Census batch (2,850 in 19 s) -> OSM Nominatim -> repair passes -> Google Maps pin
+with OSM reverse confirmation for the residue. Google sweep was stopped at 62/2,850 by request;
+its findings are in google-partial-verification.csv.

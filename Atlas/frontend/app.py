@@ -1839,6 +1839,20 @@ def entity_block(key) -> str:
 
 
 def store_page(self, key: str):
+    try:
+        return _store_page(self, key)
+    except Exception as exc:
+        # A page-building failure must end as a response, not as a dropped socket: the
+        # client gets an error page and the log gets the key, instead of an empty reply
+        # nobody can trace back to a store.
+        sys.stderr.write("store_page: %s failed for %s: %r\n" % (type(exc).__name__, key, exc))
+        try:
+            return not_found_page()
+        except Exception:
+            return ("<h1>Store page unavailable</h1>", 500)
+
+
+def _store_page(self, key: str):
     _dl = dept_lines()
     if not re.fullmatch(r"\d{3,8}[:_]\d{1,6}", key or ""):
         return not_found_page()
@@ -1851,6 +1865,15 @@ def store_page(self, key: str):
     except Exception:
         # store_page is used as `doc, code = store_page(...)`: sending the 404 here and
         # returning None crashed the unpack. Return a document instead.
+        return not_found_page()
+    # An upstream error document is not a store record. Captures that never got a
+    # sales-by-week payload are stored as {"key": ..., "error": "no_anchor"}, and
+    # formatting a page out of one raised before the response was written, killing the
+    # connection with no status line (curl 000, browser ERR_EMPTY_RESPONSE). There is no
+    # record to show, so say so instead of half-rendering it.
+    if rec.get("error") or not rec.get("periods"):
+        sys.stderr.write("store_page: no record for %s (%s)\n"
+                         % (key, rec.get("error") or "no periods"))
         return not_found_page()
     periods = rec.get("periods") or {}
     def _prow(k, v):
