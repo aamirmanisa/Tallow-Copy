@@ -1,0 +1,275 @@
+/* Atlas store page — sales calendar + day breakdown modal.
+   Loaded as a separate same-origin file because the site CSP is
+   script-src 'self' (no inline scripts). Data arrives as
+   <script type="application/json"> and is read via textContent. */
+(function () {
+  "use strict";
+
+  var grid = document.getElementById("cal-grid");
+  var titleEl = document.getElementById("cal-title");
+  if (!grid || !titleEl) return;
+
+  var dataEl = document.getElementById("cal-data");
+  var keyEl = document.getElementById("cal-key");
+  var payload = { available: false, days: [] };
+  var key = { cc: "" };
+
+  try { payload = JSON.parse(dataEl.textContent || "{}"); } catch (e) { payload = { available: false, days: [] }; }
+  try { key = JSON.parse(keyEl.textContent || "{}"); } catch (e) { key = { cc: "" }; }
+
+  var days = (payload.days || []);
+  if (!days.length) {
+    grid.innerHTML = '<p class="cal-empty note">No daily data has been extracted for this store yet.</p>';
+    titleEl.textContent = "No data";
+    return;
+  }
+
+  // When the ledger read fails, the server serves the last good day-list rather than a
+  // blank grid. Say so: old figures passed off as current would be worse than the outage.
+  if (payload.stale) {
+    var existing = document.getElementById("cal-stale");
+    if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+    var warn = document.createElement("p");
+    warn.id = "cal-stale";
+    warn.className = "cal-stale note";
+    warn.setAttribute("role", "status");
+    warn.textContent = "Showing the last figures fetched before the ledger became "
+      + "unreadable" + (payload.stale_age_s ? " (" + Math.round(payload.stale_age_s / 60)
+      + " min ago)" : "") + ".";
+    grid.parentNode.insertBefore(warn, grid);
+  }
+
+  // index: "YYYY-MM-DD" -> day record
+  var byDate = {};
+  days.forEach(function (d) { byDate[d.date] = d; });
+
+  var dates = days.map(function (d) { return d.date; }).sort();
+  var minMonth = dates[0].slice(0, 7);
+  var maxMonth = dates[dates.length - 1].slice(0, 7);
+
+  // Open on the newest month that actually carries money. The newest date can be a partial
+  // day with fuel but no till reading, and landing the reader on a month of dashes reads as
+  // "the data is gone" when 304 of 305 days are populated (caught 2026-11-01).
+  var withMoney = days.filter(function (d) { return d.gross !== null && d.gross !== undefined; });
+  var cursor = (withMoney.length
+    ? withMoney.map(function (d) { return d.date; }).sort().pop()
+    : dates[dates.length - 1]).slice(0, 7);
+
+  var MONTHS = ["January","February","March","April","May","June",
+                "July","August","September","October","November","December"];
+
+  function money(v) {
+    if (v === null || v === undefined) return "—";
+    return "$" + Number(v).toLocaleString("en-US", { maximumFractionDigits: 0 });
+  }
+  function money2(v) {
+    if (v === null || v === undefined) return "—";
+    return "$" + Number(v).toLocaleString("en-US",
+      { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+  function gal(v) {
+    if (v === null || v === undefined) return null;
+    return Number(v).toLocaleString("en-US", { maximumFractionDigits: 0 }) + " gal";
+  }
+
+  function shiftMonth(m, delta) {
+    var y = parseInt(m.slice(0, 4), 10);
+    var mo = parseInt(m.slice(5, 7), 10) - 1 + delta;
+    y += Math.floor(mo / 12);
+    mo = ((mo % 12) + 12) % 12;
+    return y + "-" + String(mo + 1).padStart(2, "0");
+  }
+
+  function render() {
+    var y = parseInt(cursor.slice(0, 4), 10);
+    var mo = parseInt(cursor.slice(5, 7), 10);
+    titleEl.textContent = MONTHS[mo - 1] + " " + y;
+
+    var first = new Date(Date.UTC(y, mo - 1, 1));
+    var startDow = (first.getUTCDay() + 6) % 7;          // Monday = 0
+    var daysInMonth = new Date(Date.UTC(y, mo, 0)).getUTCDate();
+
+    var html = "";
+    for (var i = 0; i < startDow; i++) html += '<span class="cal-cell cal-pad"></span>';
+
+    for (var d = 1; d <= daysInMonth; d++) {
+      var iso = cursor + "-" + String(d).padStart(2, "0");
+      // dates are strings from SQLite; compare directly, never via Date parsing
+      var rec = byDate[iso] || null;
+      if (rec) {
+        var cls = "cal-cell cal-on";
+        if (!rec.gallons && rec.gallons !== 0) cls += " cal-nofuel";
+        // The cell clamps its text to the column (so a narrow phone cannot overflow), so the
+        // full figure and fuel line must also exist as text for assistive tech and on hover.
+        var fuelTxt = gal(rec.gallons) || "no fuel data";
+        var label = iso + ", gross ex-lottery " + money(rec.gross) + ", " + fuelTxt;
+        html += '<button type="button" class="' + cls + '" data-date="' + iso + '"' +
+                  ' aria-label="' + esc(label) + '" title="' + esc(label) + '">' +
+                  '<span class="cal-d">' + d + "</span>" +
+                  '<span class="cal-v">' + money(rec.gross) + "</span>" +
+                  '<span class="cal-g">' + fuelTxt + "</span>" +
+                "</button>";
+      } else {
+        html += '<span class="cal-cell cal-off"><span class="cal-d">' + d +
+                '</span><span class="cal-v">—</span></span>';
+      }
+    }
+    grid.innerHTML = html;
+
+    document.getElementById("cal-prev").disabled = (cursor <= minMonth);
+    document.getElementById("cal-next").disabled = (cursor >= maxMonth);
+  }
+
+  document.getElementById("cal-prev").addEventListener("click", function () {
+    cursor = shiftMonth(cursor, -1); render();
+  });
+  document.getElementById("cal-next").addEventListener("click", function () {
+    cursor = shiftMonth(cursor, 1); render();
+  });
+
+  // ---- modal -------------------------------------------------------------
+  var modal = document.getElementById("day-modal");
+  var dmTitle = document.getElementById("dm-title");
+  var dmBody = document.getElementById("dm-body");
+  var lastFocus = null;
+
+  function closeModal() {
+    modal.hidden = true;
+    document.body.classList.remove("dm-open");
+    if (lastFocus) lastFocus.focus();
+  }
+
+  function esc(s) {
+    return String(s === null || s === undefined ? "" : s)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function pct(v) {
+    if (v === null || v === undefined) return "—";
+    return (Number(v) * (Math.abs(Number(v)) <= 1.5 ? 100 : 1)).toFixed(1) + "%";
+  }
+
+  function drawDay(rec, label) {
+    dmTitle.textContent = label;
+
+    var hasFuel = rec.gallons !== null && rec.gallons !== undefined;
+    var rows = (rec.departments || []).map(function (d) {
+      return "<tr" + (d.lottery ? ' class="dm-lot"' : "") + ">" +
+        "<td>" + esc(d.name) + (d.lottery ? ' <span class="dm-tag">lottery</span>' : "") + "</td>" +
+        "<td class=\"num\">" + money2(d.sales) + "</td>" +
+        "<td class=\"num\">" + money2(d.gp) + "</td>" +
+        "<td class=\"num\">" + pct(d.gp_pct) + "</td>" +
+        "<td class=\"num\">" + (d.units === null || d.units === undefined ? "—" : Number(d.units).toLocaleString("en-US")) + "</td>" +
+        "</tr>";
+    }).join("");
+
+    var html =
+      '<div class="dm-stats">' +
+        '<div class="dm-stat"><span class="dm-k">Gross ex-lottery</span><span class="dm-v">' + money2(rec.gross_ex_lottery) + "</span></div>" +
+        '<div class="dm-stat"><span class="dm-k">Gross profit</span><span class="dm-v">' + money2(rec.gp_ex_lottery) + "</span></div>" +
+        '<div class="dm-stat"><span class="dm-k">Lottery &amp; scratch</span><span class="dm-v">' + money2(rec.lottery_sales) + "</span></div>" +
+        '<div class="dm-stat"><span class="dm-k">Reported total</span><span class="dm-v">' + money2(rec.gross_total) + "</span></div>" +
+        // A measured reading (including a real 0) shows its number. No reading is stated
+        // plainly as not collected - never a 0, which would read as "the pumps took nothing".
+        (hasFuel
+          ? '<div class="dm-stat"><span class="dm-k">Fuel volume</span><span class="dm-v">' + gal(rec.gallons) + "</span></div>" +
+            '<div class="dm-stat"><span class="dm-k">Fuel revenue</span><span class="dm-v">' +
+              (rec.fuel_revenue === null || rec.fuel_revenue === undefined ? "—" : money2(rec.fuel_revenue)) + "</span></div>"
+          : '<div class="dm-stat dm-stat-off"><span class="dm-k">Fuel volume</span><span class="dm-v">not collected</span></div>' +
+            '<div class="dm-stat dm-stat-off"><span class="dm-k">Fuel revenue</span><span class="dm-v">not collected</span></div>') +
+      "</div>";
+
+    html += '<h4 class="dm-h">Departments</h4><div class="dm-tw"><table class="dm-table">' +
+            "<thead><tr><th scope=\"col\">Department</th><th scope=\"col\" class=\"num\">Sales</th>" +
+            "<th scope=\"col\" class=\"num\">GP</th><th scope=\"col\" class=\"num\">GP %</th>" +
+            "<th scope=\"col\" class=\"num\">Units</th></tr></thead><tbody>" +
+            (rows || '<tr><td colspan="5">No department detail for this day.</td></tr>') +
+            "</tbody></table></div>";
+
+    html += '<p class="note">Lottery is listed as its own department and is excluded from the ' +
+            "gross ex-lottery figure above. Department names are the operator's own, kept verbatim.</p>";
+
+    dmBody.innerHTML = html;
+  }
+
+  function openDay(iso) {
+    var rec = byDate[iso];
+    if (!rec) return;
+    lastFocus = document.activeElement;
+    modal.hidden = false;
+    document.body.classList.add("dm-open");
+    dmTitle.textContent = iso;
+    dmBody.innerHTML = '<p class="note">Loading…</p>';
+    modal.querySelector(".dm-close").focus();
+
+    fetch("/store-day/" + encodeURIComponent(key.cc) + "/" +
+          encodeURIComponent(key.sid) + "/" + encodeURIComponent(iso),
+          { headers: { "Accept": "application/json" } })
+      .then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); })
+      .then(function (full) { drawDay(full, iso); })
+      .catch(function () {
+        // fall back to the data already embedded in the page
+        drawDay({ gross_ex_lottery: rec.gross, gp_ex_lottery: rec.gp,
+                  lottery_sales: rec.lottery, gross_total: rec.total,
+                  gallons: rec.gallons, fuel_revenue: rec.fuel_rev, departments: [] }, iso);
+      });
+  }
+
+  grid.addEventListener("click", function (ev) {
+    var btn = ev.target.closest(".cal-on");
+    if (btn && btn.dataset.date) openDay(btn.dataset.date);
+  });
+
+  modal.addEventListener("click", function (ev) {
+    if (ev.target.hasAttribute("data-close")) closeModal();
+  });
+
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape" && !modal.hidden) closeModal();
+    if (modal.hidden) return;
+    // keep focus inside the dialog
+    if (ev.key === "Tab") {
+      var f = modal.querySelectorAll("button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])");
+      if (!f.length) return;
+      var first = f[0], last = f[f.length - 1];
+      if (ev.shiftKey && document.activeElement === first) { ev.preventDefault(); last.focus(); }
+      else if (!ev.shiftKey && document.activeElement === last) { ev.preventDefault(); first.focus(); }
+    }
+  });
+
+  render();
+})();
+
+/* ---------------------------------------------------------------- caption height (audit 20261104)
+   The Periods caption is a table-caption sized by the intrinsically wide table (699px) instead of
+   the scroll window (339px at 375px viewport), so its right half was unreachable. CSS takes it out
+   of flow and pins it to the .tw edges; that leaves the need to reserve its height so the header row
+   does not slide under it. Height is measured rather than guessed because it changes with width
+   (one line at 1024px, two at 320px) and with font loading. ResizeObserver keeps it correct when a
+   phone rotates or the URL bar collapses and changes the viewport. */
+(function () {
+  function syncCaptions() {
+    var wraps = document.querySelectorAll('.tw');
+    for (var i = 0; i < wraps.length; i++) {
+      var w = wraps[i];
+      var cap = w.querySelector(':scope > table > caption');
+      if (!cap) { w.style.removeProperty('--cap-h'); continue; }
+      var h = Math.ceil(cap.getBoundingClientRect().height);
+      if (h > 0) w.style.setProperty('--cap-h', h + 'px');
+    }
+  }
+  function start() {
+    syncCaptions();
+    if (typeof ResizeObserver === 'function') {
+      var ro = new ResizeObserver(function () { syncCaptions(); });
+      var caps = document.querySelectorAll('.tw > table > caption');
+      for (var i = 0; i < caps.length; i++) ro.observe(caps[i]);
+    }
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(syncCaptions).catch(function () {});
+    window.addEventListener('resize', syncCaptions);
+    window.addEventListener('orientationchange', syncCaptions);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+  else start();
+})();
