@@ -421,3 +421,10 @@ body.sv-locked .grain{display:none}
 
 /* The Close pill duplicates the new Back control once full screen is open. */
 .sv-tile.sv-fs-on .sv-fs{display:none}
+
+/* Street View panorama: the placeholder art becomes the fallback layer, and the pano canvas is
+   laid over it. .sv-has-pano is only added once the API reports a usable panorama, so a
+   ZERO_RESULTS store keeps the decorative tile rather than an empty dark rectangle. */
+.sv-pano{position:absolute; inset:0; z-index:1; opacity:0; transition:opacity .25s ease; pointer-events:none}
+.sv-has-pano .sv-pano{opacity:1; pointer-events:auto}
+.sv-tile.sv-fs-on .sv-pano{position:absolute; inset:0}

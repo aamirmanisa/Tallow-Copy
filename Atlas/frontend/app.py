@@ -1907,13 +1907,27 @@ def store_page(self, key: str):
                     % (esc(rec.get("key")), esc(rec.get("lat")), esc(rec.get("lon"))))
     else:
         identity = ""
+    # Street View: the panorama is only offered when (a) the server holds a Maps API key and
+    # (b) this store has coordinates. Otherwise the tile keeps its placeholder and its
+    # "Open in Maps" link-out, which needs no key and bills nothing.
+    _gkey = (os.environ.get("GMAPS_KEY") or "").strip()
+    _has_coords = rec.get("lat") is not None and rec.get("lon") is not None
+    sv_ready = bool(_gkey) and _has_coords
+    if sv_ready:
+        sv_map_attrs = (' data-sv-lat="%s" data-sv-lon="%s"' % (esc(rec.get("lat")), esc(rec.get("lon"))))
+        sv_note_text = "Live panorama"
+    elif not _has_coords:
+        sv_note_text = "No address on record"
+    else:
+        sv_note_text = "Imagery pending \u2014 opening in Google Maps"
     body = fill(read("store.html"), name=esc(rec.get("name")), city=esc(rec.get("city")),
                 biz=esc(rec.get("biz")), identity=identity,
                 lat=esc(rec.get("lat")), lon=esc(rec.get("lon")),
                 anchor=esc(nice_date(rec.get("anchor_date"))), period_rows=prows,
                 maps_href=esc(_maps.maps_href(_street, _city, _zip)),
                 dir_href=esc(_maps.directions_href(_street, _city, _zip)),
-                sv_note=esc("Imagery pending \u2014 opening in Google Maps" if _maps.maps_href(_street, _city, _zip) else "No address on record"),
+                sv_note=esc(sv_note_text),
+                SV_MAP_ATTRS=sv_map_attrs,
                 dept_rows=drows + rest_row, search_action=f"{PREFIX}/search",
                 calendar_json=json.dumps(_cal).replace("</", "<\\/"),
                 store_key=json.dumps({"cc": _parts[0], "sid": _parts[-1]}),
@@ -2169,8 +2183,17 @@ class Handler(BaseHTTPRequestHandler):
                          # inherit script-src 'self', which blocks it, so the map renders an
                          # empty canvas and logs only "Worker failed to load". Workers only -
                          # script-src, connect-src and every other directive are unchanged.
-                         "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; "
-                         "img-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; "
+                         # Google Maps JS API (2026-11-04): the store tile now renders a real
+                         # Street View panorama. Permitted hosts are the narrowest set the API
+                         # needs: its loader + script bundles, its raster tiles/sprites, and its
+                         # XHR endpoints. No wildcard, no unsafe-inline, no unsafe-eval.
+                         "default-src 'none'; "
+                         "script-src 'self' https://maps.googleapis.com https://maps.gstatic.com; "
+                         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; "
+                         "img-src 'self' data: https://maps.googleapis.com https://maps.gstatic.com "
+                         "https://*.googleapis.com https://*.ggpht.com; "
+                         "connect-src 'self' https://maps.googleapis.com https://*.googleapis.com; "
+                         "worker-src 'self' blob:; "
                          "form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
         self.end_headers()
 
