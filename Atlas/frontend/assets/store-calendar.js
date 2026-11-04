@@ -319,3 +319,69 @@
     });
   }
 })();
+
+/* ---------------------------------------------------------------- Google Street View panorama
+   Loaded from assets/ (script-src 'self'), never inline, so the CSP needs no unsafe-inline.
+   The Maps API is pulled in on demand and only when the page actually carries coordinates,
+   so a store with no geocode — or a deployment with no key — costs nothing and renders the
+   existing placeholder. */
+(function () {
+  var ph = document.getElementById('sv-ph');
+  if (!ph) return;
+  var lat = ph.getAttribute('data-sv-lat'), lon = ph.getAttribute('data-sv-lon');
+  if (!lat || !lon) return;
+  var panoEl = document.getElementById('sv-pano');
+  if (!panoEl) return;
+
+  var key = document.documentElement.getAttribute('data-gmaps-key') || '';
+  if (!key) return;                       /* server had no key: keep placeholder */
+
+  var panorama = null, loading = false;
+
+  function resize() {
+    if (panorama && google.maps.event) google.maps.event.trigger(panorama, 'resize');
+  }
+
+  function boot() {
+    panorama = new google.maps.StreetViewPanorama(panoEl, {
+      position: { lat: parseFloat(lat), lng: parseFloat(lon) },
+      pov: { heading: 0, pitch: 0 },
+      zoom: 1,
+      addressControl: false,
+      fullscreenControl: false,
+      motionTracking: false,
+      showRoadLabels: true,
+      imageDateControl: false,
+      panControl: true,
+      zoomControl: true,
+      linksControl: true
+    });
+    ph.classList.add('sv-has-pano');
+    panorama.addListener('status_changed', function () {
+      /* ZERO_RESULTS means no published imagery at this point — fall back visibly rather than
+         showing an empty dark box that looks like a failed load. */
+      if (panorama.getStatus() === 'ZERO_RESULTS') ph.classList.remove('sv-has-pano');
+    });
+    /* The tile changes size when it enters full screen; the pano is a separate canvas and does
+       not inherit that automatically. */
+    if (window.ResizeObserver) new ResizeObserver(resize).observe(ph);
+    window.addEventListener('sv-fullscreen-change', function () { setTimeout(resize, 60); });
+  }
+
+  function load() {
+    if (panorama || loading) return;
+    loading = true;
+    var s = document.createElement('script');
+    s.src = 'https://maps.googleapis.com/maps/api/js?key=' + encodeURIComponent(key) +
+            '&v=weekly&loading=async&callback=__atlasSvBoot';
+    s.async = true;
+    s.onerror = function () { loading = false; };
+    window.__atlasSvBoot = function () { loading = false; boot(); };
+    document.head.appendChild(s);
+  }
+
+  /* Owner chose "load immediately". Everything is still guarded so a failure leaves the
+     placeholder intact instead of a blank tile. */
+  if ('requestIdleCallback' in window) requestIdleCallback(load, { timeout: 1500 });
+  else setTimeout(load, 300);
+})();
