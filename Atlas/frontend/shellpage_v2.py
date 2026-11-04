@@ -185,7 +185,7 @@ def _gmaps_key():
 
 
 def render(facts_data, section, body, anchor_text="", ticker="", title="",
-           description="", account=None, asset_v="", canonical=""):
+           description="", account=None, asset_v="", canonical="", status=200):
     anchor = anchor_text or (facts_data or {}).get("anchor", "") or ""
     cur = section or ""
 
@@ -224,7 +224,11 @@ def render(facts_data, section, body, anchor_text="", ticker="", title="",
         ASSET_V=asset_v,
         YEAR="2026",
         CARD_TITLE="Atlas",
-        GMAPS_KEY=_gmaps_key(),
+        # Error pages load no map and no panorama, so the key buys them nothing and
+        # only widens where it appears. MEASURED: /zzz-nonexistent returned 404 with
+        # the key in <html data-gmaps-key>. Content pages still get it: Street View
+        # needs it there, and it is a referrer-restricted browser key by design.
+        GMAPS_KEY="" if int(status) >= 400 else _gmaps_key(),
         SEC_KEY=cur,
     ))
 

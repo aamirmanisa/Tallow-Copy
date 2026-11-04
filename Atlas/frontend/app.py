@@ -599,6 +599,7 @@ def page(template: str, *, title: str, description: str, active: str, body: str,
         # shell. templates/shell.html stays on disk untouched as the rollback path.
         return shellpage_v2.render(
             f, sec, _ph(body),
+            status=status,
             anchor_text=nice_date(f.get("anchor") or ""),
             ticker=_ticker_items(f),
             title=esc(title), description=esc(description),
