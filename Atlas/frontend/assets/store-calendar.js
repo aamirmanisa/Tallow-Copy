@@ -98,16 +98,14 @@
       var rec = byDate[iso] || null;
       if (rec) {
         var cls = "cal-cell cal-on";
-        if (!rec.gallons && rec.gallons !== 0) cls += " cal-nofuel";
-        // The cell clamps its text to the column (so a narrow phone cannot overflow), so the
-        // full figure and fuel line must also exist as text for assistive tech and on hover.
-        var fuelTxt = gal(rec.gallons) || "no fuel data";
-        var label = iso + ", gross ex-lottery " + money(rec.gross) + ", " + fuelTxt;
+        // Fuel is deliberately absent from the cell: the pump feed does not cover every day the
+        // till does, so a per-cell gallon figure mixed measured days with unmeasured ones. The
+        // forecourt section below lists only days that were actually read.
+        var label = iso + ", gross ex-lottery " + money(rec.gross);
         html += '<button type="button" class="' + cls + '" data-date="' + iso + '"' +
                   ' aria-label="' + esc(label) + '" title="' + esc(label) + '">' +
                   '<span class="cal-d">' + d + "</span>" +
                   '<span class="cal-v">' + money(rec.gross) + "</span>" +
-                  '<span class="cal-g">' + fuelTxt + "</span>" +
                 "</button>";
       } else {
         html += '<span class="cal-cell cal-off"><span class="cal-d">' + d +
@@ -239,7 +237,93 @@
   });
 
   render();
-})();
+  // ---- Forecourt ---------------------------------------------------------
+  // Fuel left the calendar because the pump feed is collected in batches: only the days it
+  // actually answered for exist in the payload. This table lists exactly those days, so the
+  // reader can see both the figures and the coverage instead of inferring either from a
+  // calendar cell that may hold a measured number or a blank.
+  (function () {
+    var el = document.getElementById("fx-data");
+    var body = document.getElementById("fx-body");
+    if (!el || !body) return;
+    var d;
+    try { d = JSON.parse(el.textContent); } catch (e) { return; }
+    var rows = (d && d.rows) || [];
+    var tot = document.getElementById("fx-totals");
+    var cov = document.getElementById("fx-cov");
+    var note = document.getElementById("fx-note");
+
+    if (!rows.length) {
+      // No reading at all is a different statement from "the pumps sold nothing".
+      body.innerHTML = '<tr><td colspan="5" class="fx-empty">No pump readings have been ' +
+        "collected for this store.</td></tr>";
+      if (tot) tot.textContent = "No readings";
+      if (note) note.textContent = "";
+      return;
+    }
+
+    function gallons(v) {
+      if (v === null || v === undefined) return "\u2014";
+      return Number(v).toLocaleString("en-US", { maximumFractionDigits: 0 }) + " gal";
+    }
+    function cash(v) {
+      if (v === null || v === undefined) return "\u2014";
+      return "$" + Number(v).toLocaleString("en-US",
+        { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+    function ppg(v) {
+      if (v === null || v === undefined) return "\u2014";
+      return "$" + Number(v).toFixed(3);
+    }
+    function hour(v) {
+      if (v === null || v === undefined) return "\u2014";
+      var h = Number(v), suffix = h < 12 ? "am" : "pm", h12 = h % 12;
+      if (h12 === 0) h12 = 12;
+      return h12 + ":00 " + suffix;
+    }
+    function dateLabel(iso) {
+      // Build from parts: new Date("2026-11-03") is parsed as UTC midnight and can
+      // display as the previous day west of Greenwich.
+      var p = iso.split("-");
+      var dd = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2]));
+      return dd.toLocaleDateString("en-GB",
+        { weekday: "short", day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
+    }
+
+    body.innerHTML = rows.map(function (r) {
+      var zero = r.gallons === 0;
+      return "<tr" + (r.partial ? ' class="fx-partial"' : "") + ">" +
+        '<td class="fx-d">' + esc(dateLabel(r.date)) +
+          (r.partial ? ' <span class="fx-now">part day</span>' : "") + "</td>" +
+        '<td class="num' + (zero ? " fx-zero" : "") + '">' + gallons(r.gallons) + "</td>" +
+        '<td class="num">' + cash(r.revenue) + "</td>" +
+        '<td class="num">' + ppg(r.ppg) + "</td>" +
+        '<td class="num">' + hour(r.peak_hour) + "</td>" +
+        "</tr>";
+    }).join("");
+
+    if (tot) {
+      tot.innerHTML =
+        '<div class="fx-stat"><span class="fx-k">Gallons measured</span>' +
+          '<span class="fx-v">' + gallons(d.total_gallons) + "</span></div>" +
+        '<div class="fx-stat"><span class="fx-k">Fuel revenue</span>' +
+          '<span class="fx-v">' + cash(d.total_revenue) + "</span></div>" +
+        '<div class="fx-stat"><span class="fx-k">Days measured</span>' +
+          '<span class="fx-v">' + d.measured_days + "</span></div>";
+    }
+    if (cov) {
+      var span = d.first === d.last ? dateLabel(d.first)
+                                   : dateLabel(d.first) + " \u2013 " + dateLabel(d.last);
+      cov.textContent = "Covers " + span + "." + (rows.some(function (r) { return r.partial; })
+        ? " Today is a part day; its volume is not a full day's." : "");
+    }
+    if (note) {
+      note.textContent = "Totals are over the " + d.measured_days +
+        " days actually read, not an estimate of the full month. The pump feed is collected " +
+        "in batches, so days outside this window have no measurement \u2014 that is not a zero, " +
+        "and no figure here is extrapolated to stand in for them.";
+    }
+  })();
 
 /* ---------------------------------------------------------------- caption height (audit 20261104)
    The Periods caption is a table-caption sized by the intrinsically wide table (699px) instead of
@@ -419,4 +503,6 @@
      placeholder intact instead of a blank tile. */
   if ('requestIdleCallback' in window) requestIdleCallback(load, { timeout: 1500 });
   else setTimeout(load, 300);
+
+})();
 })();

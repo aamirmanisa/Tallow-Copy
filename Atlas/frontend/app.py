@@ -1937,6 +1937,32 @@ def _store_page(self, key: str):
     # Street View: the panorama is only offered when (a) the server holds a Maps API key and
     # (b) this store has coordinates. Otherwise the tile keeps its placeholder and its
     # "Open in Maps" link-out, which needs no key and bills nothing.
+    # Fuel section data. Only days the pump feed actually answered for are included; the
+    # collector writes nothing for a day it never read, so the distinction is structural
+    # rather than a flag that has to be kept in sync.
+    _fuel_rec = fuel_daily().get(_k)
+    fuel_rows = []
+    for _d in sorted((_fuel_rec or {}), reverse=True):
+        _f = _fuel_rec.get(_d) or {}
+        _g = _f.get("gallons")
+        _r = _f.get("revenue")
+        fuel_rows.append({
+            "date": _d,
+            "gallons": (round(_g, 1) if _g is not None else None),
+            "revenue": (round(_r, 2) if _r is not None else None),
+            "ppg": (round(_r / _g, 3) if (_g and _r is not None) else None),
+            "peak_hour": _f.get("peak_hour"),
+            "partial": bool(_d == time.strftime("%Y-%m-%d")),
+        })
+    _meas = [r for r in fuel_rows if r["gallons"] is not None]
+    fuel_payload = {
+        "rows": fuel_rows,
+        "total_gallons": round(sum(r["gallons"] for r in _meas if r["gallons"] is not None), 1),
+        "total_revenue": round(sum(r["revenue"] for r in _meas if r["revenue"] is not None), 2),
+        "measured_days": len(_meas),
+        "first": _meas[-1]["date"] if _meas else None,
+        "last": _meas[0]["date"] if _meas else None,
+    }
     _gkey = (os.environ.get("GMAPS_KEY") or "").strip()
     _has_coords = rec.get("lat") is not None and rec.get("lon") is not None
     sv_ready = bool(_gkey) and _has_coords
@@ -1951,6 +1977,7 @@ def _store_page(self, key: str):
                 biz=esc(rec.get("biz")), identity=identity,
                 lat=esc(rec.get("lat")), lon=esc(rec.get("lon")),
                 anchor=esc(nice_date(rec.get("anchor_date"))), period_rows=prows,
+                fuel_json=json.dumps(fuel_payload).replace("</", "<\\/"),
                 maps_href=esc(_maps.maps_href(_street, _city, _zip)),
                 dir_href=esc(_maps.directions_href(_street, _city, _zip)),
                 sv_note=esc(sv_note_text),
