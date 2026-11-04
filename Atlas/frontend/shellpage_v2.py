@@ -24,15 +24,17 @@ JS_NAME = "shell-v2.js"
 # to fit is the difference between a strip that scrolls and a strip that is complete.
 # Every short form stays unambiguous: no two sections abbreviate to the same string, and none
 # reads as a different section. The full name stays in aria-label, so assistive tech is unaffected.
+# Held out of the header on the owner's instruction (2026-11-04). The routes,
+# the templates and the section keys are all unchanged and still live:
+#   ("/", "Overview", "overview", "Overview")  - the logo links here instead
+#   ("/modisoft", "Modisoft", "modisoft", "Modi")
 NAV = [
-    ("/", "Overview", "overview", "Overview"),
     ("/stores", "Stores", "stores", "Stores"),
     ("/cities", "Cities", "cities", "Cities"),
-    ("/modisoft", "Modisoft", "modisoft", "Modi"),
     ("/items", "Items", "items", "Items"),
     ("/coverage", "Coverage", "coverage", "Cov"),
-    ("/about", "About", "about", "About"),
     ("/map", "Map", "map", "Map"),
+    ("/about", "About", "about", "About"),
 ]
 
 SEARCH_ICON = (

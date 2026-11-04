@@ -1244,8 +1244,8 @@ a[href="/stores"],
    it must not linger as a half-width panel over a desktop layout. */
 /* The drawer is hidden only where the tab strip fits whole. MEASURED: all eight
    links need 654px and the strip gains none of it back until 1250px, so from
-   861-1249px the drawer is the navigation surface (see the band rule above). */
-@media (min-width:1250px){
+   861-979px the drawer is the navigation surface (see the band rule above). */
+@media (min-width:980px){
   .sec-menu, .sec-menu-scrim{display:none !important}
 }
 
@@ -1270,13 +1270,13 @@ body.sec-menu-open{scrollbar-gutter:stable}
   .share-btn span{display:none}
 }
 
-/* --- 861-1249px: the drawer carries the navigation ----------------------- */
+/* --- 861-979px: the drawer carries the navigation ----------------------- */
 /* MEASURED: in this band the tab strip overflows (654px of links in 455-618px
    of space), so 1-3 sections sit off the right edge with no scrollbar, fade or
    chevron to reveal them, and the phone drawer was hidden. Show the drawer here
    and retire the strip, exactly as the <=860px layout does. The strip returns
    at 1250px, the first width where all eight links fit whole. */
-@media (min-width: 861px) and (max-width: 1249px) {
+@media (min-width: 861px) and (max-width: 979px) {
   .tabs {
     display: none;
   }
@@ -1313,7 +1313,7 @@ body.sec-menu-open{scrollbar-gutter:stable}
    any statement of the current section. `aria-current` on a drawer row carries
    it, so CSS can surface the active rows label in the masthead without a new
 
-/* --- 861-1249px: the bar names the current section ------------------------ */
+/* --- 861-979px: the bar names the current section ------------------------ */
 /* MEASURED (visual, 1000px): with the tab strip hidden, the masthead showed the
    brand at the far left and the controls at the far right with ~600px of empty
    bar between them. The strip had carried the middle as well as the navigation,
@@ -1321,7 +1321,7 @@ body.sec-menu-open{scrollbar-gutter:stable}
    current one's name in the vacated space so the bar says where you are.
    Decorative - the drawer row keeps aria-current, which is the accessible
    source. Pages owned by no section render data-sec="" and show nothing. */
-@media (min-width: 861px) and (max-width: 1249px) {
+@media (min-width: 861px) and (max-width: 979px) {
   .mast-actions::before {
     margin-right: 8px;
     font: 600 13px/1 var(--font-ui, system-ui, sans-serif);
