@@ -67,6 +67,10 @@
   transition: opacity 0.22s ease;
 }
 
+/* [hidden] must beat the base display:flex, or a closed sheet keeps its 9
+   controls in the tab order (measured: 9 invisible stops after the footer). */
+.share-sheet[hidden] { display: none; }
+
 .share-scrim[hidden] {
   display: none;
 }

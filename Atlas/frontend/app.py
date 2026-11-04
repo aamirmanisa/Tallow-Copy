@@ -1042,7 +1042,13 @@ def items_page(self):
         cov=f"{(stores / fleet * 100):.0f}" if fleet else "0",
         lead=esc(rows[0]["name"]) if rows else "—",
         lead_rev=_fam_money(rows[0]["revenue"]) if rows else "—",
-        item_rows="".join(body_rows),
+        # An empty feed rendered a header row above nothing, which reads as a broken
+        # page rather than an empty one. sku.json is the authority on emptiness; when
+        # it carries no rows we say so once, spanning every column.
+        item_rows=("".join(body_rows) if body_rows else
+                   '<tr><td colspan="5">No item rows in this extract. The feed the '
+                   'items page is built from carried no records, so there is nothing '
+                   'to rank yet — this is an empty extract, not a failed load.</td></tr>'),
         broken=num(d.get("rows_updown_broken") or 0),
         all_rows=num(d.get("rows_total") or 0),
         contra=num(d.get("rows_change_contradicted") or 0),
@@ -2140,8 +2146,13 @@ def about_page(self):
 
 
 def contact_page(self, sent: bool = False, error: str = ""):
-    body = fill(read("contact.html"), action=f"{PREFIX}/contact", sent="1" if sent else "",
-                error=esc(error))
+    # {{sent}} used to be filled with the literal "1", so a successful submission
+    # rendered a stray digit where the confirmation belongs. It is now a sentence
+    # in a live region, so the redirect result is both visible and announced.
+    sent_block = ('<p class="msg ok" role="status">Request received \u2014 we will reply to '
+                  'the address you gave.</p>' if sent else "")
+    body = fill(read("contact.html"), action=f"{PREFIX}/contact", sent=sent_block,
+                error=esc(ERRORS.get(error, error) if error else ""))
     return page("contact.html", title="Atlas — request access", description="Ask for access to the register.",
                 active="", body=body, handler=self)
 
@@ -2256,6 +2267,10 @@ class Handler(BaseHTTPRequestHandler):
                          "https://*.googleapis.com https://*.ggpht.com; "
                          "connect-src 'self' https://maps.googleapis.com https://*.googleapis.com; "
                          "worker-src 'self' blob:; "
+                         # manifest-src: WebKit refuses the manifest under default-src
+                         # 'none' and logs a CSP error on every page; Chromium and
+                         # Firefox fetch it either way. Measured on WebKit 26.0.
+                         "manifest-src 'self'; "
                          "form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
         self.end_headers()
 

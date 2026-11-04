@@ -44,6 +44,12 @@
     if (msg && ms) statusTimer = setTimeout(function () { setStatus("", 0); }, ms);
   }
 
+
+  // The shell elements that sit behind an overlay.
+  function bgEls() {
+    return Array.prototype.slice.call(
+      document.querySelectorAll("header.masthead, main, footer, .strip"));
+  }
   function openSheet() {
     lastFocus = document.activeElement;
     urlEl.textContent = pageUrl();
@@ -53,6 +59,9 @@
     openBtn.setAttribute("aria-expanded", "true");
     // Lock the page behind the sheet so a touch-scroll cannot move it.
     document.documentElement.classList.add("share-locked");
+    // aria-modal promises the background is inert; nothing enforced it, and 23
+    // focusable elements behind the scrim stayed Tab-reachable (measured).
+    bgEls().forEach(function (el) { el.setAttribute("inert", ""); });
     // Focus the first option, not the close button: on a phone the sheet is
     // opened to act immediately.
     var first = sheet.querySelector(".share-opt");
@@ -65,6 +74,10 @@
     scrim.hidden = true;
     openBtn.setAttribute("aria-expanded", "false");
     document.documentElement.classList.remove("share-locked");
+    bgEls().forEach(function (el) { el.removeAttribute("inert"); });
+    // aria-hidden leaves descendants focusable; [hidden] removes them from the
+    // tab order. Without this the sheet's 9 controls were invisible tab stops.
+    sheet.hidden = true;
     setStatus("", 0);
     if (lastFocus && lastFocus.focus) lastFocus.focus();
   }

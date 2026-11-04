@@ -1,0 +1,73 @@
+<link rel="stylesheet" href="/assets/support-chat.css">
+<p class="eyebrow">Access</p>
+<h1>Ask for <em>the register.</em></h1>
+<p class="lede">Access is granted per person, not per domain. Tell us who you are and what you need to check.</p>
+{{sent}}
+{{error}}
+<form class="stack" method="post" action="{{action}}">
+  <div>
+    <label for="name">Name</label>
+    <input id="name" name="name" required autocomplete="name">
+  </div>
+  <div>
+    <label for="email">Email</label>
+    <input id="email" name="email" type="email" required autocomplete="email">
+  </div>
+  <div>
+    <label for="county">County of interest</label>
+    <input id="county" name="county" autocomplete="off">
+  </div>
+  <div>
+    <label for="reason">Reason</label>
+    <select id="reason" name="reason">
+      <option>Access to the register</option>
+      <option>Correction to a record</option>
+      <option>Data partnership</option>
+      <option>Press</option>
+    </select>
+  </div>
+  <div>
+    <label for="message">Message</label>
+    <textarea id="message" name="message" required minlength="8"></textarea>
+  </div>
+  <div class="vh" aria-hidden="true">
+    <label for="website">Website</label>
+    <input id="website" name="website" tabindex="-1" autocomplete="off">
+  </div>
+  <button type="submit">Send request</button>
+</form>
+
+<section class="chat" id="chat" aria-labelledby="chat-h">
+  <h2 id="chat-h">Talk to us instead</h2>
+  <p class="lede">Same queue, same people. Leave a message here and the reply appears on this page.</p>
+
+  <div id="chat-body">
+    <div id="chat-log" role="log" aria-live="polite" aria-label="Your conversation"></div>
+
+    <div id="chat-start">
+      <div class="chat-row">
+        <label for="chat-name">Name</label>
+        <input id="chat-name" name="chat-name" autocomplete="name">
+      </div>
+      <div class="chat-row">
+        <label for="chat-email">Email <span class="muted">(optional)</span></label>
+        <input id="chat-email" name="chat-email" type="email" autocomplete="email">
+      </div>
+    </div>
+
+    <div class="chat-row">
+      <label for="chat-msg">Message</label>
+      <textarea id="chat-msg" name="chat-msg" rows="4" maxlength="4000"></textarea>
+    </div>
+
+    <p><button type="button" id="chat-send">Send message</button></p>
+    <p class="note" id="chat-status" aria-live="polite"></p>
+  </div>
+
+  <p class="chat-tools">
+    <button type="button" class="linkish" id="chat-new" hidden>Start a new conversation</button>
+  </p>
+</section>
+
+<p class="note mt">Five requests per address per hour. Nothing is sold or shared; the address is used to answer this request and nothing else.</p>
+<script src="/assets/support-chat.js" defer></script>
