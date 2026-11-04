@@ -35,9 +35,10 @@
 {{ENTITY_BLOCK}}
 
 <h2 id="calendar">Sales calendar</h2>
-<p class="lede">One cell per day. The dollar figure is <strong>gross excluding lottery and
-scratch-off</strong>; the line beneath it is fuel volume, refreshed <strong>every morning</strong>
-alongside the rest of the register. Select a day for its full breakdown.</p>
+<p class="lede">One cell per day. The figure is <strong>gross excluding lottery and
+scratch-off</strong>. Select a day for its full breakdown. Pump volumes are not shown here
+&mdash; they are measured separately and listed in the <a href="#forecourt">forecourt
+section</a> below, because the pump feed does not cover every day the till does.</p>
 
 <div class="cal-shell">
   <div class="cal-head">
@@ -49,11 +50,41 @@ alongside the rest of the register. Select a day for its full breakdown.</p>
   <div class="cal-grid" id="cal-grid"></div>
   <p class="cal-legend note">Lottery and scratch-off takings are excluded from the daily figure and
   itemised in the day breakdown. A dash means no data was extracted for that day &mdash; it is not a
-  zero. Fuel is read from the daily pump feed <strong>once a month, for the most recent days
-  only</strong>. Inside that window <strong>0 gal</strong> is a day the pumps recorded nothing;
-  outside it the day reads <strong>not collected</strong>, because no reading was taken &mdash;
-  that is not the same as stating zero. A part day (today) is marked as such rather than shown
-  as a full day's volume.</p>
+  zero. A part day (today) is marked as such rather than shown as a full day's volume.</p>
+</div>
+
+<h2 id="forecourt">Forecourt</h2>
+<p class="lede">Pump volume and fuel revenue, one row per measured day. This feed is collected
+independently of the sales register, so it only lists days that were actually read &mdash; a day
+absent here was not measured, which is not the same as a day the pumps sold nothing. Days the
+feed answered with a real zero are listed as <strong>0 gal</strong>.</p>
+
+<div class="fx" id="fx-root">
+  <div class="fx-head">
+    <div>
+      <p class="eyebrow">Measured pump feed</p>
+      <div class="fx-totals" id="fx-totals">&mdash;</div>
+    </div>
+    <p class="fx-cov" id="fx-cov"></p>
+  </div>
+  <div class="tw">
+    <table class="fx-table">
+      <caption>Fuel by measured day, most recent first</caption>
+      <thead>
+        <tr>
+          <th scope="col">Date</th>
+          <th scope="col" class="num">Gallons</th>
+          <th scope="col" class="num">Fuel revenue</th>
+          <th scope="col" class="num">Price / gal</th>
+          <th scope="col" class="num">Peak hour</th>
+        </tr>
+      </thead>
+      <tbody id="fx-body"></tbody>
+    </table>
+  </div>
+  <p class="fx-note note" id="fx-note"></p>
+  <noscript><p class="note">The forecourt table needs JavaScript. The measured daily figures are
+  also available from the day breakdown in the calendar above.</p></noscript>
 </div>
 
 <div class="day-modal" id="day-modal" role="dialog" aria-modal="true" aria-labelledby="dm-title" hidden>
@@ -68,6 +99,7 @@ alongside the rest of the register. Select a day for its full breakdown.</p>
 
 <script type="application/json" id="cal-data">{{calendar_json}}</script>
 <script type="application/json" id="cal-key">{{store_key}}</script>
+<script type="application/json" id="fx-data">{{fuel_json}}</script>
 
 <h2>Periods</h2>
 <div class="tw">
