@@ -111,6 +111,11 @@ pub fn autodetect_cookie_candidates() -> Vec<PathBuf> {
         "/run/tor/control.authcookie".into(),
         "/var/lib/tor/control_auth_cookie".into(),
         "/tmp/tor_data/control_auth_cookie".into(),
+        // User-scoped daemons (systemd `tor-user`, the ops layout persisted at
+        // ~/.config/tor/torrc-user) keep their cookie outside /tmp/tor_data and
+        // outside the Tallow data dir. Without these, a healthy 9151 daemon
+        // fails AutoDetect auth and is reported as "no system Tor".
+        "/tmp/tor_user/control_auth_cookie".into(),
     ];
     if let Some(base) = tallow_tor_base_dir() {
         // An external daemon run with the data dir as its DataDirectory.
@@ -322,12 +327,102 @@ impl TorControlPort {
         )))
     }
 
-    /// Convenience wrapper: retrieve the current exit-node IP address.
+    /// Issue a `GETINFO` command and return the full multi-line value.
+    ///
+    /// Multi-line replies look like:
+    /// ```text
+    /// 250+circuit-status=
+    /// 479 BUILT $A~n1,$B~n2,$C~n3 ...
+    /// .
+    /// 250 OK
+    /// ```
+    /// [`get_info`] returns only the remainder of the header line (empty here),
+    /// so callers that need the body — circuit-status, ns/id/&lt;fpr&gt; — must use
+    /// this instead.
+    pub async fn get_info_multiline(&mut self, key: &str) -> Result<String, TorError> {
+        self.send_command(&format!("GETINFO {key}\r\n")).await?;
+        let response = self.read_response().await?;
+
+        let mut in_body = false;
+        let mut out = String::new();
+        for line in &response {
+            if !in_body {
+                if let Some(rest) = line.strip_prefix("250+") {
+                    if let Some((k, v)) = rest.split_once('=') {
+                        if k == key {
+                            in_body = true;
+                            if !v.is_empty() {
+                                out.push_str(v);
+                                out.push('\n');
+                            }
+                        }
+                    }
+                    continue;
+                }
+                continue;
+            }
+            if line == "." || line.starts_with("250 ") {
+                break;
+            }
+            out.push_str(line);
+            out.push('\n');
+        }
+
+        if in_body {
+            Ok(out)
+        } else {
+            Err(TorError::Protocol(format!(
+                "no multi-line value for {key}: {response:?}"
+            )))
+        }
+    }
+
+    /// Retrieve the IP address of the exit hop of every BUILT circuit.
+    ///
+    /// `GETINFO address` is **not** the exit: it is the daemon's own detected
+    /// address and returns `0.0.0.0` for a client-only Tor, which made
+    /// `--tor`'s cross-check always fail. The circuit exit is only obtainable
+    /// as a fingerprint from `circuit-status` plus an `ns/id/<fpr>` lookup,
+    /// which carries the relay's IP.
+    pub async fn get_exit_ips(&mut self) -> Result<Vec<IpAddr>, TorError> {
+        let circuits = self.get_info_multiline("circuit-status").await?;
+        let fingerprints = exit_fingerprints(&circuits);
+        if fingerprints.is_empty() {
+            return Err(TorError::Protocol(
+                "no BUILT circuit with an exit hop".to_string(),
+            ));
+        }
+
+        let mut ips: Vec<IpAddr> = Vec::new();
+        // Cover the whole circuit table: a Tor daemon commonly holds dozens of
+        // BUILT circuits, and the one the browser used is rarely the first.
+        // Capping this (it was 4) made the cross-check miss the browser's exit
+        // and report a false "proxy may be bypassed" warning.
+        for fp in fingerprints.into_iter().take(32) {
+            let ns = self.get_info_multiline(&format!("ns/id/{fp}")).await?;
+            if let Some(ip) = parse_ns_id_ip(&ns) {
+                if !ips.contains(&ip) {
+                    ips.push(ip);
+                }
+            }
+        }
+
+        if ips.is_empty() {
+            Err(TorError::Protocol(
+                "could not resolve any circuit exit relay address".to_string(),
+            ))
+        } else {
+            Ok(ips)
+        }
+    }
+
+    /// Retrieve the exit-node IP of the first BUILT circuit.
     pub async fn get_exit_ip(&mut self) -> Result<IpAddr, TorError> {
-        let addr_str = self.get_info("address").await?;
-        addr_str.parse::<IpAddr>().map_err(|e| {
-            TorError::Protocol(format!("invalid IP from Tor: {e}"))
-        })
+        self.get_exit_ips()
+            .await?
+            .into_iter()
+            .next()
+            .ok_or_else(|| TorError::Protocol("no circuit exit".to_string()))
     }
 
     /// Resolve a hostname through the Tor network via the control-port
@@ -362,12 +457,20 @@ impl TorControlPort {
 
     /// Read a complete (possibly multi-line) control-port response.
     ///
-    /// Responses consist of one or more lines:
-    ///   - Continuation lines: `{code}-{text}`
-    ///   - Final line:         `{code} {text}`
+    /// Two reply shapes exist:
+    ///   - plain:      `250-KEY=value` continuation lines, then `250 OK`
+    ///   - data reply: `250+KEY=` header, value lines, a lone `.`, then `250 OK`
+    ///
+    /// The terminator of a plain reply is the first line whose 4th byte is a
+    /// space. That test must NOT be applied inside a data reply: a value line
+    /// like `479 BUILT $…` also has a space at index 3, which previously ended
+    /// the read after the first circuit and made every multi-line GETINFO
+    /// (`circuit-status`, `ns/id/<fpr>`) look empty.
     async fn read_response(&mut self) -> Result<Vec<String>, TorError> {
         let mut lines = Vec::new();
-        loop {
+        let mut in_data = false;
+        // Hard cap: a malformed peer must not spin here forever.
+        for _ in 0..10_000 {
             let mut line = String::new();
             let n = self
                 .reader
@@ -381,9 +484,17 @@ impl TorControlPort {
             }
             let trimmed = line.trim_end().to_string();
 
-            // Determine if this is the final line.
-            // Final lines have a space as the 4th character; continuation
-            // lines have a dash (or '+' for data replies).
+            if in_data {
+                let done = trimmed == ".";
+                lines.push(trimmed);
+                if done {
+                    in_data = false;
+                }
+                continue;
+            }
+
+            // A data reply starts with `250+KEY=`.
+            let is_data_header = trimmed.starts_with("250+");
             let is_final = trimmed
                 .as_bytes()
                 .get(3)
@@ -391,6 +502,10 @@ impl TorControlPort {
 
             lines.push(trimmed);
 
+            if is_data_header {
+                in_data = true;
+                continue;
+            }
             if is_final {
                 break;
             }
@@ -469,9 +584,93 @@ fn parse_resolve_response(response: &[String]) -> Result<IpAddr, TorError> {
 // Tests
 // ---------------------------------------------------------------------------
 
+/// Exit-hop fingerprint of every BUILT circuit, in the order Tor reports them.
+///
+/// A `circuit-status` line looks like:
+/// `479 BUILT $AA~n1,$BB~n2,$CC~n3 BUILD_FLAGS=... PURPOSE=GENERAL`
+/// Only the last hop is the exit. Pure so it is testable without a daemon.
+pub fn exit_fingerprints(circuit_status: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for line in circuit_status.lines() {
+        if !line.contains(" BUILT ") {
+            continue;
+        }
+        let Some(path_start) = line.find('$') else {
+            continue;
+        };
+        let path_end = line.find(" BUILD").unwrap_or(line.len());
+        let path = &line[path_start..path_end];
+        let Some(pos) = path.rfind('$') else {
+            continue;
+        };
+        let fp: String = path[pos + 1..]
+            .chars()
+            .take_while(|c| c.is_ascii_hexdigit())
+            .collect();
+        if fp.len() == 40 && !out.contains(&fp) {
+            out.push(fp);
+        }
+    }
+    out
+}
+
+/// Parse the relay IP out of an `ns/id/<fpr>` descriptor:
+/// `r Unnamed <id> <digest> 2038-01-01 00:00:00 185.34.33.2 31415 0`
+/// (after the leading `r ` token, the address is field 5).
+pub fn parse_ns_id_ip(ns: &str) -> Option<IpAddr> {
+    for line in ns.lines() {
+        if let Some(rest) = line.strip_prefix("r ") {
+            let fields: Vec<&str> = rest.split_whitespace().collect();
+            if fields.len() >= 6 {
+                if let Ok(ip) = fields[5].parse::<IpAddr>() {
+                    return Some(ip);
+                }
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn circuit_status_yields_the_exit_hop_only() {
+        let status = "479 BUILT $1E3E6A44516ADB4AF11584EBFCA2C965F322DE44~JulRelay,\
+$1FE6D59BC44493017A8CDE25DF300D08BA80CCDD~Zwo,\
+$D581E12AFF25CCC95F22FA20C949571B5A191BD8~NTH111R8 BUILD_FLAGS=NEED_CAPACITY \
+PURPOSE=GENERAL TIME_CREATED=2026-10-18T09:36:57\n\
+500 EXTENDED $1E3E6A44516ADB4AF11584EBFCA2C965F322DE44~JulRelay PURPOSE=GENERAL\n\
+501 BUILT $83F02FD5FEA0B87A6FB18EEC52E3006766E1E92E~Kanellos,\
+$9DA5284A51021A711ECAA677C81E5408222B9F2A~Bifrost,\
+$C337CD25287841F51726EB3BF33EB7412ACD9DB3~NTH111R3 PURPOSE=GENERAL\n";
+
+        let fps = exit_fingerprints(status);
+        assert_eq!(
+            fps,
+            vec![
+                "D581E12AFF25CCC95F22FA20C949571B5A191BD8".to_string(),
+                "C337CD25287841F51726EB3BF33EB7412ACD9DB3".to_string(),
+            ]
+        );
+        // EXTENDED lines have no exit hop yet and must be skipped.
+        assert!(!fps.contains(&"1E3E6A44516ADB4AF11584EBFCA2C965F322DE44".to_string()));
+        assert!(exit_fingerprints("").is_empty());
+    }
+
+    #[test]
+    fn ns_id_descriptor_carries_the_relay_address() {
+        let ns = "r Unnamed 1xscocncfoymQVjhBq13CiEWD+4 OTNHLpjdn9GdwgTeU/AxTyKhsBk \
+2038-01-01 00:00:00 185.34.33.2 31415 0\na [2a00:99a0:0:1000::2]:31415\n\
+s Exit Fast Guard Running Stable V2Dir Valid\n";
+        assert_eq!(
+            parse_ns_id_ip(ns),
+            Some("185.34.33.2".parse::<IpAddr>().unwrap())
+        );
+        assert_eq!(parse_ns_id_ip("s Exit Fast\n"), None);
+        assert_eq!(parse_ns_id_ip(""), None);
+    }
 
     #[test]
     fn tor_error_display() {

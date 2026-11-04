@@ -426,7 +426,9 @@ pub fn unified_get(
     #[cfg(feature = "stealth-http")]
     {
         let proxy = detect_proxy_url();
-        let (status, body) =
+        // `unified_get`'s contract is `(status, body)` — headers are surfaced by
+        // the header-carrying path in `http_get`, not by this entry point.
+        let (status, body, _headers) =
             super::stealth_http::get_blocking(&stealth_profile(), url, headers, proxy.as_deref())?;
         Ok((status, body.into_bytes()))
     }
@@ -461,12 +463,12 @@ fn http_get(args: Vec<Value>) -> StdlibResult {
         let started = Instant::now();
         let proxy = detect_proxy_url();
         match super::stealth_http::get_blocking(&stealth_profile(), &url, &hdrs, proxy.as_deref()) {
-            Ok((status, body)) => {
+            Ok((status, body, resp_headers)) => {
                 return Ok(build_response_value(
                     status,
                     body.into_bytes(),
                     &url,
-                    vec![],
+                    resp_headers,
                     elapsed_ms_since(started),
                 ));
             }
@@ -570,12 +572,12 @@ fn http_post(args: Vec<Value>) -> StdlibResult {
             body.as_bytes(),
             proxy.as_deref(),
         ) {
-            Ok((status, resp_body)) => {
+            Ok((status, resp_body, resp_headers)) => {
                 return Ok(build_response_value(
                     status,
                     resp_body.into_bytes(),
                     &url,
-                    vec![],
+                    resp_headers,
                     elapsed_ms_since(started),
                 ));
             }
@@ -923,6 +925,47 @@ mod tests {
                     matches!(time_ms.unwrap(), Value::Int(ms) if *ms == 7),
                     "time_ms should preserve elapsed milliseconds as an integer"
                 );
+            }
+            other => panic!("expected Response struct, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn response_value_carries_response_headers_map() {
+        // Regression guard. The stealth-http path (on by default via
+        // `default = ["stealth-http"]`) used to build the Response with a hardcoded
+        // empty header vector, so `Response.headers` was always `{}` even though
+        // stdlib/http.tl declares the field and it type-checks cleanly. Any `.tl`
+        // script reading Location/Set-Cookie/security headers silently got nothing.
+        let response = build_response_value(
+            200,
+            b"ok".to_vec(),
+            "https://example.test",
+            vec![
+                ("server".to_string(), "Google Frontend".to_string()),
+                ("x-powered-by".to_string(), "Next.js".to_string()),
+            ],
+            5,
+        );
+
+        match &response {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "Response");
+                let headers = fields
+                    .iter()
+                    .find(|(field, _)| field == "headers")
+                    .map(|(_, value)| value)
+                    .expect("Response must include headers");
+                match headers {
+                    Value::Map(entries) => {
+                        assert_eq!(entries.len(), 2, "headers must not be dropped to an empty map");
+                        assert_eq!(entries[0].0.as_string(), "server");
+                        assert_eq!(entries[0].1.as_string(), "Google Frontend");
+                        assert_eq!(entries[1].0.as_string(), "x-powered-by");
+                        assert_eq!(entries[1].1.as_string(), "Next.js");
+                    }
+                    other => panic!("Response.headers must be a Map, got {other:?}"),
+                }
             }
             other => panic!("expected Response struct, got {other:?}"),
         }

@@ -60,7 +60,7 @@ impl ExtractResult {
 /// Run one full stealth extraction against the appropriate pool.
 ///
 /// `anon=false` → direct egress pool (clear IP).
-/// `anon=true`  → Tor-backed pool (socks5://127.0.0.1:9050).
+/// `anon=true`  → Tor-backed pool (see [`tor_socks_url`]; default socks5://127.0.0.1:9050).
 ///
 /// The pool pairs `acquire()` with `release(index)` — we call release
 /// explicitly (so cookies/cache are recycled) even on the error path.
@@ -75,7 +75,13 @@ pub async fn extract(
     // Fail fast if an anon (Tor) request arrives while Tor is down, rather
     // than letting the browser hang trying to connect through a dead SOCKS.
     if anon && !tor_up() {
-        return ExtractResult::error(url, "anonymous mode requested but Tor (127.0.0.1:9050) is not up");
+        return ExtractResult::error(
+            url,
+            format!(
+                "anonymous mode requested but Tor ({}) is not up",
+                tor_socks_url()
+            ),
+        );
     }
 
     let handle = match target.acquire().await {
@@ -163,14 +169,30 @@ pub async fn extract(
     result
 }
 
+/// Tor SOCKS endpoint used for `anon=true` egress.
+///
+/// Defaults to the system Tor port 9050. Override with `TALLOW_TOR_SOCKS`
+/// (`socks5://host:port` or `socks5h://host:port`) when Tor listens
+/// elsewhere — e.g. the rootless user daemon on 9150.
+pub fn tor_socks_url() -> String {
+    std::env::var("TALLOW_TOR_SOCKS")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "socks5://127.0.0.1:9050".to_string())
+}
+
 /// Quick TCP check that the local Tor SOCKS port is accepting connections.
 fn tor_up() -> bool {
-    use std::net::TcpStream;
-    TcpStream::connect_timeout(
-        &"127.0.0.1:9050".parse().unwrap(),
-        std::time::Duration::from_millis(1500),
-    )
-    .is_ok()
+    use std::net::{SocketAddr, TcpStream};
+    let host = tor_socks_url()
+        .trim_start_matches("socks5h://")
+        .trim_start_matches("socks5://")
+        .to_string();
+    let Ok(addr) = host.parse::<SocketAddr>() else {
+        return false;
+    };
+    TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(1500)).is_ok()
 }
 
 /// Dow Jones Cxense-metered family — served full body client-side; use the

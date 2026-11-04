@@ -9970,13 +9970,31 @@ impl Interpreter {
                         _ => None,
                     }
                 };
+                // NOTE: `proxy:` as a *named* argument does not survive the
+                // method-call path (call_method forwards positional args only),
+                // so this lookup alone leaves `proxy` as None and the browser
+                // goes DIRECT with the real IP and no warning. Honour the
+                // documented environment fallback (`TALLOW_PROXY`) and warn
+                // when neither is present, matching BrowserPool.create.
+                let launch_proxy = named_args
+                    .iter()
+                    .find(|(n, _)| n.as_deref() == Some("proxy"))
+                    .map(|(_, v)| v.as_string())
+                    .filter(|s| !s.trim().is_empty())
+                    .or_else(|| {
+                        std::env::var("TALLOW_PROXY")
+                            .ok()
+                            .filter(|s| !s.trim().is_empty())
+                    });
+                if launch_proxy.is_none() {
+                    eprintln!(
+                        "[tallow] warn: Browser.launch egress is DIRECT (real-IP leak risk): no proxy configured. Set TALLOW_PROXY, or use BrowserPool.create(..., {{proxy: \"socks5://127.0.0.1:9150\"}}) for Tor."
+                    );
+                }
                 let config = crate::browser::BrowserConfig {
                     headless: headless_override.unwrap_or(true),
                     stealth: true,
-                    proxy: named_args
-                        .iter()
-                        .find(|(n, _)| n.as_deref() == Some("proxy"))
-                        .map(|(_, v)| v.as_string()),
+                    proxy: launch_proxy,
                     ..Default::default()
                 };
                 let rt = get_browser_runtime();

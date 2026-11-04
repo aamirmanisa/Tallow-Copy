@@ -679,6 +679,28 @@ pub fn find_camoufox() -> Option<PathBuf> {
             return Some(p);
         }
     }
+    // Camoufox JS/Node installs: `camoufox-js`, the Camoufox npm package and
+    // the Camofox server all unpack the real launcher under
+    // `~/.cache/camoufox-node` (overridable with CAMOUFOX_INSTALL_DIR). The
+    // managed dir and the Python package layout above do not cover it, so a
+    // box with Camoufox installed but no `camoufox` shim on PATH silently fell
+    // back to Chromium for `--tor`.
+    let mut js_dirs: Vec<PathBuf> = Vec::new();
+    if let Some(d) = std::env::var_os("CAMOUFOX_INSTALL_DIR") {
+        js_dirs.push(PathBuf::from(d));
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        js_dirs.push(PathBuf::from(&home).join(".cache/camoufox-node"));
+        js_dirs.push(PathBuf::from(&home).join(".cache/camoufox-node/camoufox"));
+    }
+    for dir in js_dirs {
+        for cand in ["camoufox-bin", "camoufox", "camoufox/camoufox", "camoufox-esr"] {
+            let p = dir.join(cand);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
     // Camoufox Python default install (~/.cache/camoufox/browsers/official/<ver>/camoufox).
     // This is the Juggler-enabled Firefox the Camoufox pip package fetches; prefer
     // it over stock firefox so Firefox-family backends actually speak Juggler.

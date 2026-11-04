@@ -1774,6 +1774,258 @@ fn write_analytics_pac(socks_port: u16) -> Option<String> {
     Some(format!("file://{path}"))
 }
 
+/// Extract the port from a proxy URL such as `socks5://127.0.0.1:9150`,
+/// `socks5h://localhost:9150` or a bare `127.0.0.1:9150` / `9150`.
+fn socks_port_from_url(value: &str) -> Option<u16> {
+    let rest = value
+        .split_once("://")
+        .map(|(_, r)| r)
+        .unwrap_or(value)
+        .trim_end_matches('/');
+    // Last ':' segment is the port (`[::1]:9050` included).
+    rest.rsplit(':').next()?.parse::<u16>().ok().filter(|p| *p > 0)
+}
+
+#[cfg(test)]
+mod tor_egress_tests {
+    use super::*;
+
+    #[test]
+    fn socks_port_parses_proxy_urls() {
+        assert_eq!(socks_port_from_url("socks5h://127.0.0.1:9150"), Some(9150));
+        assert_eq!(socks_port_from_url("socks5://localhost:9050"), Some(9050));
+        assert_eq!(socks_port_from_url("127.0.0.1:9050"), Some(9050));
+        assert_eq!(socks_port_from_url("9150"), Some(9150));
+        assert_eq!(socks_port_from_url("socks5://[::1]:9050"), Some(9050));
+        assert_eq!(socks_port_from_url("not-a-url"), None);
+        assert_eq!(socks_port_from_url("socks5://127.0.0.1:0"), None);
+    }
+
+    fn check(
+        browser_ip: Option<&str>,
+        exit_ips: &[&str],
+        error: Option<&str>,
+    ) -> TorEgressCheck {
+        TorEgressCheck {
+            browser_ip: browser_ip.map(str::to_string),
+            exit_ips: exit_ips.iter().map(|s| s.to_string()).collect(),
+            rtc_candidates: Vec::new(),
+            error: error.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn verdict_is_derived_from_evidence_not_the_flag() {
+        // Browser IP equal to a live circuit exit = proven Tor egress.
+        assert!(check(Some("1.2.3.4"), &["5.6.7.8", "1.2.3.4"], None)
+            .verdict()
+            .starts_with("ENABLED"));
+        // No matching exit = the browser did not use any Tor circuit we run.
+        assert!(check(Some("1.2.3.4"), &["5.6.7.8"], None)
+            .verdict()
+            .starts_with("WARNING"));
+        // No control-port cross-check: honest "active, unverified".
+        assert!(check(Some("1.2.3.4"), &[], None)
+            .verdict()
+            .starts_with("ACTIVE"));
+        // A failed probe must never read as green.
+        assert!(check(None, &["5.6.7.8"], Some("ERR:blocked"))
+            .verdict()
+            .starts_with("UNVERIFIED"));
+        assert!(check(None, &[], None).verdict().starts_with("UNVERIFIED"));
+    }
+
+    #[test]
+    fn webrtc_candidates_are_reported_as_a_leak() {
+        let clean = check(Some("1.2.3.4"), &["1.2.3.4"], None);
+        assert!(clean.leaks().contains("no ICE candidates"));
+
+        let mut leaky = check(Some("1.2.3.4"), &["1.2.3.4"], None);
+        leaky.rtc_candidates = vec![
+            "candidate:1 1 udp 2122260223 192.168.4.27 54321 typ host".to_string(),
+        ];
+        let msg = leaky.leaks();
+        assert!(msg.contains("192.168.4.27"), "must name the exposed address");
+        assert!(msg.contains("1 ICE candidate"));
+    }
+}
+
+/// Browser-level egress evidence gathered after the first navigation.
+///
+/// `--tor` used to print "ENABLED" whenever the flag was passed, regardless of
+/// whether the browser could actually reach Tor. This records what the page
+/// itself reported (an in-page request to an IP echo service) so the banner can
+/// be derived from evidence: a browser IP equal to the daemon's circuit exit is
+/// proof the traffic went through Tor, a mismatch is a leak, and no answer is
+/// reported as unverified rather than green.
+struct TorEgressCheck {
+    browser_ip: Option<String>,
+    exit_ips: Vec<String>,
+    rtc_candidates: Vec<String>,
+    error: Option<String>,
+}
+
+impl TorEgressCheck {
+    fn verdict(&self) -> String {
+        match (&self.browser_ip, self.exit_ips.is_empty()) {
+            (Some(b), false) if self.exit_ips.iter().any(|e| e == b) => format!(
+                "ENABLED — verified exit {b} (browser egress matched a live Tor circuit)"
+            ),
+            (Some(b), false) => format!(
+                "WARNING — browser egress {b} matches none of the Tor circuit exits {:?}; \
+                 the proxy may be bypassed",
+                self.exit_ips
+            ),
+            (Some(b), true) => format!(
+                "ACTIVE — browser egress {b} (circuit exits not cross-checked: control port \
+                 did not answer)"
+            ),
+            (None, _) => match &self.error {
+                Some(e) => format!(
+                    "UNVERIFIED — browser egress probe failed ({e}); the proxy is configured \
+                     but the path is unproven"
+                ),
+                None => "UNVERIFIED — egress probe returned no address".to_string(),
+            },
+        }
+    }
+
+    /// WebRTC leak summary. With a proxy active every candidate that is not
+    /// proxy-only exposes an address the page should never learn (host
+    /// candidates = the machine's LAN/real address).
+    fn leaks(&self) -> String {
+        if self.rtc_candidates.is_empty() {
+            return "WebRTC: no ICE candidates gathered (proxy-only)".to_string();
+        }
+        let ips: Vec<String> = self
+            .rtc_candidates
+            .iter()
+            .filter_map(|c| c.split_whitespace().nth(4).map(str::to_string))
+            .collect();
+        format!(
+            "WebRTC: {} ICE candidate(s) exposed [{}]",
+            self.rtc_candidates.len(),
+            ips.join(", ")
+        )
+    }
+}
+
+/// In-page probe: public egress IP + WebRTC ICE candidates.
+///
+/// Runs in the page (so it traverses exactly the proxy the engine applied),
+/// writes a JSON result to a global, and is polled by the caller — Juggler's
+/// `Runtime.evaluate` does not await promises, so this shape works on both the
+/// CDP and Juggler transports.
+const EGRESS_PROBE_JS: &str = r#"(function(){
+window.__tallowEgress='';
+(async function(){
+  var out={ip:'',rtc:[]};
+  try{
+    var j=await fetch('https://api.ipify.org?format=json',{cache:'no-store'}).then(function(r){return r.json()});
+    out.ip=j.ip;
+  }catch(e){ out.ip='ERR:'+e; }
+  try{
+    out.rtc=await new Promise(function(res){
+      var pc=new RTCPeerConnection({iceServers:[]});
+      var c=[];
+      pc.onicecandidate=function(ev){
+        if(ev.candidate){ c.push(ev.candidate.candidate); }
+        else { try{pc.close();}catch(_){} res(c); }
+      };
+      try{
+        pc.createDataChannel('t');
+        pc.createOffer().then(function(o){pc.setLocalDescription(o);});
+      }catch(e){ res(c); return; }
+      setTimeout(function(){ try{pc.close();}catch(_){} res(c); },2500);
+    });
+  }catch(e){}
+  window.__tallowEgress=JSON.stringify(out);
+})();
+return 'pending';})()"#;
+
+/// Re-read the live circuit exit IPs after the browser has navigated.
+///
+/// A snapshot taken before launch only contains circuits that existed then;
+/// Tor builds a fresh circuit for a new stream, so the browser's own exit may
+/// legitimately be missing from it (false WARNING). Querying again after the
+/// page load is what makes the cross-check meaningful.
+fn live_exit_ips(rt: &tokio::runtime::Runtime, socks_port: u16, control_port: u16) -> Vec<String> {
+    rt.block_on(async {
+        match tallow::tor::TorManager::detect_system_tor_ports(&[(socks_port, control_port)])
+            .await
+        {
+            Some(mut inst) => match inst.connect_control().await {
+                Ok(ctrl) => ctrl
+                    .get_exit_ips()
+                    .await
+                    .map(|v| v.iter().map(|i| i.to_string()).collect())
+                    .unwrap_or_default(),
+                Err(_) => Vec::new(),
+            },
+            None => Vec::new(),
+        }
+    })
+}
+
+/// Drive [`EGRESS_PROBE_JS`] through a backend-specific `evaluate` closure and
+/// return the parsed evidence. Bounded (~4.5s); never panics, never blocks
+/// longer than the loop.
+fn probe_browser_egress<F>(eval: F, exit_ips: Vec<String>) -> TorEgressCheck
+where
+    F: Fn(&str) -> Option<String>,
+{
+    let _ = eval(EGRESS_PROBE_JS);
+
+    for _ in 0..18 {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        let Some(raw) = eval("window.__tallowEgress||''") else {
+            continue;
+        };
+        if raw.is_empty() {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else {
+            return TorEgressCheck {
+                browser_ip: None,
+                exit_ips,
+                rtc_candidates: Vec::new(),
+                error: Some(format!("unexpected probe output: {raw}")),
+            };
+        };
+        let ip = v.get("ip").and_then(|x| x.as_str()).unwrap_or("");
+        let rtc: Vec<String> = v
+            .get("rtc")
+            .and_then(|x| x.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|c| c.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        return TorEgressCheck {
+            browser_ip: if ip.is_empty() || ip.starts_with("ERR:") {
+                None
+            } else {
+                Some(ip.to_string())
+            },
+            exit_ips,
+            rtc_candidates: rtc,
+            error: if ip.starts_with("ERR:") {
+                Some(ip.to_string())
+            } else {
+                None
+            },
+        };
+    }
+
+    TorEgressCheck {
+        browser_ip: None,
+        exit_ips,
+        rtc_candidates: Vec::new(),
+        error: Some("egress probe timed out".to_string()),
+    }
+}
+
 /// Handle a single client connection on the signal server.
 /// Protocol (line-oriented, newline-terminated):
 ///   Sender:   `REGISTER <code-phrase> <quic-port>\n`
@@ -6991,6 +7243,15 @@ fn real_main() -> anyhow::Result<()> {
                     // Build BrowserConfig: config file as base, CLI flags override
                     let mut browser_config = full_config.browser.to_browser_config();
 
+                    // Tor state that must outlive this block: the manager guard
+                    // owns any daemon we spawn (dropping it kills the child), the
+                    // resolved ports drive the proxy, and the exit IP is what the
+                    // browser's own egress is checked against.
+                    let mut _tor_guard: Option<tallow::tor::TorManager> = None;
+                    let mut tor_ports: Option<(u16, u16)> = None;
+                    let mut tor_exit_ips: Vec<String> = Vec::new();
+                    let mut tor_check: Option<TorEgressCheck> = None;
+
                     // CLI overrides
                     if *headless {
                         browser_config.headless = true;
@@ -7005,30 +7266,78 @@ fn real_main() -> anyhow::Result<()> {
                         if browser::download::find_camoufox().is_some() {
                             browser_config.backend = browser::process::BrowserBackend::Camoufox;
                         }
-                        // Route browser egress through a live Tor instance via
-                        // the Tor manager. Prefer the running system daemon
-                        // (avoids a port-9050 clash); if none is reachable, spawn
-                        // a managed instance. Uses socks5h:// (remote DNS) so
-                        // hostnames resolve at the exit node — no DNS leak.
+                        // Resolve a live Tor egress. Candidate (socks, control)
+                        // pairs: explicit env override, the configured tor.toml
+                        // layout, then the common daemon layouts. A SOCKS port
+                        // cannot be inferred from a control port, and probing
+                        // only 9050/9051 reports "no Tor" on any box that runs
+                        // Tor on 9150 (Tor Browser / user units).
                         use tallow::tor::TorManager;
-                        let egress = rt.block_on(async {
-                            if let Some(inst) = TorManager::detect_system_tor().await {
-                                return Some(inst.socks_port);
+                        let mut candidates: Vec<(u16, u16)> = Vec::new();
+                        if let Ok(v) = std::env::var("TALLOW_TOR_SOCKS") {
+                            if let Some(p) = socks_port_from_url(&v) {
+                                candidates.push((p, p.saturating_add(1)));
                             }
-                            let _ = TorManager::start(1).await.ok();
-                            None
-                        });
-                        match egress {
-                            Some(socks_port) => {
+                        }
+                        candidates.push((
+                            full_config.tor.ports.socks_base,
+                            full_config.tor.ports.control_base,
+                        ));
+                        candidates.push((9150, 9151));
+                        candidates.push((9050, 9051));
+                        candidates.dedup();
+
+                        // A detected daemon is used in place (never killed).
+                        // Otherwise spawn a managed one AND keep the manager for
+                        // the whole session: a temporary `let _ = start()...`
+                        // drops it immediately, and Drop kills the child — which
+                        // is exactly how `--tor` ended up pointing at a dead 9050.
+                        if let Some(mut inst) =
+                            rt.block_on(TorManager::detect_system_tor_ports(&candidates))
+                        {
+                            tor_ports = Some((inst.socks_port, inst.control_port));
+                            if let Ok(ctrl) = rt.block_on(inst.connect_control()) {
+                                if let Ok(ips) = rt.block_on(ctrl.get_exit_ips()) {
+                                    tor_exit_ips = ips.iter().map(|i| i.to_string()).collect();
+                                }
+                            }
+                        } else {
+                            match rt.block_on(TorManager::start(1)) {
+                                Ok(mut mgr) => {
+                                    if let Some(inst) = mgr.instances_mut().first_mut() {
+                                        tor_ports = Some((inst.socks_port, inst.control_port));
+                                        if let Ok(ctrl) = rt.block_on(inst.connect_control()) {
+                                            if let Ok(ips) = rt.block_on(ctrl.get_exit_ips()) {
+                                                tor_exit_ips =
+                                                    ips.iter().map(|i| i.to_string()).collect();
+                                            }
+                                        }
+                                    }
+                                    _tor_guard = Some(mgr);
+                                }
+                                Err(e) => {
+                                    eprintln!("  Tor:     FAILED — could not start a daemon: {e}");
+                                }
+                            }
+                        }
+
+                        match tor_ports {
+                            Some((socks_port, _)) => {
                                 let socks = format!("socks5h://127.0.0.1:{socks_port}");
                                 browser_config.proxy = Some(socks);
                                 browser_config.proxy_pac = write_analytics_pac(socks_port);
                             }
                             None => {
-                                // Fallback: assume the system Tor on 9050
-                                browser_config.proxy =
-                                    Some("socks5h://127.0.0.1:9050".to_string());
-                                browser_config.proxy_pac = write_analytics_pac(9050);
+                                // Never launch "through Tor" with no Tor: that is
+                                // a silent direct-egress leak behind a green banner.
+                                eprintln!(
+                                    "Refusing to launch --tor: no Tor SOCKS proxy available \
+                                     (tried control ports {:?}). Start the daemon \
+                                     (e.g. `systemctl --user start tor-user`) or pass \
+                                     TALLOW_TOR_SOCKS=socks5://127.0.0.1:<port>.",
+                                    candidates.iter().map(|(_, c)| *c).collect::<Vec<_>>()
+                                );
+                                std::process::exit(2);
                             }
                         }
                     } else if let Some(p) = proxy {
@@ -7173,6 +7482,20 @@ fn real_main() -> anyhow::Result<()> {
                             // Report analytics-kill state (Clarity/Sentry/GTM
                             // stubbed? any analytics scripts still loaded?).
                             eprintln!("  Privacy: {}", jpage.privacy_status());
+
+                            // Juggler's Runtime.evaluate does not await promises,
+                            // so the probe writes a global and we poll it.
+                            if *tor {
+                                tor_check = Some(probe_browser_egress(
+                                    |js| {
+                                        jpage
+                                            .evaluate(js)
+                                            .ok()
+                                            .and_then(|v| v.as_str().map(str::to_string))
+                                    },
+                                    tor_exit_ips.clone(),
+                                ));
+                            }
                         }
                     } else {
                         let ws_url = proc.ws_url.clone();
@@ -7206,15 +7529,52 @@ fn real_main() -> anyhow::Result<()> {
                             let title = rt.block_on(page.title()).unwrap_or_default();
                             eprintln!("  URL:     {clean_url}");
                             eprintln!("  Title:   {title}");
+
+                            // Prove the browser's OWN egress and its WebRTC
+                            // surface: an in-page probe fetches the public IP
+                            // and gathers ICE candidates. Derived verdicts only —
+                            // never a green banner from the flag alone.
+                            if *tor {
+                                tor_check = Some(probe_browser_egress(
+                                    |js| {
+                                        rt.block_on(page.evaluate_expression(js))
+                                            .ok()
+                                            .and_then(|v| v.as_str().map(str::to_string))
+                                    },
+                                    tor_exit_ips.clone(),
+                                ));
+                            }
                         }
                     }
 
-                    eprintln!("");
+                    eprintln!();
                     if let Some(ref p) = proxy_url {
                         if *tor {
-                            eprintln!(
-                                "  Tor:     ENABLED — all traffic routed through Tor network"
-                            );
+                            // Refresh the exit set now that the browser has
+                            // actually opened a stream: the pre-launch snapshot
+                            // cannot contain a circuit that did not exist yet.
+                            if let (Some(c), Some((socks, control))) =
+                                (tor_check.as_mut(), tor_ports)
+                            {
+                                for ip in live_exit_ips(&rt, socks, control) {
+                                    if !c.exit_ips.contains(&ip) {
+                                        c.exit_ips.push(ip);
+                                    }
+                                }
+                            }
+                            // Derived from evidence gathered above, never from
+                            // the presence of the --tor flag.
+                            let verdict = match &tor_check {
+                                Some(c) => c.verdict(),
+                                None => format!(
+                                    "UNVERIFIED — proxy configured as {p}, no navigation \
+                                     probe ran (open a URL to verify egress)"
+                                ),
+                            };
+                            eprintln!("  Tor:     {verdict}");
+                            if let Some(c) = &tor_check {
+                                eprintln!("  Leaks:   {}", c.leaks());
+                            }
                         } else {
                             eprintln!("  Proxy:   {p}");
                         }
@@ -7726,13 +8086,47 @@ fn real_main() -> anyhow::Result<()> {
                 }
                 TorAction::Status => {
                     let rt = tokio::runtime::Runtime::new().unwrap();
-                    match rt.block_on(tallow::tor::TorManager::detect_system_tor()) {
-                        Some(inst) => {
-                            eprintln!("System Tor detected:");
-                            eprintln!("  SOCKS: socks5://127.0.0.1:{}", inst.socks_port);
-                            eprintln!("  Control: {}", inst.control_port);
+                    let cfg = tallow::browser::config::BrowserFullConfig::load();
+                    let mut candidates: Vec<(u16, u16)> = Vec::new();
+                    if let Ok(v) = std::env::var("TALLOW_TOR_SOCKS") {
+                        if let Some(p) = socks_port_from_url(&v) {
+                            candidates.push((p, p.saturating_add(1)));
                         }
-                        None => eprintln!("No system Tor detected on default ports (9050/9051)."),
+                    }
+                    candidates.push((cfg.tor.ports.socks_base, cfg.tor.ports.control_base));
+                    candidates.push((9150, 9151));
+                    candidates.push((9050, 9051));
+                    candidates.dedup();
+
+                    match rt
+                        .block_on(tallow::tor::TorManager::detect_system_tor_ports(&candidates))
+                    {
+                        Some(mut inst) => {
+                            eprintln!("Tor detected:");
+                            eprintln!("  SOCKS:   socks5://127.0.0.1:{}", inst.socks_port);
+                            eprintln!("  Control: {}", inst.control_port);
+                            let exits = rt.block_on(async {
+                                match inst.connect_control().await {
+                                    Ok(ctrl) => ctrl.get_exit_ips().await.ok(),
+                                    Err(_) => None,
+                                }
+                            });
+                            match exits {
+                                Some(ips) if !ips.is_empty() => {
+                                    let list: Vec<String> =
+                                        ips.iter().map(|i| i.to_string()).collect();
+                                    eprintln!("  Exits:   {}", list.join(", "));
+                                }
+                                _ => eprintln!(
+                                    "  Exits:   unknown (control port answered but no BUILT \
+                                     circuit with an exit yet)"
+                                ),
+                            }
+                        }
+                        None => eprintln!(
+                            "No Tor daemon found (tried control ports {:?}).",
+                            candidates.iter().map(|(_, c)| *c).collect::<Vec<_>>()
+                        ),
                     }
                 }
             }
@@ -15524,6 +15918,10 @@ struct ModuleSignals {
     /// Distinct inline interp builtin fns for this module.
     inline_fns: Vec<String>,
     method_arm_count: usize,
+    /// Object-type arm keys found in the module's `pub fn dispatch_method(`.
+    /// Retained (not merely counted) so the register can show *which* objects are
+    /// routable. See the `reachability_scope` field in the capabilities JSON.
+    method_arm_keys: Vec<String>,
     facade_header: bool,
     /// file:line evidence citations, filled by the scanner.
     evidence: Vec<String>,
@@ -15545,6 +15943,7 @@ impl ModuleSignals {
             probe_uncertain: 0,
             inline_fns: Vec::new(),
             method_arm_count: 0,
+            method_arm_keys: Vec::new(),
             facade_header: false,
             evidence: Vec::new(),
         }
@@ -16279,8 +16678,9 @@ fn scan_module_cap(
         }
         if let Some((s1, e1)) = fn_body_range(&san, "pub fn dispatch_method(") {
             let body = &rs_src[s1..e1];
-            let (_mkeys, mcount) = dispatch_arm_keys(body);
+            let (mkeys, mcount) = dispatch_arm_keys(body);
             sig.method_arm_count = mcount;
+            sig.method_arm_keys = mkeys;
         }
         // Header self-declaration + marker evidence with file:line.
         let lines: Vec<&str> = rs_src.lines().collect();
@@ -16505,6 +16905,13 @@ fn scan_module_cap(
         "gated_fns": sig.declared_gated,
         "dispatch_arm_count": sig.arm_keys.len(),
         "method_arm_count": sig.method_arm_count,
+        "method_arm_keys": sig.method_arm_keys,
+        // Names the EXACT scope `reachable_fns` / `unreachable_fns` are computed over.
+        // Without it, "unreachable" reads as "not implemented", which is wrong: a fn
+        // served by an interpreter `("Object", "method")` arm is reachable from .tl
+        // even when no stdlib dispatch arm answers it. The `browser` module reports
+        // 46 unreachable, of which 38 are interpreter-wired and only 8 are absent.
+        "reachability_scope": "stdlib dispatch arms + inline interp.rs builtins; interpreter method arms are NOT counted",
         "inline_interp_fns": sig.inline_fns,
         "runtime_probed": probe,
         "probe_uncertain": sig.probe_uncertain,
