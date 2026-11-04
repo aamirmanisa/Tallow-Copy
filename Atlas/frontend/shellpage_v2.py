@@ -64,6 +64,24 @@ SHEET = """
       </svg>
     </button>
   </div>
+  <div class="share-card" id="share-card">
+    <div class="share-card-preview">
+      <span class="share-card-mark" aria-hidden="true">A</span>
+      <p class="share-card-kicker">Texas counter register</p>
+      <p class="share-card-title" id="share-card-title">Every counter, every till. <em>one living record.</em></p>
+      <p class="share-card-dest" id="share-card-dest"></p>
+    </div>
+    <div class="share-card-body">
+      <label class="share-card-lbl" for="share-msg">Add a message</label>
+      <input type="text" class="share-card-msg" id="share-msg" maxlength="140"
+             placeholder="Say why you are sending it" autocomplete="off">
+    </div>
+  </div>
+
+  <div class="share-actions">
+    <button type="button" class="share-send" id="share-send">Send link</button>
+    <button type="button" class="share-send-copy" id="share-copy-top">Copy</button>
+  </div>
   <p class="share-url" id="share-url"></p>
 
   <div class="share-grid">
@@ -205,6 +223,7 @@ def render(facts_data, section, body, anchor_text="", ticker="", title="",
         YEAR="2026",
         CARD_TITLE="Atlas",
         GMAPS_KEY=_gmaps_key(),
+        SEC_KEY=cur,
     ))
 
 
@@ -329,7 +348,7 @@ TEMPLATE = """<!doctype html>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 
-<header class="masthead">
+<header class="masthead" data-sec="{SEC_KEY}">
   <div class="mast-in">
     <a class="brand" href="/">
       <span class="brand-mark">A</span>
