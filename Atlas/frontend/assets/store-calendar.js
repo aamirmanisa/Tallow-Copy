@@ -273,3 +273,49 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
   else start();
 })();
+
+/* ---------------------------------------------------------------- street view + back control
+   CSP is style-src 'self'/script-src 'self', so this is an external file and the elements carry
+   data-* hooks only — an inline onclick would be silently dropped by the browser. */
+(function () {
+  var tile = document.getElementById('sv-tile');
+
+  function setFull(on) {
+    if (!tile) return;
+    tile.classList.toggle('sv-fs-on', on);
+    document.body.classList.toggle('sv-locked', on);
+    var btn = tile.querySelector('[data-sv-fullscreen]');
+    if (btn) {
+      btn.setAttribute('aria-label', on ? 'Exit full screen street view' : 'Show street view full screen');
+      var t = btn.querySelector('.sv-fs-t');
+      if (t) t.textContent = on ? 'Close' : 'Full screen';
+    }
+  }
+
+  if (tile) {
+    tile.addEventListener('click', function (ev) {
+      var btn = ev.target.closest('[data-sv-fullscreen]');
+      if (btn) { ev.preventDefault(); setFull(!tile.classList.contains('sv-fs-on')); return; }
+      var min = ev.target.closest('[data-sv-minimise]');
+      if (min) { ev.preventDefault(); setFull(false); return; }
+      // clicking the dark placeholder while full screen exits, and so does the backdrop
+      if (tile.classList.contains('sv-fs-on') && ev.target.classList.contains('sv-ph')) setFull(false);
+    });
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape' && tile.classList.contains('sv-fs-on')) { setFull(false); }
+    });
+  }
+
+  var back = document.querySelector('[data-back]');
+  if (back) {
+    back.addEventListener('click', function () {
+      // The owner asked for history.back(): return to wherever the user came from. A store page
+      // opened directly (no history entry) would leave the site, so fall back to the register.
+      if (window.history.length > 1 && document.referrer !== '') {
+        window.history.back();
+      } else {
+        window.location.href = '/stores/';
+      }
+    });
+  }
+})();
