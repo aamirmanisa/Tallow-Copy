@@ -342,10 +342,31 @@
     if (panorama && google.maps.event) google.maps.event.trigger(panorama, 'resize');
   }
 
+  /* Bearing from the panorama camera position to the store, so the view faces the building
+     rather than true north. Returns null when the two points coincide: the store was
+     geocoded from the pano itself, so there is no independent direction to derive and 0
+     (the API default) is as honest as any answer. */
+  function bearingToStore(panoLatLng) {
+    if (!panoLatLng) return null;
+    var plat = panoLatLng.lat(), plng = panoLatLng.lng();
+    var slat = parseFloat(lat), slng = parseFloat(lon);
+    if (!isFinite(plat) || !isFinite(plng) || !isFinite(slat) || !isFinite(slng)) return null;
+    /* ~0.1 m: below this the bearing is float noise, not a direction. */
+    if (Math.abs(plat - slat) < 1e-6 && Math.abs(plng - slng) < 1e-6) return null;
+    var rad = Math.PI / 180;
+    var dLng = (slng - plng) * rad;
+    var y = Math.sin(dLng) * Math.cos(slat * rad);
+    var x = Math.cos(plat * rad) * Math.sin(slat * rad) -
+            Math.sin(plat * rad) * Math.cos(slat * rad) * Math.cos(dLng);
+    var deg = Math.atan2(y, x) / rad;
+    return (deg + 360) % 360;
+  }
+
   function boot() {
+    var startHeading = 0;
     panorama = new google.maps.StreetViewPanorama(panoEl, {
       position: { lat: parseFloat(lat), lng: parseFloat(lon) },
-      pov: { heading: 0, pitch: 0 },
+      pov: { heading: startHeading, pitch: 0 },
       zoom: 1,
       addressControl: false,
       fullscreenControl: false,
@@ -356,6 +377,20 @@
       zoomControl: true,
       linksControl: true
     });
+    /* Aim at the store once the pano's own camera position is known. Done with a separate
+       getPanorama call because StreetViewPanorama does not expose the camera location of
+       the pano it settled on. Failure here is non-fatal: the view stays at heading 0. */
+    if (google.maps.StreetViewService) {
+      new google.maps.StreetViewService().getPanorama(
+        { location: { lat: parseFloat(lat), lng: parseFloat(lon) }, radius: 50 }, 
+        function (data, status) {
+          if (status !== 'OK' || !data || !data.location || !data.location.latLng) return;
+          var h = bearingToStore(data.location.latLng);
+          if (h === null) return;
+          try { panorama.setPov({ heading: h, pitch: 0 }); } catch (e) {}
+        });
+    }
+
     ph.classList.add('sv-has-pano');
     panorama.addListener('status_changed', function () {
       /* ZERO_RESULTS means no published imagery at this point — fall back visibly rather than
