@@ -1,3 +1,6 @@
+<nav class="store-back" aria-label="Breadcrumb">
+  <button type="button" class="back-btn" data-back="1" aria-label="Go back">&larr; Back</button>
+</nav>
 <p class="eyebrow">Counter record</p>
 <h1>{{name}}</h1>
 <div class="store-head">
@@ -6,8 +9,18 @@
     <p class="store-contact mono">{{contact_line}}</p>
     <p class="lede">{{biz}} · {{city}}{{identity}}. Anchor: {{anchor}}.</p>
   </div>
-  <figure class="sv-tile">
+  <figure class="sv-tile" id="sv-tile">
+    <div class="sv-bar">
+      <button type="button" class="sv-min" data-sv-minimise="1" aria-label="Close full screen street view">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+        <span>Back</span>
+      </button>
+    </div>
     <div class="sv-ph" aria-hidden="true"><span class="sv-pin"></span></div>
+    <button type="button" class="sv-fs" data-sv-fullscreen="1" aria-label="Show street view full screen">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+      <span class="sv-fs-t">Full screen</span>
+    </button>
     <figcaption class="sv-cap">
       <span class="sv-k">Street view</span>
       <span class="sv-n">{{sv_note}}</span>

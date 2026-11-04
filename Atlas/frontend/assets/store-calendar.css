@@ -339,3 +339,85 @@ main table .note, main table span.note{
   color:var(--text-muted, var(--muted)); max-width:none;
 }
 main table .note::before{content: 2014 ; color:inherit}
+
+/* ---------------------------------------------------------------- street view: bigger + full screen
+   Owner request 2026-11-04: enlarge the street-view tile and add a full-screen toggle plus a back
+   control. The tile column grows 218px -> 320px (the moderate option chosen from the mock-ups);
+   placeholder height is unchanged at 132px so .store-head keeps its proportions. */
+.store-head{
+  grid-template-columns:minmax(0,1fr) 320px;
+}
+.sv-tile{position:relative}
+.sv-fs{
+  position:absolute; top:8px; right:8px; z-index:2;
+  display:inline-flex; align-items:center; gap:6px;
+  min-height:32px; padding:6px 10px;
+  font:600 11px/1 var(--font-ui,"Bricolage Grotesque",system-ui,sans-serif);
+  color:var(--on-night,#F6F0E6); background:rgba(23,19,16,0.62);
+  border:1px solid rgba(246,240,230,0.28); border-radius:999px;
+  cursor:pointer; backdrop-filter:blur(4px);
+}
+.sv-fs:hover,.sv-fs:focus-visible{background:rgba(23,19,16,0.82); border-color:rgba(246,240,230,0.5)}
+.sv-fs:focus-visible{outline:2px solid var(--lime,#D9F45C); outline-offset:2px}
+.sv-fs svg{display:block}
+
+/* Full screen: the figure is promoted to a fixed overlay rather than using the Fullscreen API,
+   because the tile holds no <video>/<canvas> and an element-level fullscreen would hide the
+   caption links the owner wants kept. */
+.sv-tile.sv-fs-on{
+  position:fixed; inset:0; z-index:1000; margin:0; border-radius:0;
+  background:var(--night,#171310); display:flex; flex-direction:column;
+}
+.sv-tile.sv-fs-on .sv-ph{flex:1 1 auto; height:auto}
+.sv-tile.sv-fs-on .sv-cap{background:var(--card,#FBF7F1); padding:16px 18px}
+.sv-tile.sv-fs-on .sv-pin{width:26px; height:26px}
+.sv-tile.sv-fs-on .sv-fs{top:14px; right:14px; min-height:40px; padding:10px 14px; font-size:12px}
+body.sv-locked{overflow:hidden}
+
+/* Back control above the counter record heading. */
+.store-back{margin:0 0 10px}
+.back-btn{
+  display:inline-flex; align-items:center; gap:8px;
+  min-height:44px; padding:10px 16px 10px 12px;
+  font:600 12px/1 var(--font-ui,"Bricolage Grotesque",system-ui,sans-serif);
+  letter-spacing:0.02em; color:var(--clay,#AC4126);
+  background:var(--card,#FBF7F1); border:1px solid rgba(23,19,16,0.14);
+  border-radius:999px; cursor:pointer;
+}
+.back-btn:hover{background:var(--paper-2,#E9DFD0)}
+.back-btn:focus-visible{outline:2px solid var(--clay,#AC4126); outline-offset:2px}
+
+@media (max-width:760px){
+  .store-head{grid-template-columns:1fr}
+  .sv-ph{height:180px}
+}
+
+/* ---------------------------------------------------------------- full-screen street view: top bar
+   The owner asked for the back control INSIDE the full-screen view so it can be minimised from
+   there. .sv-bar is empty in the normal state (height 0) and only occupies space while .sv-fs-on,
+   so the tile's inline appearance is unchanged. */
+.sv-bar{display:none}
+.sv-tile.sv-fs-on .sv-bar{
+  display:flex; align-items:center; gap:10px;
+  flex:0 0 auto; padding:10px 14px;
+  background:var(--night,#171310); border-bottom:1px solid rgba(246,240,230,0.14);
+}
+.sv-min{
+  display:inline-flex; align-items:center; gap:8px;
+  min-height:44px; padding:10px 18px 10px 12px;
+  font:600 12px/1 var(--font-ui,"Bricolage Grotesque",system-ui,sans-serif);
+  color:var(--on-night,#F6F0E6); background:rgba(246,240,230,0.10);
+  border:1px solid rgba(246,240,230,0.28); border-radius:999px; cursor:pointer;
+}
+.sv-min:hover,.sv-min:focus-visible{background:rgba(246,240,230,0.2)}
+.sv-min:focus-visible{outline:2px solid var(--lime,#D9F45C); outline-offset:2px}
+.sv-min svg{display:block}
+
+/* The sticky masthead lives inside <main>; while the overlay is open it must not paint over the
+   overlay's own top bar. Hiding it (rather than relying on subtree stacking order) is what makes
+   the full-screen view actually start at y=0. */
+body.sv-locked .masthead{visibility:hidden}
+body.sv-locked .grain{display:none}
+
+/* The Close pill duplicates the new Back control once full screen is open. */
+.sv-tile.sv-fs-on .sv-fs{display:none}
