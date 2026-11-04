@@ -1,0 +1,29 @@
+:root{
+  /* Admin design tokens — copied verbatim from the live homepage stylesheet (/atlas/style.css) */
+  --c-bg:#05070e;
+  --c-ink:#eef3ff;
+  --c-ink-2:rgba(225,235,255,.86);
+  --c-muted:rgba(225,235,255,.56);
+  --c-faint:rgba(225,235,255,.34);
+  --c-line:rgba(255,255,255,.10);
+  --c-glass:rgba(12,18,32,.46);
+  --c-glass-2:rgba(10,15,27,.72);
+  --c-accent:#6ff0d0;
+  --c-accent-2:#8b7dff;
+  --c-warn:#ffb020;
+  --c-danger:#ff8f8f;
+  --r:18px;            /* homepage radius */
+  --dur:200ms;
+
+  /* marker ramp, reused for data emphasis */
+  --m1:#123a63; --m2:#1b5a8f; --m3:#2f86b8; --m4:#46c2c8; --m5:#7ff0cf; --m6:#d9fff4;
+
+  /* derived scales */
+  --f-sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
+  --f-mono:ui-monospace,SFMono-Regular,Menlo,monospace;
+  --r-sm:8px; --r-md:12px; --r-lg:var(--r);
+  --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px; --sp-5:24px; --sp-6:32px;
+  --t-xs:9.5px; --t-sm:12px; --t-md:13.5px; --t-lg:20px; --t-xl:26px;
+  --sh-lg:0 40px 90px -50px #000;
+  --ease:cubic-bezier(.22,.61,.36,1);
+}
