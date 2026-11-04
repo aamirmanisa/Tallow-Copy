@@ -1,0 +1,30 @@
+[Unit]
+Description=Atlas authentication service
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/atlas/auth
+EnvironmentFile=/etc/atlas-auth.env
+ExecStart=/usr/bin/python3 /opt/atlas/auth/app.py
+Restart=on-failure
+RestartSec=2
+# hardening: the process needs the DB and nothing else
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/atlas
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
