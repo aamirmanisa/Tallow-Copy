@@ -1968,7 +1968,11 @@ def _store_page(self, key: str):
     sv_ready = bool(_gkey) and _has_coords
     if sv_ready:
         sv_map_attrs = (' data-sv-lat="%s" data-sv-lon="%s"' % (esc(rec.get("lat")), esc(rec.get("lon"))))
-        sv_note_text = "Live panorama"
+        # Neutral until the Maps API answers. "Live panorama" was a claim made at
+        # render time, before anything had been asked, and it stayed on screen for
+        # stores Google has no imagery for. store-calendar.js sets the true state
+        # from the API's own status.
+        sv_note_text = "Street view"
     elif not _has_coords:
         sv_note_text = "No address on record"
     else:
