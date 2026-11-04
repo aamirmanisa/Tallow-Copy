@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Create account — Atlas</title><link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+<link rel="stylesheet" href="/static/auth.css"></head>
+<body><main class="card">
+  <h1>Create account</h1><p class="sub">Registration requires a valid invitation code. New accounts are viewers.</p>
+  <form data-mode="register" novalidate>
+    <label><span>Email</span><input name="email" type="email" autocomplete="username" required maxlength="254"></label>
+    <label><span>Password</span><input name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="200"></label>
+    <label><span>Invitation code</span><input name="invite" type="text" autocomplete="off" required minlength="16" maxlength="64" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="Paste the code from the admin panel"></label>
+    <label><span>Name</span><input name="name" type="text" autocomplete="name" required minlength="2" maxlength="80"></label>
+    <button type="submit">Create account</button>
+    <p class="msg" role="status" aria-live="polite"></p>
+  </form>
+  <p class="switch">Already registered? <a href="/login">Sign in</a></p>
+</main><script src="/static/auth.js" defer></script><script src="/static/header.js" defer></script></body></html>

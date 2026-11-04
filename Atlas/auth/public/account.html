@@ -1,0 +1,22 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Security — Atlas</title>
+<link rel="icon" type="image/svg+xml" href="/static/favicon.svg"><link rel="stylesheet" href="/static/auth.css"></head><body>
+<main class="card wide">
+<h1>Two-factor authentication</h1><p class="sub">Optional. Uses any authenticator app (TOTP).</p>
+<div id="step1">
+  <button id="start" type="button">Set up authenticator</button>
+</div>
+<div id="step2" hidden>
+  <p class="sub">Add this secret to your app, then enter the 6-digit code it shows.</p>
+  <p><code id="secret"></code></p>
+  <p class="sub" id="link"></p>
+  <label><span>6-digit code</span><input id="code" inputmode="numeric" maxlength="7" autocomplete="one-time-code"></label>
+  <p><button id="confirm" type="button">Confirm and enable</button></p>
+</div>
+<div id="step3" hidden>
+  <p class="sub">Enabled. Save these recovery codes — each works once, and they are shown only now.</p>
+  <pre id="codes"></pre>
+</div>
+<p class="msg" id="msg" aria-live="polite"></p>
+<p class="switch"><a href="/">Dashboard</a> · <a href="/admin">Admin</a></p>
+</main><script src="/static/account.js" defer></script><script src="/static/header.js" defer></script></body></html>
