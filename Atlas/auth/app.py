@@ -1573,6 +1573,10 @@ SELECT json_build_object(
                 # public/ as the rollback path; they are simply no longer served.
                 "auth.css", "auth-surface.css", "auth.js",
                 "admin.js", "account.js", "tokens.css", "admin2.css", "fonts.css",
+                # Workspace shell stylesheet (2026-11-04). The static allow-list is a
+                # closed set: a file not named here 302s to /login, which is why the new
+                # shell rendered unstyled until this line existed.
+                "ws-shell.css",
                 "favicon.svg", "profile.css", "profile.js", "account-slot.js"):
             return self._asset(path)
         # Self-hosted webfonts for the locked design (Fraunces / Bricolage Grotesque / DM Mono).

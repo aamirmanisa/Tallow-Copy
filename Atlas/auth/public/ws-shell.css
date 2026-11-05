@@ -1,0 +1,152 @@
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   Workspace shell (2026-11-04)
+   Appended — every existing rule above is untouched. These selectors are new.
+   Device-adaptive: 1024 narrows the rail, 768 turns it into a horizontal bar.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.ws{display:grid;grid-template-columns:minmax(220px,260px) 1fr;min-height:100vh;max-width:none}
+
+.ws .side{background:var(--paper-2,#E9DFD0);border-right:1px solid var(--line,rgba(23,19,16,.12));
+  padding:20px 14px;display:flex;flex-direction:column;gap:22px;
+  position:sticky;top:0;height:100vh;overflow-y:auto}
+.ws .mk{font:600 15px/1.2 var(--font-display,'Fraunces',serif);letter-spacing:-.02em;color:var(--ink,#171310)}
+.ws .mk span{display:block;font:500 9px/1 var(--font-mono,'DM Mono',monospace);letter-spacing:.2em;
+  color:var(--muted,#6E6254);margin-top:6px}
+.ws .mk .who{letter-spacing:.04em;text-transform:none;font-size:10px;margin-top:10px;opacity:.9}
+
+.ws nav{display:grid;gap:2px}
+.ws nav a{display:flex;align-items:center;justify-content:space-between;gap:8px;
+  min-height:44px;padding:0 12px;border-radius:var(--r-s,12px);text-decoration:none;
+  color:var(--ink-soft,#4C4139);font:500 13px/1 var(--font-ui,system-ui);white-space:nowrap}
+.ws nav a:hover{background:var(--card,#FBF7F1)}
+.ws nav a[aria-current="page"]{background:var(--card,#FBF7F1);color:var(--ink,#171310);
+  box-shadow:var(--shadow-s,0 2px 6px rgba(60,40,20,.06));font-weight:600}
+.ws nav a:focus-visible{outline:2px solid var(--clay,#AC4126);outline-offset:2px}
+.ws nav a .c{font:500 10px/1 var(--font-mono,'DM Mono',monospace);color:var(--clay,#AC4126)}
+.ws nav a .c:empty{display:none}
+
+.ws .side .foot{margin-top:auto;display:grid;gap:8px}
+.ws .main{min-width:0;display:flex;flex-direction:column}
+.ws .top{display:flex;align-items:center;gap:12px;padding:16px 28px;flex-wrap:wrap;
+  border-bottom:1px solid var(--line,rgba(23,19,16,.12));background:var(--paper,#F2EBE1);
+  position:sticky;top:0;z-index:5}
+.ws .top h1{flex:1;min-width:150px;margin:0}
+.ws .work{padding:24px 28px 60px;display:grid;gap:18px;align-content:start}
+
+.ws .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:1px;
+  background:var(--line,rgba(23,19,16,.12));border:1px solid var(--line,rgba(23,19,16,.12));
+  border-radius:var(--r-m,20px);overflow:hidden}
+.ws .kpis .num{background:var(--card,#FBF7F1);padding:14px}
+.ws .kpis .num b{display:block;font:600 24px/1 var(--font-display,'Fraunces',serif);
+  letter-spacing:-.03em;font-variant-numeric:tabular-nums;color:var(--ink,#171310)}
+.ws .kpis .num span{display:block;margin-top:6px;font:400 9px/1.2 var(--font-mono,'DM Mono',monospace);
+  letter-spacing:.16em;text-transform:uppercase;color:var(--muted,#6E6254)}
+
+.ws .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:18px}
+.ws .card{background:var(--card,#FBF7F1);border:1px solid var(--line,rgba(23,19,16,.12));
+  border-radius:var(--r-m,20px)}
+.ws .card.pad{padding:16px}
+.ws .tw{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.ws .tw table{min-width:520px}
+
+.ws .field{display:grid;gap:6px;margin:0 0 12px}
+.ws .field label{font-size:12.5px;color:var(--ink-soft,#4C4139)}
+.ws .field input,.ws .field select,.ws .field textarea{min-height:44px;padding:10px 12px;
+  border:1px solid var(--line,rgba(23,19,16,.12));border-radius:var(--r-s,12px);
+  background:var(--paper,#F2EBE1);color:var(--ink,#171310);font:inherit;width:100%}
+.ws .field textarea{resize:vertical}
+.ws .field input:focus-visible,.ws .field select:focus-visible,.ws .field textarea:focus-visible{
+  outline:2px solid var(--clay,#AC4126);outline-offset:2px}
+
+.ws .actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 12px}
+.ws .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;
+  padding:0 16px;border-radius:var(--r-pill,999px);cursor:pointer;font:500 13px/1 var(--font-ui,system-ui);
+  border:1px solid var(--line,rgba(23,19,16,.12));background:var(--card,#FBF7F1);
+  color:var(--ink,#171310);text-decoration:none}
+.ws .btn.primary{background:var(--night,#171310);color:var(--on-night,#F6F0E6);border-color:transparent}
+.ws .btn.danger{border-color:var(--clay,#AC4126);color:var(--clay,#AC4126)}
+.ws .btn:focus-visible{outline:2px solid var(--clay,#AC4126);outline-offset:2px}
+
+.ws .filters{display:flex;gap:14px;flex-wrap:wrap;align-items:end;margin:0}
+.ws .filters label{display:grid;gap:6px;font-size:12.5px;color:var(--ink-soft,#4C4139)}
+.ws .filters select{min-height:44px;padding:0 12px;border-radius:var(--r-s,12px);
+  border:1px solid var(--line,rgba(23,19,16,.12));background:var(--card,#FBF7F1);
+  color:var(--ink,#171310);font:inherit}
+.ws .filters input{width:22px;height:22px}
+.ws .eyebrow{font:500 10px/1 var(--font-mono,'DM Mono',monospace);letter-spacing:.18em;
+  text-transform:uppercase;color:var(--muted,#6E6254);margin:0 0 8px}
+.ws .lede{font:400 13.5px/1.55 var(--font-ui,system-ui);color:var(--ink-soft,#4C4139);margin:0}
+.ws .lede.flush{margin:0}
+.ws .msg{margin:0}
+.ws .msg.ok{color:var(--sage,#2E5E4E)}
+.ws .bar{display:grid;gap:8px}
+.ws .bar .track{height:8px;border-radius:var(--r-pill,999px);background:var(--paper-2,#E9DFD0);overflow:hidden}
+.ws .bar .fill{height:100%;border-radius:var(--r-pill,999px);background:var(--clay,#AC4126)}
+
+/* ── device adaptivity ──────────────────────────────────────────────────── */
+@media (max-width:1024px){
+  .ws{grid-template-columns:minmax(180px,210px) 1fr}
+  .ws .work{padding:20px 20px 52px}
+  .ws .top{padding:14px 20px}
+}
+@media (max-width:768px){
+  /* the rail becomes a bar: same links, no hamburger, nothing hidden */
+  .ws{grid-template-columns:1fr;grid-template-rows:auto 1fr}
+  .ws .side{position:sticky;top:0;height:auto;flex-direction:row;align-items:center;gap:12px;
+    padding:10px 12px;overflow-x:auto;z-index:7;border-right:0;
+    border-bottom:1px solid var(--line,rgba(23,19,16,.12))}
+  .ws .mk{flex:0 0 auto;font-size:13px}
+  .ws .mk .who{display:none}
+  .ws nav{grid-auto-flow:column;gap:4px}
+  .ws .side .foot{display:none}
+  .ws .main{min-width:0}
+  .ws .work{padding:16px 14px 48px;gap:14px}
+  .ws .top{padding:12px 14px}
+  .ws .grid2{grid-template-columns:1fr}
+  .ws .tw table{min-width:460px}
+}
+@media (max-width:420px){
+  .ws .work{padding:14px 12px 44px}
+  .ws .kpis{grid-template-columns:repeat(2,1fr)}
+}
+
+/* auth-surface.css:68 predates the 44px standard and sets .small buttons to 36px.
+   The Workspace shell must meet 44 like every other control. */
+.ws button.small{min-height:44px; padding:0 12px; font-size:12px}
+
+/* A native checkbox is 22px; the LABEL is the tap target. */
+.ws .filters label:has(input[type="checkbox"]){min-height:44px; align-items:center}
+.ws .filters input[type="checkbox"]{width:22px; height:22px; margin:0}
+
+/* The Workspace sections were class="panel", which collides with
+   auth-surface.css:324 (.panel{padding:18px 16px 20px}). That padding stacked on
+   the work-area padding and made the document 6px too wide at 360px. */
+.ws .sec{min-width:0}
+.ws .sec[hidden]{display:none}
+
+/* Long path strings in a flex row forced the document wider than a phone.
+   A flex item's min-width defaults to auto, so the longest token sets the floor. */
+.ws .bar > div{min-width:0}
+.ws .bar code,.ws .bar .mono{min-width:0; overflow-wrap:anywhere; word-break:break-word}
+.ws .bar > div > div:first-child{gap:10px; min-width:0}
+.ws .bar > div > div:first-child > span:first-child{min-width:0; overflow-wrap:anywhere}
+.ws .kpis .num b{overflow-wrap:anywhere}
+.ws h2,.ws h1{overflow-wrap:anywhere}
+
+/* A grid item default is min-width:auto, so a wide child (the analytics paths
+   card) could not shrink below its content and pushed the document to 557px on a
+   390px phone. min-width:0 lets the column respect the viewport. */
+.ws .grid2 > *{min-width:0}
+.ws .card{min-width:0; max-width:100/* Grid and card items could not shrink below their content.
+
+   MEASURED at 390px: /admin#analytics rendered a 545px card inside a 390px
+   viewport and the document scrolled to 557px. The cause is the CSS default
+   min-width:auto on grid and flex items — a wide child sets the floor, so the
+   column never respects the viewport.
+
+   min-width:0 is the fix; max-width:100% stops a card outgrowing its column. */
+.ws .grid2 > *{min-width:0}
+.ws .card{min-width:0; max-width:100%}
+.ws .tw{max-width:100%}
+.ws .work > *{min-width:0}

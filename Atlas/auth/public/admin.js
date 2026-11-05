@@ -14,41 +14,64 @@ const getJSON = (p, f) => fetch(p).then(r => r.ok ? r.json() : f);
 // ArrowLeft/ArrowRight (and Up/Down, since this tablist is vertical) move selection,
 // Home/End jump to the ends. Activation follows focus, matching the click behaviour that
 // was already there: the panel switches and load() refreshes it.
-const tabList = document.querySelector('.rail-tabs') || document.querySelector('.rail') || document.querySelector('nav.tabs');
-const tabsOf = (scope) => Array.from(scope.querySelectorAll('[role=tab][data-tab]'));
-const panelsOf = () => Array.from(document.querySelectorAll('section[role=tabpanel]'));
+// ── Section routing ────────────────────────────────────────────────────────
+// The rail is a list of links, not a tablist: a section survives reload, is
+// shareable, and navigates without JS. Clicking one swaps the panel, sets the
+// heading and refreshes that section's data.
+const TITLES = {'overview': 'Overview', 'users': 'Users', 'invites': 'Invitations', 'analytics': 'Analytics', 'health': 'System health', 'support': 'Support'};
+const panels = () => Array.from(document.querySelectorAll('.sec'));
 
-function selectTab(tab, focus) {
-  const scope = tab.parentElement;
-  tabsOf(scope).forEach(x => {
-    const on = x === tab;
-    x.setAttribute('aria-selected', String(on));
-    x.tabIndex = on ? 0 : -1;
+function showSection(key, push) {
+  const id = 'p-' + key;
+  if (!document.getElementById(id)) key = 'overview';
+  panels().forEach(s => { s.hidden = (s.id !== 'p-' + key); });
+  document.querySelectorAll('.ws nav a[data-tab]').forEach(a => {
+    if (a.dataset.tab === key) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
   });
-  panelsOf().forEach(s => { s.hidden = (s.id !== 'p-' + tab.dataset.tab); });
-  if (focus) tab.focus();
+  const t = document.getElementById('ttl');
+  if (t) t.textContent = TITLES[key] || 'Overview';
+  if (push) history.replaceState(null, '', '#' + key);
   load();
 }
 
-if (tabList) {
-  tabList.addEventListener('click', (e) => {
-    const b = e.target.closest('[role=tab][data-tab]'); if (!b) return;
-    selectTab(b, false);
-  });
-  tabList.addEventListener('keydown', (e) => {
-    const tabs = tabsOf(tabList);
-    const i = tabs.indexOf(e.target.closest('[role=tab][data-tab]'));
-    if (i === -1) return;
-    let n = -1;
-    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') n = (i + 1) % tabs.length;
-    else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') n = (i - 1 + tabs.length) % tabs.length;
-    else if (e.key === 'Home') n = 0;
-    else if (e.key === 'End') n = tabs.length - 1;
-    else if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); selectTab(tabs[i], false); return; }
-    else return;
+document.querySelectorAll('.ws nav a[data-tab]').forEach(a => {
+  a.addEventListener('click', (e) => {
     e.preventDefault();
-    selectTab(tabs[n], true);
+    showSection(a.dataset.tab, true);
   });
+});
+window.addEventListener('hashchange', () => {
+  showSection((location.hash || '#overview').slice(1), false);
+});
+
+
+/* ── Overview cards (Workspace shell) ────────────────────────────────────────
+   These two cards did not exist in the old shell, so nothing filled them. Same
+   endpoints and same escaping as every other table in this file. */
+async function loadOverviewCards() {
+  const u = await getJSON('/admin/users/list', { users: [] });
+  const uv = document.getElementById('ov-users');
+  if (uv && u && u.users) {
+    uv.innerHTML = '<caption class="vh">Recent accounts</caption>'
+      + '<thead><tr><th scope="col">Email</th><th scope="col">Role</th></tr></thead><tbody>'
+      + u.users.slice(0, 5).map(x => `<tr><td>${esc(x.email)}</td><td>${esc(x.role)}</td></tr>`).join('')
+      + '</tbody>';
+  }
+  const t = await getJSON('/admin/tickets/list?status=open', null);
+  const tv = document.getElementById('ov-tickets');
+  if (tv && t && t.tickets) {
+    tv.innerHTML = '<caption class="vh">Open queue</caption>'
+      + '<thead><tr><th scope="col">Ref</th><th scope="col">Subject</th></tr></thead><tbody>'
+      + (t.tickets.length
+          ? t.tickets.slice(0, 5).map(x => `<tr><td class="mono">${esc(x.ref)}</td><td>${esc(x.subject)}</td></tr>`).join('')
+          : '<tr><td colspan="2">No open tickets.</td></tr>')
+      + '</tbody>';
+  }
+  const cu = document.getElementById('c-users');
+  if (cu && u && u.users) cu.textContent = u.users.length;
+  const cf = document.getElementById('c-support');
+  if (cf && t && t.counts) cf.textContent = t.counts.open || 0;
 }
 
 function kpi(box, items) {
@@ -61,6 +84,7 @@ async function load() {
     $('stats').textContent = `${plural(st.disabled,'account')} disabled · request log ${plural(st.log_rows ?? 0,'row')} · last read ${new Date().toISOString().slice(11,16)}Z`;
     kpi($('kpis'), [[st.users, st.users === 1 ? 'user' : 'users'],[st.owners, st.owners === 1 ? 'owner' : 'owners'],[st.live_sessions, st.live_sessions === 1 ? 'live session' : 'live sessions'],[st.invites_open, st.invites_open === 1 ? 'open invite' : 'open invites'],[st.logins_24h,'logins · 24h'],[st.failed_24h, st.failed_24h === 1 ? 'failure · 24h' : 'failures · 24h']]);
   }
+  await loadOverviewCards();
   const u = await getJSON('/admin/users/list', { users: [], me: 0 });
   $('users').innerHTML = '<caption class=\"vh\">Accounts on this Atlas instance</caption>'
     + '<thead><tr><th scope=\"col\">Email</th><th scope=\"col\">Role</th><th scope=\"col\">State</th><th scope=\"col\">2FA</th><th scope=\"col\"><span class=\"vh\">Actions</span></th></tr></thead>' + u.users.map(x => `
@@ -277,3 +301,5 @@ document.addEventListener('keydown', (e) => {
   const b = e.target.closest('[role=tab][data-tab="support"]');
   if (b) setTimeout(() => { tkRefresh().catch(() => {}); }, 0);
 });
+// boot from the URL hash so a reload keeps the section
+showSection((location.hash || "#overview").slice(1), false);
