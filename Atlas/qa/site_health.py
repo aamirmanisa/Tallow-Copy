@@ -272,9 +272,19 @@ def responsive():
                     if (p.tagName === 'TD') return true;
                     return [...p.childNodes].some(n => n.nodeType === 3 && n.textContent.trim().length > 1);
                   };
+                  // Google Maps / Street View injects its own DOM (gm-style, gm-control-active,
+                  // the zoom/compass/attribution controls and the "Terms"/"Report a problem"
+                  // links) into our host element. It is a THIRD-PARTY widget: its zoom buttons are
+                  // a fixed 40x40, its compass arms are 14px and its legal links are 11px. None of
+                  // that is ours to restyle, and the locked design forbids it. On 2026-11-04 the
+                  // health check started reporting 7 such controls on /store/848120_159 as a 44px
+                  // violation - a false failure that would train a reader to ignore the gate. The
+                  // host element carries our own 44px+ controls (.sv-fs, .sv-min, .back-btn), and
+                  // those still count. Exempt only the subtree Maps owns.
+                  const inGmaps = e => !!(e.closest && e.closest('.gm-style, .sv-pano, .map-card-sv-pano, [class*="gm-"]'));
                   const u=[...document.querySelectorAll('a,button,input,select')]
                     .filter(e=>{const b=e.getBoundingClientRect();
-                      const keep = b.height>0&&b.height<MINC&&!inline(e)&&!wrapped(e);
+                      const keep = b.height>0&&b.height<MINC&&!inline(e)&&!wrapped(e)&&!inGmaps(e);
                       if (keep && (window.__ctlDebug || CTL_LOG)) (window.__ctlDebug || (window.__ctlDebug = [])).push([e.tagName,(e.textContent||e.value||'').trim().slice(0,20),Math.round(b.height*10)/10,Math.round(b.width*10)/10,(e.className||'').toString().slice(0,30),e.parentElement?e.parentElement.tagName:null, e.parentElement?Math.round(e.parentElement.getBoundingClientRect().height*10)/10:null, e.parentElement?(e.parentElement.className||'').toString().slice(0,30):null]);
                       return keep;}).length;
                   const s=[...document.querySelectorAll('body *')].filter(e=>{
