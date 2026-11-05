@@ -17,3 +17,19 @@
 #chat-log .msg b{font-size:12px; letter-spacing:.02em}
 #chat-log .msg .when{margin-left:8px; font:400 11px var(--font-mono); color:var(--muted)}
 #chat-log .msg p{margin:6px 0 0; font-size:14px; line-height:1.5}
+
+/* The widget buttons inherited the pages bare button styling and rendered at
+/* Chat widget control sizing.
+
+   MEASURED on /contact at 390px: the "Send message" button rendered at 21px tall
+   — below the 44px standard, and it is the primary action of the widget. The
+   buttons inherited the page's bare <button> styling, which sets no height.
+
+   These are new selectors scoped to .chat; nothing else on the page changes. */
+.chat button{min-height:44px; padding:0 18px; border-radius:999px;
+  border:1px solid var(--line-2); background:var(--card); color:var(--ink);
+  font:500 13px/1 var(--font-ui); cursor:pointer}
+.chat button#chat-send{background:var(--night); color:var(--on-night); border-color:transparent}
+.chat button:focus-visible{outline:2px solid var(--clay); outline-offset:2px}
+.chat .linkish{background:none; border:0; min-height:44px; padding:0;
+  text-decoration:underline; color:var(--clay)}
