@@ -134,11 +134,7 @@
 .ws .kpis .num b{overflow-wrap:anywhere}
 .ws h2,.ws h1{overflow-wrap:anywhere}
 
-/* A grid item default is min-width:auto, so a wide child (the analytics paths
-   card) could not shrink below its content and pushed the document to 557px on a
-   390px phone. min-width:0 lets the column respect the viewport. */
-.ws .grid2 > *{min-width:0}
-.ws .card{min-width:0; max-width:100/* Grid and card items could not shrink below their content.
+/* Grid and card items could not shrink below their content.
 
    MEASURED at 390px: /admin#analytics rendered a 545px card inside a 390px
    viewport and the document scrolled to 557px. The cause is the CSS default
