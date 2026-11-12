@@ -79,8 +79,13 @@ def build(artifact=None, db_path=DB):
         # makes the ordering irrelevant.
         prod_rows = con.execute(
             "SELECT id, pid, desc, upc, dept, n_stores FROM src.products").fetchall()
+        # window_to must be carried across. The DDL below re-creates product_stores from
+        # scratch, so a copy that omits this column silently drops every per-store date and
+        # makes the whole catalogue look current — the exact failure this column exists to
+        # prevent. Measured: the column existed in index_products.build()'s output and still
+        # vanished from the live table, because this file owns the DDL that wins.
         link_rows = con.execute(
-            "SELECT product, store_key FROM src.product_stores").fetchall()
+            "SELECT product, store_key, window_to FROM src.product_stores").fetchall()
         con.execute("DETACH DATABASE src")
 
         for stmt in [
@@ -88,7 +93,7 @@ def build(artifact=None, db_path=DB):
             "DROP TABLE IF EXISTS products",
             "CREATE TABLE products (id INTEGER PRIMARY KEY, pid TEXT UNIQUE, desc TEXT,"
             "                        upc TEXT, dept TEXT, n_stores INTEGER)",
-            "CREATE TABLE product_stores (product INTEGER, store_key TEXT,"
+            "CREATE TABLE product_stores (product INTEGER, store_key TEXT, window_to TEXT,"
             "                             PRIMARY KEY (product, store_key)) WITHOUT ROWID",
         ]:
             con.execute(stmt)
@@ -96,7 +101,7 @@ def build(artifact=None, db_path=DB):
             "INSERT INTO products (id,pid,desc,upc,dept,n_stores) VALUES (?,?,?,?,?,?)",
             prod_rows)
         con.executemany(
-            "INSERT INTO product_stores (product,store_key) VALUES (?,?)", link_rows)
+            "INSERT INTO product_stores (product,store_key,window_to) VALUES (?,?,?)", link_rows)
         con.execute("CREATE INDEX IF NOT EXISTS idx_products_upc ON products(upc)")
         con.execute("CREATE INDEX IF NOT EXISTS idx_product_stores_store "
                     "ON product_stores(store_key)")
