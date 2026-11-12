@@ -10,7 +10,10 @@
 //!               INCLUDES lottery. Covers each store's own year-to-date, up to the anchor.
 //!   api_wk2026  sum of the API's own 52-week series restricted to week_start >= 2026-01-01.
 //!               Independent endpoint, same tenant - a sanity check on api_ytd.
-//!   led_2026    ledger daily.gross_total, 2026-01-01..2026-10-31. INCLUDES lottery.
+//!   led_2026    ledger daily.gross_total, 2026-01-01..LAST DAY OF PREVIOUS MONTH. INCLUDES
+//!               lottery. The upper bound is computed at run time (closed_window_end); an open
+//!               window silently included the current partial month while the label claimed
+//!               otherwise, so the figure moved every day and was not comparable to anything.
 //!
 //! CRITICAL: compare api_ytd against led_2026 using gross_total, NOT gross_ex_lottery.
 //! gross_ex_lottery is the view the public page uses and is ~22% smaller because lottery is
@@ -37,6 +40,55 @@ const DB: &str = "/opt/atlas/frontend/data/daily_ledger.db";
 /// and the other does not, the two artifacts describe different years.
 const YTD_IDX: usize = 8;
 const YEAR_START: &str = "2026-01-01";
+
+/// The ledger window must be CLOSED. Without an upper bound the query sums "everything since
+/// 1 Jan", which silently includes the current, partial month — so the printed label
+/// "Jan 1 - Oct 31" described a different interval than the SQL measured, and the figure grew
+/// every day of November. A reconciliation whose two sides move independently is not a check.
+///
+/// The upper bound is the last day of the previous month at run time, computed rather than
+/// hardcoded so the tool does not need editing on 1 December.
+fn closed_window_end() -> String {
+    // Current month from the system clock, then step back one day to land on the last day of
+    // the prior month. Day 1 minus one day is the previous month's final day, whatever its
+    // length, so no month-length table is needed.
+    let now = now_utc_date();
+    let (y, m, _) = parse_ymd(&now).unwrap_or((2026, 11, 1));
+    let (py, pm) = if m == 1 { (y - 1, 12) } else { (y, m - 1) };
+    format!("{py:04}-{pm:02}-{}", days_in_month(py, pm))
+}
+
+fn days_in_month(y: i32, m: u32) -> u32 {
+    match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 30,
+    }
+}
+
+fn now_utc_date() -> String {
+    Connection::open_in_memory()
+        .and_then(|c| {
+            c.query_row("select strftime('%Y-%m-%d','now')", [], |r| r.get::<_, String>(0))
+        })
+        .unwrap_or_else(|_| "2026-11-12".to_string())
+}
+
+fn parse_ymd(s: &str) -> Option<(i32, u32, u32)> {
+    let mut it = s.split('-');
+    Some((
+        it.next()?.parse().ok()?,
+        it.next()?.parse().ok()?,
+        it.next()?.parse().ok()?,
+    ))
+}
 
 /// Round half away from zero, matching Python's round() over these magnitudes closely
 /// enough for a report, and keeping the two implementations comparable to the cent.
@@ -122,9 +174,12 @@ fn run() -> Result<()> {
     )
     .with_context(|| format!("opening ledger read-only: {}", ledger_path.display()))?;
 
-    let mut stmt = con
-        .prepare("select cc, sid, sum(gross_total) from daily where date >= ?1 group by cc, sid")?;
-    let rows = stmt.query_map([YEAR_START], |r| {
+    let mut stmt = con.prepare(
+        "select cc, sid, sum(gross_total) from daily where date >= ?1 and date <= ?2 \
+         group by cc, sid",
+    )?;
+    let window_end = closed_window_end();
+    let rows = stmt.query_map([YEAR_START, window_end.as_str()], |r| {
         let cc: String = r.get(0)?;
         let sid: String = r.get(1)?;
         let s: Option<f64> = r.get(2)?;
@@ -161,6 +216,7 @@ fn run() -> Result<()> {
         "ledger_only": led_keys.difference(&dash_keys).count(),
         "api_ytd": round2(api),
         "ledger_2026": round2(ledger),
+        "ledger_window": format!("{YEAR_START}..{window_end}"),
         "difference": round2(diff),
         "difference_pct": round3(pct),
     });
@@ -189,15 +245,26 @@ fn run() -> Result<()> {
             anchor
         );
         println!(
-            "ledger_2026: ${}  (includes lottery, Jan 1 - Oct 31)",
-            money(ledger)
+            "ledger_2026: ${}  (includes lottery, {} .. {})",
+            money(ledger),
+            YEAR_START,
+            window_end
         );
         println!("difference : ${}  ({:.3}%)", money(diff), pct);
         println!();
         println!(
-            "Both figures INCLUDE lottery. The ex-lottery view is a different number on purpose;"
+            "Both figures INCLUDE lottery, on gross_total. The ex-lottery view is a different"
         );
-        println!("compare like with like or the gap looks like ~30%.");
+        println!(
+            "number on purpose; compare like with like or the gap looks like ~30%."
+        );
+        println!(
+            "Windows differ by construction: api_ytd runs to each store's own anchor, the ledger"
+        );
+        println!(
+            "side stops at {window_end}. A small residual is the days between those two bounds,"
+        );
+        println!("not an error.");
     }
 
     if let Some(limit) = fail_over {
