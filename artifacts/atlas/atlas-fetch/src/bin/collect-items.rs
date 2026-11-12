@@ -374,6 +374,7 @@ async fn main() -> Result<()> {
     let mut base = "https://iodfapi1n.modisoft.com".to_string();
     let mut store_filter: Option<String> = None;
     let mut retry_from: Option<PathBuf> = None;
+    let mut latest_snapshot = false;
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
@@ -444,18 +445,40 @@ async fn main() -> Result<()> {
                 store_filter = Some(args[i + 1].clone());
                 i += 2
             }
+            "--latest-snapshot" => {
+                latest_snapshot = true;
+                i += 1
+            }
             other => bail!("unknown argument: {other}"),
         }
     }
 
     // The window MUST be pinned. A rolling window differs per store, so a cross-store
     // ranking built on it would compare different periods and still look precise.
-    let from_d = NaiveDate::parse_from_str(&from, "%Y-%m-%d")
-        .context("--from YYYY-MM-DD is required and must be a valid date")?;
-    let to_d = NaiveDate::parse_from_str(&to, "%Y-%m-%d")
-        .context("--to YYYY-MM-DD is required and must be a valid date")?;
-    if to_d < from_d {
-        bail!("--to ({to}) is before --from ({from})");
+    //
+    // --latest-snapshot is the one honest exception: it collects each store's LAST snapshot
+    // and is only for stores that stopped reporting, where the alternative is no data at all.
+    // It must never feed the fleet ranking, because every store's period differs. Worse, a
+    // pinned window is echoed back verbatim in window_from/window_to, so pinning a wide range
+    // to "include" stale data relabels months-old figures as current — measured on 86 stores,
+    // all of which reported window_to=2026-10-31 for data actually ending in 2025.
+    let window_valid = if latest_snapshot {
+        true
+    } else {
+        NaiveDate::parse_from_str(&from, "%Y-%m-%d").is_ok()
+            && NaiveDate::parse_from_str(&to, "%Y-%m-%d").is_ok()
+    };
+    if !window_valid {
+        bail!("--from and --to (YYYY-MM-DD) are required unless --latest-snapshot is given");
+    }
+    if !latest_snapshot {
+        let from_d = NaiveDate::parse_from_str(&from, "%Y-%m-%d")
+            .context("--from YYYY-MM-DD is required and must be a valid date")?;
+        let to_d = NaiveDate::parse_from_str(&to, "%Y-%m-%d")
+            .context("--to YYYY-MM-DD is required and must be a valid date")?;
+        if to_d < from_d {
+            bail!("--to ({to}) is before --from ({from})");
+        }
     }
     if page_limit > 500 {
         // 1000 returns HTTP 422 — the API's own ceiling, not a preference.
@@ -528,14 +551,20 @@ async fn main() -> Result<()> {
         let (from, to) = (from_owned.clone(), to_owned.clone());
         async move {
             let _permit = sem.acquire().await.expect("semaphore");
+            // --latest-snapshot sends no dates at all, so the API answers with each store's own
+            // last snapshot and reports its true window_from/window_to.
+            let date_q = if latest_snapshot {
+                String::new()
+            } else {
+                format!("&date_from={from}&date_to={to}")
+            };
             let url = |off: usize, lim: usize| format!(
                 "{base}/inventory/{cc}/product-performance?store_id={sid}&client_code={cc}\
-                 &date_from={from}&date_to={to}&limit={lim}&offset={off}\
+                 {date_q}&limit={lim}&offset={off}\
                  &sort=units_sold&order=desc&refresh=off",
                 cc = s.cc,
                 sid = s.sid,
-                from = from,
-                to = to,
+                date_q = date_q,
                 lim = lim,
                 off = off
             );
