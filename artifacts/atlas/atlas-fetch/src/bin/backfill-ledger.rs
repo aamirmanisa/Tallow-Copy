@@ -170,20 +170,64 @@ fn commit(con: &Connection, daily: &[Vec<Value>], dept: &[Vec<Value>]) -> rusqli
     // on every run would multiply cost for days that no longer change, while never
     // revisiting the days that still do.
     const REFRESH_DAYS: i64 = 14;
-    for r in daily {
-        let date = r[2].as_str().unwrap_or("");
+
+    // Which (cc,sid,date) triples actually have department rows in THIS batch. A day can
+    // appear in `daily` without its dept rows if the two buffers were split across a flush
+    // boundary or a previous chunk failed to commit — that is exactly how 2,414 store-days
+    // came to carry n_departments=16 while holding a single dept row (2026-11-14).
+    // Writing the counter for such a day asserts a completeness the table does not have, so
+    // the counter is only advanced for days whose rows are being written here.
+    let mut have_dept: std::collections::HashSet<(String, String, String)> =
+        std::collections::HashSet::new();
+    for r in dept {
+        have_dept.insert((
+            r[0].as_str().unwrap_or("").to_string(),
+            r[1].as_str().unwrap_or("").to_string(),
+            r[2].as_str().unwrap_or("").to_string(),
+        ));
+    }
+
+    for d_to_get in daily {
+        // The counter is DECIDED HERE from the rows of this batch, never from the payload's
+        // item count: if the rows are not present, the honest value is 0, not 16.
+        let key = (
+            d_to_get[0].as_str().unwrap_or("").to_string(),
+            d_to_get[1].as_str().unwrap_or("").to_string(),
+            d_to_get[2].as_str().unwrap_or("").to_string(),
+        );
+        let n_depts: i64 = if have_dept.contains(&key) {
+            dept
+                .iter()
+                .filter(|r| {
+                    r[0].as_str() == Some(key.0.as_str())
+                        && r[1].as_str() == Some(key.1.as_str())
+                        && r[2].as_str() == Some(key.2.as_str())
+                })
+                .count() as i64
+        } else {
+            // No dept rows for this day in the batch: preserve whatever the table already
+            // holds rather than asserting a count the table contradicts. The UPDATE clause
+            // only advances n_departments when have_dept.contains(key), so this value is
+            // used on INSERT only (a genuinely new day with no rows), where 0 is honest.
+            d_to_get.get(8).and_then(|v| v.as_i64()).unwrap_or(0)
+        };
+        let date = key.2.as_str();
         tx.execute(
             "insert into daily (cc,sid,date,gross_ex_lottery,gp_ex_lottery,\
              lottery_sales,lottery_gp,gross_total,n_departments) values (?1,?2,?3,?4,?5,?6,?7,?8,?9)\
              on conflict(cc,sid,date) do update set \
                gross_ex_lottery=excluded.gross_ex_lottery, gp_ex_lottery=excluded.gp_ex_lottery,\
                lottery_sales=excluded.lottery_sales, lottery_gp=excluded.lottery_gp,\
-               gross_total=excluded.gross_total, n_departments=excluded.n_departments\
+               gross_total=excluded.gross_total,\
+               n_departments=case when ?11 then excluded.n_departments \
+                                  else daily.n_departments end \
              where (julianday('now') - julianday(excluded.date)) <= ?10",
             params![
-                r[0].as_str(), r[1].as_str(), date,
-                r[3].as_f64(), r[4].as_f64(), r[5].as_f64(), r[6].as_f64(),
-                r[7].as_f64(), r[8].as_i64(), REFRESH_DAYS
+                d_to_get[0].as_str(), d_to_get[1].as_str(), date,
+                d_to_get[3].as_f64(), d_to_get[4].as_f64(), d_to_get[5].as_f64(),
+                d_to_get[6].as_f64(), d_to_get[7].as_f64(), n_depts,
+                REFRESH_DAYS,
+                have_dept.contains(&key),
             ],
         )?;
     }
@@ -237,7 +281,9 @@ async fn main() -> anyhow::Result<()> {
         .and_then(|i| args.get(i + 1))
         .map(|v| v.split(',').map(|s| s.replace(':', "_")).collect());
 
-    let con = Connection::open(DB)?;
+    // Overridable so tests can point at a fixture DB. Default is production, unchanged.
+    let db_path = std::env::var("DB").unwrap_or_else(|_| DB.to_string());
+    let con = Connection::open(&db_path)?;
     con.busy_timeout(Duration::from_secs(120))?;
     con.pragma_update(None, "journal_mode", "WAL").ok();
 
@@ -259,8 +305,32 @@ async fn main() -> anyhow::Result<()> {
         }
     }
 
-    let stores_json = std::fs::read_to_string(STORES)?;
+    // Overridable so the exclusion filter can be exercised against a fixture without
+    // production paths (and so a future layout change is an env change, not a rebuild).
+    let stores_path = std::env::var("STORES_JSON").unwrap_or_else(|_| STORES.to_string());
+    let stores_json = std::fs::read_to_string(&stores_path)?;
     let stores: Value = serde_json::from_str(&stores_json)?;
+
+    // Read the owner exclusion list once. A missing file is NOT fatal and NOT silent:
+    // it means "exclude nothing", which is the old behaviour, but the run says so.
+    let excluded_path = std::env::var("EXCLUDED_STORES")
+        .unwrap_or_else(|_| "/opt/txstore/excluded-stores.txt".to_string());
+    let excluded: HashSet<String> = match std::fs::read_to_string(&excluded_path) {
+        Ok(raw) => raw
+            .lines()
+            .map(|l| l.split('#').next().unwrap_or("").trim().to_string())
+            .filter(|l| !l.is_empty())
+            .map(|l| l.replace(':', "_"))
+            .collect(),
+        Err(_) => {
+            eprintln!("NOTE: no exclusion list at {excluded_path}; collecting every store");
+            HashSet::new()
+        }
+    };
+    if !excluded.is_empty() {
+        eprintln!("exclusion list {excluded_path}: {} store(s)", excluded.len());
+    }
+
     let mut targets: Vec<(String, String)> = Vec::new();
     for s in stores.as_array().unwrap_or(&vec![]) {
         let cc = s["cc"].as_str().unwrap_or("").to_string();
@@ -280,6 +350,20 @@ async fn main() -> anyhow::Result<()> {
             if !want.contains(&k) {
                 continue;
             }
+        }
+        // Owner exclusion list. Stores on it are never collected: their upstream
+        // gross_profit comes back corrupt (measured 2026-11-13: 13 stores reporting
+        // gp between 1e9 and 1.7e12 on a few thousand dollars of sales, e.g.
+        // cc=130920 sid=204 gp=1.344e10), so every fetch is rejected downstream and
+        // the store-day can never be written. Re-fetching them nightly wasted 138
+        // fetches per run AND starved the day: once every other store-day had landed,
+        // the remaining work list was exactly these doomed rows, so the run wrote 0 and
+        // reported success. Skipping at the source keeps the day advancing.
+        //
+        // The list is a FILE, not a compiled constant, so adding or removing a store is
+        // an edit rather than a rebuild. Keys are cc_sid (underscore), matching the file.
+        if excluded.contains(&k) {
+            continue;
         }
         targets.push((cc, sid));
     }
@@ -310,7 +394,15 @@ async fn main() -> anyhow::Result<()> {
         start,
         end
     );
+    // A run whose entire work list was consumed by the exclusion list still has to say
+    // so: the `done` line below is unreachable when todo is empty, so refresh.sh would
+    // see no "daily" field at all and could not tell an excluded-everything day from a
+    // clean one. Emit an explicit zero-row done with the exclusion count.
     if dry || todo.is_empty() {
+        println!(
+            "done {{\"daily\": 0, \"dept\": 0, \"fetched\": 0, \"zero_days\": 0, \"empty\": 0, \"rejected\": 0, \"failed\": 0, \"skipped_excluded\": {}, \"seconds\": 0.0}}",
+            excluded.len()
+        );
         return Ok(());
     }
 
@@ -457,8 +549,15 @@ async fn main() -> anyhow::Result<()> {
                     let d = std::mem::take(&mut *bd);
                     let p = std::mem::take(&mut *bp);
                     let con = con.lock().unwrap();
+                    // A failed commit used to be logged and IGNORED, so the batch's rows were
+                    // dropped while the run carried on and reported success. That is how a day
+                    // can end up with a daily row and no department rows. Abort the process
+                    // instead: a partial ledger is never better than a stopped one, and the run
+                    // is idempotent so a re-run resumes cleanly.
                     if let Err(e) = commit(&con, &d, &p) {
-                        eprintln!("commit error: {e}");
+                        eprintln!("FATAL commit error, aborting so the ledger is not left \
+                                   half-written: {e}");
+                        std::process::exit(1);
                     }
                     let el = t0.elapsed().as_secs_f64();
                     println!(
