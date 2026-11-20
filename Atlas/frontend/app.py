@@ -1822,7 +1822,11 @@ def search_page(self, q: str):
 # Compact rollup of the io-df daily extract (built from artifacts/atlas/atlas.db).
 # lottery_re matches the operator-typed lottery/scratch families: the estate uses
 # 298 distinct spellings, so a substring test on "LOTTERY" alone undercounts.
-DAILY_DB = "/opt/atlas/frontend/data/daily_ledger.db"
+# /opt/atlas/state is the one live ledger: build-dashboard and reconcile.py already read
+# it, and backfill-ledger writes it. The old /opt/atlas/frontend/data copy went missing on
+# 2026-11-20 and backfill-ledger recreated it as an empty schema-less file, so every store
+# calendar died on "no such table: daily" while the 4 GB ledger sat intact under state/.
+DAILY_DB = "/opt/atlas/state/daily_ledger.db"
 
 LOTTERY_RE = re.compile(
     r"loter|lott|lott?ery|lotto|"
