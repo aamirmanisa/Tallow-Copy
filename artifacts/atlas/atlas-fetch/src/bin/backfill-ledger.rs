@@ -31,7 +31,9 @@ use futures::stream::{self, StreamExt};
 use rusqlite::{params, Connection};
 use serde_json::Value;
 
-const DB: &str = "/opt/atlas/frontend/data/daily_ledger.db";
+// One live ledger. build-dashboard and app.py read /opt/atlas/state/daily_ledger.db, so this
+// writer must target the same file or the pipeline writes a database nothing serves.
+const DB: &str = "/opt/atlas/state/daily_ledger.db";
 const STORES: &str = "/opt/txstore/data/stores.json";
 const BASE: &str = "https://io-df-api-prod.modisoft.com";
 const GP_LIMIT: f64 = 1e9;
@@ -283,6 +285,17 @@ async fn main() -> anyhow::Result<()> {
 
     // Overridable so tests can point at a fixture DB. Default is production, unchanged.
     let db_path = std::env::var("DB").unwrap_or_else(|_| DB.to_string());
+    // Refuse to invent a ledger. Connection::open() CREATES a missing file, and this binary
+    // then fails on `select ... from daily` with "no such table" while leaving a 4 KB
+    // schema-less DB behind for the page app to read. On 2026-11-20 that turned a missing
+    // path into every store calendar reporting "no data". A missing ledger is an operator
+    // fault to fix, not a database to create: stop before touching the filesystem.
+    if !std::path::Path::new(&db_path).exists() {
+        anyhow::bail!(
+            "ledger missing at {db_path} -- refusing to create an empty schema-less DB; \
+             restore the ledger or set DB to the real one"
+        );
+    }
     let con = Connection::open(&db_path)?;
     con.busy_timeout(Duration::from_secs(120))?;
     con.pragma_update(None, "journal_mode", "WAL").ok();
