@@ -34,7 +34,13 @@ use std::fs;
 use std::path::PathBuf;
 
 const DASH: &str = "/opt/txstore/data/dashboard.json";
-const DB: &str = "/opt/atlas/frontend/data/daily_ledger.db";
+// The one live ledger. It used to sit at /opt/atlas/frontend/data/daily_ledger.db, which
+// was inside the deployed release directory: every deploy replaced it and the path was
+// finally removed on 2026-11-28, so this binary died with "unable to open the database
+// file" and reconcile reported failure against a ledger that was present the whole time.
+// /opt/atlas/state is outside the release tree and is what app.py, build-dashboard and
+// reconcile.py already read. Same constant, same value as backfill-ledger.rs.
+const DB: &str = "/opt/atlas/state/daily_ledger.db";
 /// Index of ytd inside each store's v[]. v[0..4] live/yesterday/last_week/last_month/ytd,
 /// v[5..9] the same slots for the prior year. Same constant builders.rs uses; if one moves
 /// and the other does not, the two artifacts describe different years.
