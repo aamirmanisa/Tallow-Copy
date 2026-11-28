@@ -293,12 +293,13 @@ fn run() -> Result<()> {
             }
             None => {
                 // No anchor: fall back to mtime, and say so by counting it apart.
+                // `stopped` is deliberately NOT honoured here: a dead upstream feed shows up
+                // as an old anchor, so a store on the list that has no anchor at all is a
+                // corrupt or missing local file, not a dead feed. Excusing it would hide a
+                // real defect behind a list meant for something else.
                 let mtime = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
                 if mtime >= cutoff {
                     r.fresh += 1;
-                } else if stopped.contains(key) {
-                    r.stopped += 1;
-                    stopped_keys.push(key.clone());
                 } else {
                     r.stale_mtime += 1;
                     stale_keys.push(key.clone());
@@ -334,6 +335,10 @@ fn run() -> Result<()> {
                 "oldest_anchor": r.oldest_anchor,
                 "anchor_histogram": r.anchor_histogram,
                 "stale_sample": stale_keys.iter().take(20).collect::<Vec<_>>(),
+                // Full set, not a sample: rebuilding stopped-stores.txt needs every key,
+                // and the 20-item sample silently truncated the list to 44 of 46.
+                "stale_keys": stale_keys.iter().collect::<Vec<_>>(),
+                "stopped_keys": stopped_keys.iter().collect::<Vec<_>>(),
             })
         );
     } else {
