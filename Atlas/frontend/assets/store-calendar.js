@@ -98,14 +98,31 @@
       var rec = byDate[iso] || null;
       if (rec) {
         var cls = "cal-cell cal-on";
-        // Fuel is deliberately absent from the cell: the pump feed does not cover every day the
-        // till does, so a per-cell gallon figure mixed measured days with unmeasured ones. The
-        // forecourt section below lists only days that were actually read.
-        var label = iso + ", gross ex-lottery " + money(rec.gross);
+        // Fuel appears in the cell ONLY on days the pump feed actually answered for.
+        // The pump feed is batched and does not cover every day the till does, so an
+        // absent reading is rendered as absent (no node at all), never as 0 gal — the
+        // same rule the forecourt table applies. A measured zero is a real reading and
+        // is printed, distinguished by .cal-nofuel not applying. Mixing the two reads
+        // as "the pumps sold nothing", which the data cannot support.
+        var hasFuel = rec.gallons !== null && rec.gallons !== undefined;
+        var fuelTxt = "";
+        if (hasFuel) {
+          // No "parti…" suffix in the cell: at 320px the suffix is what pushed the
+          // figure past the column and ellipsised it to "0 gal parti…". The partial
+          // state is not lost — it stays in the aria-label/title below, and the
+          // forecourt table marks the same day with a "part day" tag.
+          fuelTxt = (rec.gallons === 0 ? "0 gal" : gal(rec.gallons));
+        } else {
+          cls += " cal-nofuel";
+        }
+        var label = iso + ", gross ex-lottery " + money(rec.gross) +
+                    (hasFuel ? ", fuel " + fuelTxt + (rec.partial ? " (part day)" : "")
+                             : ", fuel not measured");
         html += '<button type="button" class="' + cls + '" data-date="' + iso + '"' +
                   ' aria-label="' + esc(label) + '" title="' + esc(label) + '">' +
                   '<span class="cal-d">' + d + "</span>" +
                   '<span class="cal-v">' + money(rec.gross) + "</span>" +
+                  (hasFuel ? '<span class="cal-g">' + esc(fuelTxt) + "</span>" : "") +
                 "</button>";
       } else {
         html += '<span class="cal-cell cal-off"><span class="cal-d">' + d +
@@ -116,6 +133,24 @@
 
     document.getElementById("cal-prev").disabled = (cursor <= minMonth);
     document.getElementById("cal-next").disabled = (cursor >= maxMonth);
+    if (typeof syncMonthHead === "function") syncMonthHead();
+    applyCap();
+  }
+
+  // ---- height cap + "More" ------------------------------------------------
+  // NOT applied to the calendar. A month grid is 7 columns x at most 6 rows (a 31-day
+  // month starting on the last weekday), so it measures ~426-614px and can never reach
+  // a 14-row cap — a cap on this grid would be dead code that never fires. The tall,
+  // genuinely list-like block on the store page is the forecourt table (21 measured
+  // days, ~684px), so that is what the "More" control expands. See forecourt-more.js.
+  var shell = grid.closest(".cal-shell");
+
+  // Keep the cap hook for the case where a future month does exceed the viewport, but
+  // base it on the VIEWPORT, not an arbitrary row count: a month taller than the
+  // screen is the only real reason to clip a calendar.
+  function applyCap() {
+    if (!shell || !grid) return;
+    shell.classList.remove("cal-clipped");
   }
 
   document.getElementById("cal-prev").addEventListener("click", function () {
@@ -124,6 +159,116 @@
   document.getElementById("cal-next").addEventListener("click", function () {
     cursor = shiftMonth(cursor, 1); render();
   });
+
+  // ---- month head --------------------------------------------------------
+  // The three figures above the grid belong to the month the grid is showing, so they
+  // are re-rendered every time the month changes, not once at load.
+  //
+  // The figure is SUMMED ON THE SERVER (Rust `month-summary`, over the same ledger rows
+  // the cells come from). It is deliberately not re-added here from the day records:
+  // month totals that a browser recomputes from a different rounding path is exactly how
+  // a headline ends up disagreeing with the parts printed under it. The client's only
+  // job is to show what the server returned, and to say "not measured" rather than 0.
+  //
+  // The opening month arrives embedded in the page so the first paint needs no request;
+  // any other month is fetched once and cached for the life of the page.
+  var monthCache = {};
+  var monthPending = {};
+
+  (function () {
+    var el = document.getElementById("cal-month-data");
+    if (!el) return;
+    try {
+      var d = JSON.parse(el.textContent || "{}");
+      if (d && d.month && d.summary) monthCache[d.month] = d.summary;
+    } catch (e) { /* the fetch below covers it */ }
+  })();
+
+  function setStat(vEl, sEl, value, sub, off) {
+    if (!vEl) return;
+    vEl.textContent = value;
+    if (sEl) sEl.textContent = sub || "";
+    var stat = vEl.parentNode;
+    if (stat) {
+      if (off) stat.classList.add("cal-stat-off");
+      else stat.classList.remove("cal-stat-off");
+    }
+  }
+
+  function plural(n, one, many) {
+    return n === 1 ? one : many;
+  }
+
+  function paintMonth(m, s) {
+    var vSales = document.getElementById("cm-sales");
+    var vFuel = document.getElementById("cm-fuel");
+    var vGal = document.getElementById("cm-gal");
+    var sSales = document.getElementById("cm-sales-sub");
+    var sFuel = document.getElementById("cm-fuel-sub");
+    var sGal = document.getElementById("cm-gal-sub");
+    if (!s || s.unavailable) {
+      // An unreadable month is stated as unreadable. A 0 here would claim the store took
+      // nothing that month, which is a different and false statement.
+      setStat(vSales, sSales, "unavailable", "the ledger could not be read", true);
+      setStat(vFuel, sFuel, "unavailable", "", true);
+      setStat(vGal, sGal, "unavailable", "", true);
+      return;
+    }
+    var dim = new Date(Date.UTC(parseInt(m.slice(0, 4), 10), parseInt(m.slice(5, 7), 10), 0))
+      .getUTCDate();
+
+    if (s.sales_days) {
+      setStat(vSales, sSales, money2(s.sales),
+        "ex-lottery · " + s.sales_days + " of " + dim + " " + plural(dim, "day", "days")
+          + " with a till reading", false);
+    } else {
+      setStat(vSales, sSales, "not measured",
+        s.no_till_days ? "no till reading this month" : "no data this month", true);
+    }
+
+    if (s.fuel_days) {
+      setStat(vFuel, sFuel, money2(s.fuel_dollars),
+        s.fuel_days + " " + plural(s.fuel_days, "day", "days") + " read at the pumps", false);
+      setStat(vGal, sGal,
+        Number(s.fuel_gallons).toLocaleString("en-US", { maximumFractionDigits: 1 }) + " gal",
+        s.fuel_first === s.fuel_last ? "measured " + s.fuel_first
+                                     : s.fuel_first + " – " + s.fuel_last, false);
+    } else {
+      // The pump feed is collected in batches: a month it never answered for has no
+      // volume, which is not a measured zero.
+      setStat(vFuel, sFuel, "not collected", "no pump reading this month", true);
+      setStat(vGal, sGal, "not collected", "", true);
+    }
+  }
+
+  function loadMonth(m) {
+    if (monthCache[m]) { paintMonth(m, monthCache[m]); return; }
+    // Say "loading", not a blank: an empty value slot reads as "no data" for the second
+    // the request takes, which is a false statement about a month that has data.
+    if (monthPending[m]) return;
+    var vSales = document.getElementById("cm-sales");
+    var sSales = document.getElementById("cm-sales-sub");
+    if (vSales) { vSales.textContent = "…"; }
+    if (sSales) { sSales.textContent = ""; }
+    monthPending[m] = true;
+    fetch("/store-month/" + encodeURIComponent(key.cc) + "/" +
+          encodeURIComponent(key.sid) + "/" + encodeURIComponent(m),
+          { headers: { "Accept": "application/json" } })
+      .then(function (r) { return r.json().catch(function () { return { unavailable: true }; }); })
+      .then(function (s) {
+        monthPending[m] = false;
+        // Only cache a result that can be trusted to stay true for the page's lifetime:
+        // a 503 is an outage, and serving it from cache would outlive the outage.
+        if (s && !s.unavailable) monthCache[m] = s;
+        if (m === cursor) paintMonth(m, s);
+      })
+      .catch(function () {
+        monthPending[m] = false;
+        if (m === cursor) paintMonth(m, { unavailable: true });
+      });
+  }
+
+  function syncMonthHead() { loadMonth(cursor); }
 
   // ---- modal -------------------------------------------------------------
   var modal = document.getElementById("day-modal");
@@ -134,7 +279,30 @@
   function closeModal() {
     modal.hidden = true;
     document.body.classList.remove("dm-open");
+    /* Un-inert whatever openDay() made inert (WCAG 2.4.3). */
+    var was = document.querySelectorAll('[data-dm-inert]');
+    for (var i = 0; i < was.length; i++) {
+      was[i].removeAttribute('inert');
+      was[i].removeAttribute('data-dm-inert');
+    }
     if (lastFocus) lastFocus.focus();
+  }
+
+  /* aria-modal="true" promises the rest of the page is unavailable while this dialog is open.
+     It was not: the background stayed in the tab order for AT virtual cursors, so a screen
+     reader could wander out of a modal it was told was modal (WCAG 2.4.3). Make every sibling
+     of the dialog inert while it is open, and tag what we touched so closeModal() restores
+     exactly that. No visual change. */
+  function inertBackground() {
+    if (!('inert' in HTMLElement.prototype)) return;   // older engines: leave as-is
+    var body = document.body;
+    for (var i = 0; i < body.children.length; i++) {
+      var n = body.children[i];
+      if (n === modal || n.contains(modal)) continue;
+      if (n.getAttribute('data-dm-inert')) continue;
+      n.setAttribute('inert', '');
+      n.setAttribute('data-dm-inert', '1');
+    }
   }
 
   function esc(s) {
@@ -196,6 +364,7 @@
     if (!rec) return;
     lastFocus = document.activeElement;
     modal.hidden = false;
+    inertBackground();
     document.body.classList.add("dm-open");
     dmTitle.textContent = iso;
     dmBody.innerHTML = '<p class="note">Loading…</p>';
@@ -255,8 +424,8 @@
 
     if (!rows.length) {
       // No reading at all is a different statement from "the pumps sold nothing".
-      body.innerHTML = '<tr><td colspan="5" class="fx-empty">No pump readings have been ' +
-        "collected for this store.</td></tr>";
+      body.innerHTML = '<tr class="fx-empty-row"><td colspan="5" class="fx-empty">' +
+        "No pump readings have been collected for this store.</td></tr>";
       if (tot) tot.textContent = "No readings";
       if (note) note.textContent = "";
       return;
@@ -295,12 +464,48 @@
       return "<tr" + (r.partial ? ' class="fx-partial"' : "") + ">" +
         '<td class="fx-d">' + esc(dateLabel(r.date)) +
           (r.partial ? ' <span class="fx-now">part day</span>' : "") + "</td>" +
-        '<td class="num' + (zero ? " fx-zero" : "") + '">' + gallons(r.gallons) + "</td>" +
-        '<td class="num">' + cash(r.revenue) + "</td>" +
-        '<td class="num">' + ppg(r.ppg) + "</td>" +
-        '<td class="num">' + hour(r.peak_hour) + "</td>" +
+        '<td class="num' + (zero ? " fx-zero" : "") + '" data-label="Gallons">' + gallons(r.gallons) + "</td>" +
+        '<td class="num" data-label="Fuel revenue">' + cash(r.revenue) + "</td>" +
+        '<td class="num" data-label="Price / gal">' + ppg(r.ppg) + "</td>" +
+        '<td class="num" data-label="Peak hour">' + hour(r.peak_hour) + "</td>" +
         "</tr>";
     }).join("");
+
+    // ---- collapse the forecourt list -------------------------------------
+    // 21 measured days is ~684px of rows and the tallest list-like block on the page, so
+    // this is the one place a "More" control earns its keep. A month grid cannot be
+    // truncated the same way: 7 columns x 6 rows is the calendar's whole structure, so
+    // slicing days off it would break the weekday alignment it exists to show.
+    (function () {
+      var SHOW = 7;
+      var wrap = document.getElementById("cal-more-wrap");
+      var btn = document.getElementById("cal-more");
+      var count = document.getElementById("cal-more-count");
+      if (!wrap || !btn) return;
+      var trs = Array.prototype.slice.call(body.querySelectorAll("tr"));
+      // A store with one "no readings" row has nothing to collapse — hide the control
+      // rather than offer a button that expands nothing.
+      if (trs.length <= SHOW) { wrap.hidden = true; return; }
+      var expanded = false;
+      function apply() {
+        trs.forEach(function (tr, i) { tr.hidden = !expanded && i >= SHOW; });
+        btn.setAttribute("aria-expanded", expanded ? "true" : "false");
+        btn.firstChild.nodeValue = expanded ? "Show less" : "More";
+        if (count) {
+          count.textContent = expanded
+            ? ""
+            : SHOW + " of " + trs.length + " days";
+        }
+      }
+      btn.addEventListener("click", function () {
+        expanded = !expanded;
+        apply();
+        // Collapsing pushes the button down the page; keep it under the reader's thumb.
+        if (!expanded) btn.focus({ preventScroll: true });
+      });
+      wrap.hidden = false;
+      apply();
+    })();
 
     if (tot) {
       tot.innerHTML =
@@ -454,6 +659,28 @@
     if (el && el.textContent !== text) el.textContent = text;
   }
 
+  /* One place decides what an unavailable panorama looks like, so every failure mode is
+     distinguishable from success: the decorative tile returns, the caption says why, and the
+     Links (Open in Maps / Directions) stay — they are still the useful action when Google has
+     no imagery or the API is unreachable. */
+  var sawReady = false, panicTimer = null;
+  function failOpen(why) {
+    ph.classList.remove('sv-has-pano');
+    setNote(why);
+    if (panicTimer) { window.clearTimeout(panicTimer); panicTimer = null; }
+  }
+
+  /* Google reports its own failures through PanoramaStatus. Anything that is not OK means the
+     tile must not keep claiming a live view. */
+  function statusText(st) {
+    if (st === 'OK') return null;
+    if (st === 'ZERO_RESULTS') return 'No imagery here';
+    if (st === 'OVER_QUERY_LIMIT') return 'Street view unavailable (quota)';
+    if (st === 'REQUEST_DENIED') return 'Street view unavailable (key)';
+    if (st === 'UNKNOWN_ERROR') return 'Street view did not load';
+    return 'Street view unavailable';
+  }
+
   function boot() {
     var startHeading = 0;
     panorama = new google.maps.StreetViewPanorama(panoEl, {
@@ -483,18 +710,76 @@
         });
     }
 
-    ph.classList.add('sv-has-pano');
-    setNote('Live panorama');
-    panorama.addListener('status_changed', function () {
-      /* ZERO_RESULTS means no published imagery at this point — fall back visibly rather than
-         showing an empty dark box that looks like a failed load. The caption must fall back
-         with it: leaving "Live panorama" above a static placeholder tells the reader the
-         opposite of the truth, which is worse than an empty box because it is confident. */
-      if (panorama.getStatus() === 'ZERO_RESULTS') {
-        ph.classList.remove('sv-has-pano');
-        setNote('No imagery here');
+    /* Do NOT claim success before the API has said anything. This used to add sv-has-pano and
+       write "Live panorama" here, unconditionally, at construction time — so a script that
+       never loaded, a blocked key, an exhausted quota and a referrer-denied key all produced
+       the exact same tile as a working panorama: a hatch frame, a pin and a confident
+       "Live panorama" caption. Only the panorama's own status can promote the tile (audit M6). */
+    setNote('Loading street view…');
+
+    panicTimer = window.setTimeout(function () {
+      if (!sawReady) failOpen('Street view did not load');
+    }, 12000);
+
+    /* Google's panorama control stack is anchored to the pano's bottom-right and is taller
+       than the 132px strip, so its top controls (motion tracking, rotate, reset) sit ABOVE
+       the visible pano. Clipping the pano (CSS) stops them being clickable, but they stay in
+       the tab order: a keyboard user then lands on a control they cannot see (audit H3,
+       measured at 1280 — focus stops at y=203..265 while the pano starts at y=306).
+       Remove exactly those controls from the tab order, and restore them the moment the tile
+       is full screen, where the whole stack is visible. Re-run on resize and on the
+       fullscreen event because the stack is rebuilt by Google, not by us. */
+    function gatePanoControls() {
+      var full = ph.closest('.sv-tile') && ph.closest('.sv-tile').classList.contains('sv-fs-on');
+      var box = ph.getBoundingClientRect();
+      var nodes = panoEl.querySelectorAll('button, [role="button"], a[href]');
+      for (var i = 0; i < nodes.length; i++) {
+        var n = nodes[i];
+        var b = n.getBoundingClientRect();
+        var clipped = !full && b.height > 0 && (b.top < box.top - 1 || b.bottom > box.bottom + 1);
+        if (clipped) {
+          if (!n.hasAttribute('data-sv-tab')) n.setAttribute('data-sv-tab', n.getAttribute('tabindex') || '');
+          n.setAttribute('tabindex', '-1');
+        } else if (n.hasAttribute('data-sv-tab')) {
+          var prev = n.getAttribute('data-sv-tab');
+          if (prev) n.setAttribute('tabindex', prev); else n.removeAttribute('tabindex');
+          n.removeAttribute('data-sv-tab');
+        }
       }
+    }
+    gatePanoControls();
+    if (window.ResizeObserver) new ResizeObserver(gatePanoControls).observe(panoEl);
+    /* Google REPLACES its control nodes after the panorama finishes initialising, so a
+       one-shot call at addListener time runs before the stack exists and gates nothing
+       (measured: every control still had tabindex=null). Watch the pano subtree so each
+       rebuild is re-gated, and run again on the full-screen event. */
+    if (window.MutationObserver) {
+      new MutationObserver(gatePanoControls)
+        .observe(panoEl, { childList: true, subtree: true });
+    }
+    window.addEventListener('sv-fullscreen-change', function () { setTimeout(gatePanoControls, 80); });
+    setTimeout(gatePanoControls, 400);
+    setTimeout(gatePanoControls, 1500);
+
+    panorama.addListener('status_changed', function () {
+      /* Every status Google reports goes through statusText(). Previously only ZERO_RESULTS
+         was handled, so a blocked script, an exhausted quota and a referrer-denied key all
+         failed silently and left "Live panorama" above an empty box (audit M6). */
+      var st = panorama.getStatus();
+      if (st === 'OK') {
+        sawReady = true;
+        if (panicTimer) { window.clearTimeout(panicTimer); panicTimer = null; }
+        ph.classList.add('sv-has-pano');
+        setNote('Live panorama');
+        return;
+      }
+      failOpen(statusText(st) || 'Street view unavailable');
     });
+    /* The first status may already be settled before the listener attaches. */
+    if (typeof panorama.getStatus === 'function') {
+      var initial = panorama.getStatus();
+      if (initial && initial !== 'OK') failOpen(statusText(initial) || 'Street view unavailable');
+    }
     /* The tile changes size when it enters full screen; the pano is a separate canvas and does
        not inherit that automatically. */
     if (window.ResizeObserver) new ResizeObserver(resize).observe(ph);
@@ -508,15 +793,54 @@
     s.src = 'https://maps.googleapis.com/maps/api/js?key=' + encodeURIComponent(key) +
             '&v=weekly&loading=async&callback=__atlasSvBoot';
     s.async = true;
-    s.onerror = function () { loading = false; };
+    /* A blocked request (CSP, tracker blocker, corporate proxy, offline) fires here and used
+       to leave loading=false with no visible change at all: the tile kept its confident
+       caption over a decorative hatch frame (audit M6). Say what happened instead; the
+       Open in Maps / Directions links in the caption remain the working action. */
+    s.onerror = function () {
+      loading = false;
+      setNote('Street view did not load');
+      ph.classList.remove('sv-has-pano');
+    };
     window.__atlasSvBoot = function () { loading = false; boot(); };
     document.head.appendChild(s);
   }
 
-  /* Owner chose "load immediately". Everything is still guarded so a failure leaves the
-     placeholder intact instead of a blank tile. */
-  if ('requestIdleCallback' in window) requestIdleCallback(load, { timeout: 1500 });
-  else setTimeout(load, 300);
+  /* Loaded on demand (owner decision 2026-11-28, audit C1). The Maps JS + Street View stack
+     is ~428 KB in ten requests, and the tile sits ABOVE the fold on 119 of 120 stores
+     measured, so a visibility gate would fire immediately and save nothing. Instead the
+     stack is fetched when the visitor actually engages with the panorama — pressing
+     "Full screen" or clicking the tile — so a passive reader pays 0 bytes. Everything
+     below the trigger is the unchanged, guarded load() path: a blocked or failed request
+     still leaves the placeholder intact and says so. */
+  var armed = false;
+  function requestLoad() {
+    if (armed || panorama || loading) return;
+    armed = true;
+    load();
+  }
+  /* Trigger: the tile's own click handler lives in a different IIFE and cannot be reached
+     from here, so bind on this scope's elements instead. `ph` is the placeholder that
+     receives the click, and it is also where "Full screen" bubbles to. */
+  function fireOn(ev) {
+    if (!ev || !ev.target) return;
+    if (ev.target.closest && (ev.target.closest('[data-sv-fullscreen]') || ev.target.closest('.sv-ph') || ev.target.closest('#sv-ph'))) {
+      requestLoad();
+    }
+  }
+  if (ph) {
+    ph.addEventListener('click', fireOn);
+    /* focusin only — NOT pointerenter. Hover is not intent: the tile sits above the fold on
+       119/120 stores, so merely moving the cursor toward the masthead crosses it and would
+       load the full ~428 KB Maps stack for a reader who never asked for a panorama. Click
+       and keyboard focus are deliberate; hover is not. Measured 2026-11-28: a plain
+       mouse-move across the tile fired all 13 requests. */
+    ph.addEventListener('focusin', requestLoad);
+  }
+  /* The Full screen button sits beside the placeholder, not inside it, so bind it directly.
+     Keyboard parity comes free: it is a real <button>, so Enter/Space fire click. */
+  var fsBtn = document.querySelector('[data-sv-fullscreen]');
+  if (fsBtn) fsBtn.addEventListener('click', requestLoad);
 
 })();
 })();

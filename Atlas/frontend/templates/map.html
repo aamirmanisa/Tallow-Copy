@@ -1,0 +1,154 @@
+<div class="map-page-hero">
+<p class="eyebrow">Map</p>
+<h1>Where the estate <em>actually sits.</em></h1>
+<p class="lede">{{STORE_COUNT}} counters with a verified location, drawn on the same Protomaps base the rest of the register uses. Positions come from the operator's own store record, not from a geocoder guess.</p>
+</div>
+
+<div class="card map-card">
+  <div class="map-head">
+    <div>
+      <p class="eyebrow">Estate coverage</p>
+      <p class="map-count mono">{{STORE_COUNT}} counters · {{COUNTY_COUNT}} counties</p>
+      <p class="map-note" data-asof="{{MAP_ASOF}}" data-empty="{{MAP_EMPTY}}">{{MAP_NOTE}}</p>
+    </div>
+    <div class="map-legend">
+      <p class="atlas-mf-legend-label">Business type <span class="atlas-mf-legend-hint">— select to filter</span></p>
+      <ul class="mk-list atlas-mf-legend" role="group"
+          aria-label="Business type — select to filter the map">{{BIZ_KEY_HTML}}</ul>
+    </div>
+  </div>
+
+  <div class="atlas-mf-bar" data-total="{{STORE_COUNT}}">
+    <button type="button" class="atlas-mf-open" aria-haspopup="dialog" aria-expanded="false"
+            aria-controls="map-filter-sheet">
+      Filters
+      <span class="atlas-mf-open-n" aria-hidden="true" hidden></span>
+      <span class="atlas-mf-open-badge" aria-hidden="true" hidden></span>
+    </button>
+    <p class="atlas-mf-count" data-total="{{STORE_COUNT}}">{{STORE_COUNT}} counters</p>
+    <button type="button" class="atlas-mf-clear" hidden>Clear all</button>
+    <p class="atlas-mf-live" role="status" aria-live="polite"></p>
+  </div>
+  <div class="map-stage">
+    <div class="map-viewctl" role="group" aria-label="Map display size">
+      <button type="button" class="map-viewctl-btn" data-map-view="full"
+              aria-pressed="false" aria-label="Full screen map" title="Full screen">
+        <span class="map-viewctl-ico map-viewctl-ico-full" aria-hidden="true"></span>
+        <span class="map-viewctl-txt">Full screen</span>
+      </button>
+      <!-- FLEET 2026-11-19 C6/R-2: the Minimize button was removed, not implemented.
+           map-viewctl.js intentionally supports only two states (normal|full) and coerces
+           any "min" request to normal, with the comment that no control could leave a
+           minimise state. The markup still rendered it, so the page shipped a visible,
+           labelled, focusable button that provably did nothing (measured 2/2 clicks:
+           state normal->normal, canvas 496->496px, aria-pressed stayed false). A control
+           that cannot act is worse than no control: it costs a tab stop and teaches the
+           user the map is broken. -->
+    </div>
+    <!-- WCAG 2.5.7 (owner decision 2026-11-28: improve the keyboard path, do not add
+         on-screen pan controls — that would be a design change). Anyone who cannot sustain a
+         one-finger drag can operate the whole map from the keyboard once the canvas has
+         focus: arrow keys pan, +/- zoom. This sentence is the instruction, referenced by the
+         canvas via aria-describedby so it is read when the map is reached. -->
+    <p class="map-sr" id="map-kbd-help">Map controls: arrow keys pan the map, plus and minus zoom. To open a specific counter without the map, use the browse list that follows.</p>
+    <div id="atlas-map" class="map-canvas" role="application" aria-label="Map of Texas convenience stores" aria-describedby="map-kbd-help"></div>
+    <!-- KEYBOARD EQUIVALENT (audit C3, 2026-11-28). The markers are canvas hit-tests, so
+         before this a keyboard or screen-reader user could reach no store record at all:
+         the JSON was a <script> block, not markup. The list below is a real, focusable list
+         of links built from the map-stores JSON the page already carries — no extra request.
+         Note there is deliberately NO tabindex on #atlas-map: the MapLibre canvas inside it
+         already owns tabindex="0" and MapLibre binds pan/zoom to that element, and an earlier
+         fix (C9) removed the container's tabindex to stop Tab landing twice on one map.
+         Adding it back would re-create that duplicate stop. -->
+    <nav class="map-kbd map-sr" id="map-kbd" aria-label="All stores on this map">
+      <details id="map-kbd-details">
+        <summary id="map-kbd-sum">Browse all counters on this map</summary>
+        <ul id="map-kbd-list"></ul>
+      </details>
+    </nav>
+    <!-- DETAIL PANEL. FLEET 2026-11-21: this was server-rendered as aria-hidden="true"
+         tabindex="-1" with no content, i.e. an empty hidden landmark in every page load
+         that only became real after a click. A landmark that says it is excluded from the
+         accessibility tree while carrying nothing is worse than no landmark. Initial state
+         is now: no role, no accessible name, hidden (`hidden` attribute, so it is not a
+         tab stop and not in the tree), and map-init.js promotes it to role="region" with
+         aria-labelledby + aria-hidden="false" only in openCard(), then demotes it again in
+         closeCard(). The `hidden` attribute is cleared by .is-open in map.css. -->
+    <aside id="map-card" class="map-card-panel" hidden></aside>
+  </div>
+  <dialog id="map-filter-sheet" class="atlas-mf-sheet" aria-labelledby="atlas-mf-title">
+    <span class="atlas-mf-grab" aria-hidden="true"></span>
+    <div class="atlas-mf-sheet-head">
+      <h2 class="atlas-mf-sheet-title" id="atlas-mf-title">Filter the map</h2>
+      <button type="button" class="atlas-mf-close" aria-label="Close filters">Close</button>
+    </div>
+    <div class="atlas-mf-body">
+      <!-- REMOVED 2026-11-21: this slot held a HARD-CODED "16 counters have no reading on the
+           register", unlike {{STORE_COUNT}}/{{COUNTY_COUNT}} which are templated — so it would
+           have gone stale silently. The audit pass replaced it with an unbound placeholder, but
+           map_page() does not load the register total that count needs, so it would have
+           shipped as literal text. Emitting a number here requires map_page to read the
+           register; until then the filter sheet carries no unread claim, which is honest. -->
+      <details class="atlas-mf-group" data-facet="biz" open>
+        <summary>Business type</summary>
+        <div class="atlas-mf-rows" role="group" aria-label="Business type">
+          <label class="atlas-mf-row"><input type="checkbox" name="biz" value="__ALL__" checked>
+            <span class="atlas-mf-row-text">All types</span></label>
+        </div>
+      </details>
+      <details class="atlas-mf-group" data-facet="rev">
+        <summary>Revenue band</summary>
+        <div class="atlas-mf-rows" role="radiogroup" aria-label="Revenue band"></div>
+      </details>
+      <details class="atlas-mf-group" data-facet="county">
+        <summary>County</summary>
+        <label class="atlas-mf-field">Find a county
+          <input type="search" class="atlas-mf-county-q" autocomplete="off" spellcheck="false"></label>
+        <div class="atlas-mf-rows atlas-mf-county-rows" role="group" aria-label="County"></div>
+      </details>
+      <details class="atlas-mf-group" data-facet="state">
+        <summary>Where</summary>
+        <div class="atlas-mf-rows" role="radiogroup" aria-label="Where"></div>
+      </details>
+      <div class="atlas-mf-empty" hidden>
+        <p class="atlas-mf-empty-msg"></p>
+        <button type="button" class="atlas-mf-escape"></button>
+      </div>
+    </div>
+    <div class="atlas-mf-foot">
+      <button type="button" class="atlas-mf-reset">Reset</button>
+      <button type="button" class="atlas-mf-apply">Show counters</button>
+    </div>
+    <p class="atlas-mf-live" role="status" aria-live="polite"></p>
+  </dialog>
+  <p class="note map-note">Base map © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors, tiles by <a href="https://protomaps.com">Protomaps</a>. Store positions are the register's own readings; a counter with no verified position is not drawn.</p>
+</div>
+
+<div class="grid-2">
+  <div class="card">
+    <p class="eyebrow">Reading this map</p>
+    <ul class="plain">
+      <li>Every point is one counter. Clicking one opens its name, address and phone.</li>
+      <li>Dots are coloured by business type, using the key above the map. Colour is a category, not a judgement about the counter.</li>
+      <li>Every verified location is drawn, including counters that have stopped reporting, because a closed counter is a fact about the estate.</li>
+      <li>We never invent a position to fill a gap.</li>
+    </ul>
+  </div>
+  <div class="card">
+    <p class="eyebrow">What the base map is</p>
+    <ul class="plain">
+      <li>Protomaps v4 vector tiles, z0–15, cut to the Texas bounding box.</li>
+      <li>Served from this host as a single archive, read by range request — no third-party tile provider and no API key.</li>
+      <li>Labelled with self-hosted Noto Sans glyphs, so no external font request leaves the page.</li>
+    </ul>
+  </div>
+</div>
+
+<script type="application/json" id="map-stores">{{STORES_JSON}}</script>
+<script type="application/json" id="map-facets">{{MAP_FACETS_JSON}}</script>
+<script type="application/json" id="map-rev-bands">{{REV_BANDS_JSON}}</script>
+<script type="application/json" id="map-store-index">{{STORE_INDEX_JSON}}</script>
+<script src="/assets/map/atlas-map.js?v={{MAP_ASSET_V}}" defer></script>
+<script src="/assets/map/map-init.js?v={{MAP_ASSET_V}}" defer></script>
+<script src="/assets/map/atlas-map-filters.js?v={{MAP_ASSET_V}}" defer></script>
+<script src="/assets/map/map-viewctl.js?v={{MAP_ASSET_V}}" defer></script>
