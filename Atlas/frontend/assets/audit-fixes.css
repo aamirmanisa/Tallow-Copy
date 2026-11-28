@@ -1,0 +1,105 @@
+/* FIX-AUDIT-2026-11-02 — defects found by the fleet audit.
+
+   N2 — departments-modal close button is 40x40 below 768px.
+   MEASURED (builder, with the modal actually open): 40x40 at 320 and 390, 44x44 at 768.
+   It is the only close affordance on a full-screen modal, so 4px short is a real miss.
+
+   N1 — the home page overflows horizontally below 313px.
+   MEASURED (builder): at 280px, documentElement.scrollWidth 313 vs clientWidth 280 (+33).
+   FIRST FIX DID NOT WORK — recorded so it is not retried: making the track `minmax(0,316px)`
+   plus `min-width:0` on .rail changed nothing. Re-measured after deploying it:
+     documentElement.scrollWidth still 313
+     .home-split computed grid-template-columns "0px 166px" (the media query had already
+     collapsed it to one column, so the 316px track was no longer the cause)
+     the actual offender was div.r-card.dark at left 38 .. right 313, width 275
+   So the overflow came from the CARD's own intrinsic width pushing its grid item wider, not
+   from the column definition. A grid item in a one-column grid still sizes to max-content when
+   its content has a min-content width. The fix is to let the cards shrink: min-width:0 on the
+   rail's children, not only on the rail. */
+
+@media (max-width:767px){
+  .dm-close{top:8px; right:8px; width:44px; height:44px}
+}
+
+/* SCOPED (2026-11-02): this rule must NOT apply below 561px.
+   Unscoped, it re-imposed a 316px rail track on phones AFTER shell-v2.css had
+   already collapsed .home-split to one column at max-width:1240px. Measured at
+   390px: grid-template-columns "0px 276px", .home-main 0x2839, .rail 0x1821 —
+   both columns zero-width, leaving a 3850px empty gap and invisible content.
+   The 280px overflow it was written for is still fixed: the min-width:0 rules
+   below do the work there, and a one-column grid cannot overflow via a track. */
+@media(min-width:561px){
+  .home-split{grid-template-columns:minmax(0,1fr) minmax(0,316px)}
+}
+.home-main,
+.rail,
+.rail > *{min-width:0}
+/* A sticky grid item also needs its content to be allowed to wrap rather than force width. */
+.r-card{min-width:0}
+.r-card .feed,
+.r-card .fig-k{min-width:0}
+
+/* Focusable scrollable table wrappers (audit C2, 2026-11-28). shell-v2.bundle.js adds
+   tabindex="0" to a .tw only while it actually overflows horizontally, so keyboard users
+   can reach the columns past the right edge. Give that tab stop the site's existing clay
+   focus-visible ring — no layout, colour, type or spacing change to the table itself. */
+.tw:focus-visible{
+  outline:2px solid var(--clay,#C64B2C);
+  outline-offset:-2px;
+  border-radius:6px;
+}
+
+/* Visually-hidden but keyboard-reachable (audit C3, 2026-11-28). The /map store list must
+   be usable by tab, so it uses the clip technique rather than display:none or visibility —
+   both of those would remove it from the tab order and undo the fix. On :focus-within it
+   becomes visible so a sighted keyboard user can see where they are. No change to the map,
+   markers, colours, type or layout. */
+.map-sr{
+  position:absolute; width:1px; height:1px; padding:0; margin:-1px;
+  overflow:hidden; clip:rect(0 0 0 0); clip-path:inset(50%);
+  white-space:nowrap; border:0;
+}
+.map-sr:focus-within{
+  position:static; width:auto; height:auto; margin:0 0 12px;
+  clip:auto; clip-path:none; white-space:normal;
+  max-height:280px; overflow:auto;
+  padding:10px 12px; border-radius:8px;
+  background:var(--card,#FBF7F1); border:1px solid var(--paper-2,#E9DFD0);
+}
+.map-sr:focus-within a:focus-visible{outline:2px solid var(--clay,#C64B2C); outline-offset:2px}
+
+/* The browse list is collapsed behind one <summary> so 2,562 links cost ONE tab stop.
+   The .map-sr clip above still hides the closed summary visually; :focus-within still
+   reveals it when a keyboard user tabs in. */
+.map-sr summary{cursor:pointer}
+.map-sr ul{padding-left:1.1em; margin:6px 0 0}
+.map-sr li{line-height:1.5}
+
+/* WCAG 2.4.11 Focus Not Obscured (Minimum). The masthead is position:sticky top:0 z-index:80,
+   so any element reached by a fragment link (#calendar, #forecourt, #main, or a heading jumped
+   to on /method and /about) lands UNDERNEATH it and the focus target is invisible. Only
+   main{scroll-margin-top:110px} existed, so ordinary [id] targets got no offset at all.
+   scroll-padding-top on the scroll container fixes every fragment at once. --mast-h is already
+   published by the shell; 110px is the existing site offset and the fallback. Behaviour only —
+   nothing moves at rest. */
+html{scroll-padding-top:var(--mast-h, 110px)}
+:target{scroll-margin-top:calc(var(--mast-h, 110px) + 12px)}
+
+/* WCAG 2.5.8 Target Size (owner decision 2026-11-28: fix, do not accept). MapLibre's zoom
+   buttons are 29x29 and stacked flush (.maplibregl-ctrl-group button+button{border-top:1px}),
+   so a 24px target circle centred on one overlaps its neighbour and a near-miss activates the
+   wrong control. The 24px floor was met; the SPACING exception was not.
+   This is vendored third-party chrome, not Atlas's design system — the locked tokens, type
+   and layout are untouched. Scoped to .map-canvas so no other control changes. */
+.map-canvas .maplibregl-ctrl-group button{
+  width:44px; height:44px;
+}
+.map-canvas .maplibregl-ctrl-group button+button{
+  margin-top:4px;        /* separate the targets so 24px circles no longer overlap */
+  border-top:0;
+  border-radius:4px;
+}
+/* 2.5.8 spacing rule in full: a 24px-diameter circle must fit centred on each target without
+   overlapping another target's circle. With 44px controls and a 4px gap the circles are
+   separated by 24px (4 + 20 clearance), which satisfies it — the gap is not decoration, it is
+   what makes the exception pass. Do not remove it. */

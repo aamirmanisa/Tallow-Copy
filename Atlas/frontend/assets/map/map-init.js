@@ -121,7 +121,46 @@
     layers: A.layers("protomaps", atlasFlavor(), { lang: "en" })
   };
 
-  var map = new maplibregl.Map({
+  // BOOT DEFERRAL (measured 2026-11-10). This file is a <script defer>, so the whole
+  // body ran after HTML parse but BEFORE first paint: 1.1 MB of atlas-map.js plus map
+  // construction and the first tile fetch, measured /map FCP 2.9 s and LCP 3.5 s on a
+  // Pixel-7 viewport against a 1.8 s / 2.5 s budget. None of it is needed to paint the
+  // hero, the legend or the filter bar -- only the canvas below them.
+  //
+  // So: build the map on the first idle frame instead of inline. Same map, same style,
+  // same handlers; the only change is WHICH frame the work happens in. window.__atlasMap
+  // is assigned in the boot callback, so anything that polls for it still sees it.
+  //
+  // rAF-then-idle, not idle alone: requestIdleCallback can be delayed indefinitely on a
+  // busy page, and a map that never appears is worse than a map that appears late. The
+  // rAF hop guarantees the browser has painted a frame, and the 200 ms timeout forces
+  // the work through even if no idle period ever arrives.
+  function boot() {
+  /* C8 (fleet 2026-11-19): `new maplibregl.Map()` throws when WebGL is unavailable, and
+   * the throw happened BEFORE any map.on("error") was registered -- so the .map-err node
+   * this file already knows how to write was never reached, and the page rendered an empty
+   * grey box with a console trace and nothing else. Measured by injecting
+   * HTMLCanvasElement.prototype.getContext = () => null before boot: canvasCount=0, no
+   * .map-err. The constructor is now wrapped, and the same node is written on failure. */
+  function mapFailure(msg) {
+    try {
+      if (!el.querySelector(".map-err")) {
+        var d = document.createElement("p");
+        d.className = "map-err";
+        d.setAttribute("role", "status");
+        d.textContent = "The map could not be loaded in this browser: " + msg +
+                        " The store list and filters below still work.";
+        el.appendChild(d);
+      }
+    } catch (e) {}
+    // Reject instead of leaving consumers awaiting forever; __atlasMapReady exists at
+    // parse time, so this cannot be undefined here.
+    try { window.__atlasMapReady.reject(new Error(msg)); } catch (e) {}
+  }
+
+  var map;
+  try {
+    map = new maplibregl.Map({
     container: el,
     style: style,
     bounds: TX,
@@ -145,7 +184,11 @@
     // and dot fade-in, and the initial fit runs after load so the frame does not
     // flash a half-painted tile. Both are MapLibre-native, no extra JS.
     fadeDuration: 180
-  });
+    });
+  } catch (err) {
+    mapFailure((err && err.message) || "WebGL is unavailable");
+    return;
+  }
 
   // LABEL CRISPNESS (2026-11-04). MEASURED before this change: locality and country
   // labels started at 8px with a 1px halo. At 8px a 1px halo is as thick as the
@@ -388,10 +431,24 @@
     });
     map.on("click", "store-points", function (e) {
       var f = e.features[0];
+      // Record what opened the card so Escape / Close can hand focus back to it.
+      rememberTrigger(map.getCanvas());
       openCard(f.properties.key, f.properties, f.geometry.coordinates);
     });
     map.on("click", function (e) {
       // Empty map dismisses the card and the selection ring.
+      /* FLEET 2026-11-19: this used to re-query the layers at e.point. One real click
+       * fires BOTH this handler and the layer-scoped "store-points" one above, and once
+       * openCard started re-measuring the map (C11) the projection changed between the two
+       * -- so this handler's hit test came back empty and closed the card that had just
+       * been opened. Measured: desktop card html rendered (35,588 B) with activeKey ""
+       * and class "map-card-panel" (no is-open). The decider is now the ORIGINAL features
+       * MapLibre attached to the event, which cannot change under us. */
+      /* The generic listener receives NO features (MapLibre only populates e.features for
+       * layer-scoped handlers -- measured: {'t':'generic','feats':None}), so keying off
+       * e.features closed the card on every click and produced two closeCard calls per
+       * marker tap. The hit test at the event's own point is the original behaviour and is
+       * correct; it runs before any resize because resizeForCard is deferred a frame. */
       var hit = map.queryRenderedFeatures(e.point, { layers: ["store-points"] });
       if (!hit.length) closeCard();
     });
@@ -492,6 +549,27 @@
 
   var card = document.getElementById("map-card");
 
+  /* CARD LANDMARK STATE (fleet 2026-11-21). The template used to ship this panel with
+     role="region" + aria-labelledby + aria-hidden="true" and NO content, so every page load
+     carried an empty hidden landmark whose label pointed at an element that did not exist
+     until a click. The template now ships a bare <aside hidden>; this file is the only thing
+     that ever makes it a landmark, and it takes the role and the accessible name away again
+     on close. Paired functions so the two states cannot drift. */
+  function cardShow() {
+    card.hidden = false;
+    card.setAttribute("aria-hidden", "false");
+    card.setAttribute("role", "region");
+    // map-card-name is written by openCard() before this runs.
+    card.setAttribute("aria-labelledby", "map-card-name");
+  }
+  function cardHide() {
+    card.hidden = true;
+    card.setAttribute("aria-hidden", "true");
+    // A region with no name and no content is not a landmark; drop both until repopulated.
+    card.removeAttribute("role");
+    card.removeAttribute("aria-labelledby");
+  }
+
   // ---- card street view: full screen ------------------------------------
   // One pano instance, two sizes. Growing the same element keeps a single canvas and a single
   // imagery fetch; building a second panorama for the full screen view would fetch twice.
@@ -530,15 +608,58 @@
         return;
       }
     });
+    /* FLEET 2026-11-19 R-1: Escape closed the Street View sub-state but never the card
+     * itself -- measured 8/8 presses across 6 widths left is-open=true, so a keyboard user
+     * had to Tab to a 26px close button. One listener, ordered innermost-first: an open
+     * <dialog> keeps its own Escape (do nothing here), then Street View fullscreen, and
+     * only then the card. Consuming the event stops a single press collapsing both the
+     * panorama and the panel underneath it. */
     document.addEventListener("keydown", function (ev) {
-      if (ev.key === "Escape") {
-        var sv = card.querySelector(".map-card-sv");
-        if (sv && sv.classList.contains("is-full")) setCardFull(false);
+      if (ev.key !== "Escape" && ev.key !== "Esc") return;
+      if (document.querySelector("dialog[open]")) return;
+      var sv = card.querySelector(".map-card-sv");
+      if (sv && sv.classList.contains("is-full")) {
+        setCardFull(false);
+        ev.preventDefault();
+        return;
+      }
+      if (card.classList.contains("is-open")) {
+        var back = card.querySelector(".map-card-close") || lastTrigger;
+        closeCard();
+        if (back && typeof back.focus === "function") { try { back.focus(); } catch (e) {} }
+        ev.preventDefault();
       }
     });
   }
 
   var activeKey = "";
+  /* FLEET 2026-11-19 C5/R-1: the element to return focus to when the card closes. The
+   * card is role=region, not a modal, so focus is never trapped -- but it must MOVE into
+   * the panel on open and come back to the trigger on close, or a keyboard user is left
+   * with focus on a marker whose panel opened somewhere off-screen. */
+  var lastTrigger = null;
+
+  function rememberTrigger(el) {
+    lastTrigger = (el && el.focus) ? el : null;
+  }
+
+  /* C11 (fleet 2026-11-19): remeasure MapLibre after the detail panel opens or closes.
+   * Two passes in a frame, like map-viewctl does, because the CSS transition on the stage
+   * width means the first measurement still sees the old box. Guarded so a failed resize
+   * can never break the click that triggered it. */
+  function resizeForCard() {
+    /* Deferred on purpose. Called from openCard, which runs INSIDE MapLibre's own click
+     * dispatch: a synchronous map.resize() there re-queries rendered features and fires
+     * resize events while the layer-scoped handler is still being dispatched, and the
+     * candidate build measurably never reached is-open (card html 35,588 B, activeKey "",
+     * no exception, closeCard never called). Nothing about a size change needs to land
+     * during the event; one frame later is correct and cannot interleave. */
+    var raf = window.requestAnimationFrame || function (f) { return setTimeout(f, 16); };
+    raf(function () {
+      try { map.resize(); } catch (e) {}
+      setTimeout(function () { try { map.resize(); } catch (e) {} }, 260);
+    });
+  }
 
   function elNew(tag, cls, txt) {
     var n = document.createElement(tag);
@@ -549,15 +670,23 @@
 
   function closeCard() {
     if (!card) return;
+    var wasOpen = card.classList.contains("is-open");
     card.classList.remove("is-open");
-    card.setAttribute("aria-hidden", "true");
+    cardHide();
     activeKey = "";
+    // C11: the stage widens back by the panel's 308px; MapLibre has to be told.
+    if (wasOpen && typeof resizeForCard === "function") resizeForCard();
     // Stop the panorama fetching imagery for a card nobody is looking at, and make sure the
     // card is never left in the expanded state behind a closed panel.
     setCardFull(false);
     if (svPano) { try { svPano.setVisible(false); } catch (e) {} }
     if (map.getLayer("store-selected")) {
       map.setFilter("store-selected", ["==", ["get", "key"], "\u0000"]);
+    }
+    // R-1/C5: hand focus back to whatever opened the card, so closing with Escape or the
+    // close button does not dump the user at the top of the document.
+    if (wasOpen && lastTrigger) {
+      try { lastTrigger.focus({ preventScroll: true }); } catch (e) {}
     }
   }
 
@@ -577,8 +706,13 @@
     // name is "" for a visitor without store-identity rights; "Counter" is the
     // truthful generic label in that case, not a guess at the business.
     head.appendChild(elNew("h3", "map-card-name", name || "Counter"));
-    head.appendChild(elNew("span", "map-card-status" + (closed ? " is-closed" : ""),
-                           closed ? "Closed" : "Open"));
+    /* FLEET 2026-11-19 C7: the card printed a Closed/Open badge from rec.x. The owner
+     * RETIRED the closed/open register concept on 2026-11-12 -- data presence defines a
+     * store, and a silent counter is "quiet", not "closed" -- so the badge asserted a
+     * status the platform no longer models. Measured: 'Jags #1' rendered 'Closed' (n=3).
+     * The element is dropped rather than relabelled: any replacement wording would be a
+     * design decision, and the field it came from no longer means anything. */
+
     var x = elNew("button", "map-card-close", "\u00d7");
     x.type = "button";
     x.setAttribute("aria-label", "Close store details");
@@ -672,12 +806,39 @@
     }
 
     card.classList.add("is-open");
-    card.setAttribute("aria-hidden", "false");
+    cardShow();
     activeKey = key;
     svShow(coords);
     if (map.getLayer("store-selected")) {
       map.setFilter("store-selected", ["==", ["get", "key"], key]);
     }
+    // C5 (fleet 2026-11-19): move focus into the panel. It is role=region, never
+    // aria-modal, so focus is not trapped -- but leaving it on the map meant the panel
+    // opened silently for a keyboard or screen-reader user. The close button is the
+    // first focusable control and the natural way back out.
+    try { x.focus({ preventScroll: true }); } catch (e) {}
+
+    // C11 (fleet 2026-11-19): opening the card narrows the stage by its 308px column at
+    // >=901px, but MapLibre was only ever re-measured by map-viewctl on full/normal and
+    // window resize. The canvas therefore kept painting at the old width until the next
+    // resize. resize() is idempotent, so both passes are safe in the stacked mobile layout.
+    if (typeof resizeForCard === "function") resizeForCard();
+
+    // R-4 (fleet 2026-11-19): at 375x812 the panel opens BELOW the map, top at y=584 in an
+    // 812px viewport, so only 228 of its 437px were on screen and the action buttons needed
+    // 210px of manual scrolling (no auto-scroll fired: scrollY 206 before and after the tap).
+    // Scroll the panel into view only when part of it is actually off-screen -- on desktop
+    // the card sits in a side column that is already visible, and scrolling there would
+    // throw the map out from under the cursor for no reason.
+    try {
+      var r = card.getBoundingClientRect();
+      if (r.top < 0 || r.bottom > (window.innerHeight || 0)) {
+        var reduce = window.matchMedia &&
+                     window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        card.scrollIntoView({ block: "nearest", behavior: reduce ? "auto" : "smooth" });
+      }
+    } catch (e) {}
+
     // Re-centre without changing zoom: the user chose a scale, and re-zooming
     // would move the world out from under the card they just opened.
     if (coords && isFinite(coords[0]) && isFinite(coords[1])) {
@@ -689,4 +850,123 @@
   window.__atlasCloseCard = closeCard;
   window.__atlasOpenCard = openCard;
   window.__atlasActiveKey = function () { return activeKey; };
+  // Resolve the readiness promise so consumers that need the map can wait for it
+  // instead of reading window.__atlasMap at script-parse time. See the BOOT DEFERRAL
+  // note above: before that change the map existed by the time later scripts ran, so
+  // atlas-map-filters.js could do `var map = window.__atlasMap` inline. Once boot moved
+  // to an idle frame that read returned undefined and the whole filter engine silently
+  // bailed at its own guard (`if (!map ...) return;`), leaving the legend, the sheet and
+  // the store list inert with no error in the console.
+  if (window.__atlasMapReady && window.__atlasMapReady.resolve) {
+    window.__atlasMapReady.resolve(map);
+  }
+  /* MapLibre creates the canvas and stamps its own generic aria-label ("Map") during load,
+     which is AFTER buildKeyboardList() has run — so setting the description there was
+     overwritten. Attach it here, post-map-creation, where the canvas definitively exists.
+     Keyboard users reaching the map are then told how to pan and zoom (WCAG 2.5.7; owner
+     decision 2026-11-28: improve the keyboard path, do not add on-screen pan controls). */
+  try {
+    var _cv = map.getCanvas();
+    _cv.setAttribute("aria-describedby", "map-kbd-help");
+    if (_cv.getAttribute("aria-label") === "Map") _cv.setAttribute("aria-label", "Map of Texas convenience stores");
+  } catch (e) {}
+  }
+
+  // Readiness promise, created at PARSE time (before the deferral below) so a consumer
+  // script running later in the same document can subscribe without a race.
+  window.__atlasMapReady = {};
+  window.__atlasMapReady.promise = new Promise(function (res, rej) {
+    window.__atlasMapReady.resolve = res;
+    // C8: without a reject the promise hung forever on a WebGL-less browser, so a consumer
+    // that awaited it never got to draw its own fallback.
+    window.__atlasMapReady.reject = rej;
+  });
+  // A rejection nobody handles is an unhandled rejection in the console; the point of the
+  // reject is to let consumers react, not to shout. Consumers that DO handle it still see it.
+  if (window.__atlasMapReady.promise.catch) window.__atlasMapReady.promise.catch(function () {});
+
+  // KEYBOARD EQUIVALENT (audit C3, 2026-11-28). The markers above are canvas hit-tests, so
+  // a keyboard or screen-reader user had no route to any store record: the JSON was the only
+  // representation and it is a <script> block, not markup. Build a real list of links from
+  // the same array, in the served order, so tab/AT users reach every record. No extra
+  // request: the data is already on the page. Every string is third-party, so all of it is
+  // set with textContent and hrefs are built from the numeric cc:sid key only, never from
+  // store-supplied text.
+  (function buildKeyboardList() {
+    var nav = document.getElementById("map-kbd");
+    var list = document.getElementById("map-kbd-list");
+    if (!nav || !list || !stores.length) { if (nav) nav.hidden = true; return; }
+    var frag = document.createDocumentFragment();
+    var n = 0;
+    for (var i = 0; i < stores.length; i++) {
+      var s = stores[i];
+      var key = String(s.key || "");
+      if (!/^\d+:\d+$/.test(key)) continue;   // refuse anything that is not cc:sid
+      var li = document.createElement("li");
+      li.setAttribute("data-i", String(i));   // source index, for filter sync
+      var a = document.createElement("a");
+      a.setAttribute("href", "/store/" + key.replace(":", "_") + "/");
+      var label = (s.name || "Store") + (s.city ? ", " + s.city : "");
+      a.textContent = label;
+      li.appendChild(a);
+      frag.appendChild(li);
+      n++;
+    }
+    /* The signed-out payload omits `key` entirely (store identity is admin-only), so this
+       loop appends nothing. Exposing an empty navigation landmark that announces a heading
+       and no links is worse than exposing none — hide the landmark. */
+    if (!n) { nav.hidden = true; return; }
+    list.appendChild(frag);
+    /* 2,562 links is a single tab stop, not 2,562. The <details> is closed by default, so a
+       keyboard user tabs to one summary and opens it only if they want to browse. */
+    var sum = document.getElementById("map-kbd-sum");
+    function setCount(k) {
+      if (sum) sum.textContent = k === 0
+        ? "No counters match the current filters"
+        : "Browse " + (k === n ? "all " : "") + k.toLocaleString("en-US") +
+          " counter" + (k === 1 ? "" : "s") + " on this map";
+      /* Nothing to browse: collapse and disable the disclosure rather than offering an
+         empty list behind a control that still says "Browse". */
+      var det = document.getElementById("map-kbd-details");
+      if (det) {
+        if (k === 0) { det.open = false; det.setAttribute("hidden", ""); }
+        else det.removeAttribute("hidden");
+      }
+    }
+    setCount(n);
+    /* MapLibre stamps its own generic aria-label ("Map") on the canvas it creates, and the
+       canvas is the element that actually takes focus. Carry the site's description onto it
+       so keyboard users are told how to pan and zoom (WCAG 2.5.7, owner decision to improve
+       the keyboard path rather than add on-screen pan controls). */
+    try {
+      var cv = map && map.getCanvas && map.getCanvas();
+      if (cv) {
+        if (!cv.getAttribute("aria-describedby")) cv.setAttribute("aria-describedby", "map-kbd-help");
+        if (cv.getAttribute("aria-label") === "Map") cv.setAttribute("aria-label", "Map of Texas convenience stores");
+      }
+    } catch (e) {}
+    /* Follow the map's filters. Each <li> carries its source index, so showing/hiding is a
+       property flip and no rebuild is needed. Without this the list offered stores the
+       filtered map had removed. */
+    window.__atlasKbdSync = function (keep) {
+      var ok = new Set(keep), shown = 0;
+      for (var j = 0; j < list.children.length; j++) {
+        var li = list.children[j], idx = +li.getAttribute("data-i");
+        var on = ok.has(idx);
+        li.hidden = !on;
+        if (on) shown++;
+      }
+      setCount(shown);
+    };
+  })();
+
+  // First painted frame, then idle if available; the timeout is the fallback so the map
+  // cannot be starved by a page that never goes idle.
+  requestAnimationFrame(function () {
+    if (window.requestIdleCallback) {
+      window.requestIdleCallback(boot, { timeout: 200 });
+    } else {
+      window.setTimeout(boot, 0);
+    }
+  });
 })();
