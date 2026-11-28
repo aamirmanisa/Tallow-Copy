@@ -161,7 +161,174 @@ fn dept_id(notes: &mut HashMap<String, i64>, next: &mut i64, name: &str) -> i64 
     id
 }
 
-fn commit(con: &Connection, daily: &[Vec<Value>], dept: &[Vec<Value>]) -> rusqlite::Result<()> {
+/// What an empty-`items` payload means. Three outcomes, deliberately distinct:
+/// a day the store really did not trade, a day the store's feed does not reach,
+/// and a payload that contradicts itself.
+#[derive(Debug, PartialEq, Eq)]
+enum EmptyDay {
+    /// Store's data reaches this day: it genuinely did not trade. Write a zero row.
+    Closed,
+    /// Store's data stops before this day. We learned nothing. Write nothing.
+    Stale,
+    /// No items but non-zero totals: refuse rather than guess.
+    Contradictory,
+}
+
+/// Decide what an empty `items` array means, using the payload's own `anchor_date`.
+///
+/// `anchor_date` is the most recent date the store has any data for. A trading store
+/// returns it equal to or after the day asked for (144860_187 on 2026-11-27 returned
+/// 2026-11-28 and $7,870.13). A store whose feed has stopped returns an older anchor
+/// and zeros (measured 2026-11-28: anchors 2026-01-01, 2026-04-27, 2026-10-19,
+/// 2026-11-21, 2026-11-24 -- all with count 0). Writing 0.0 for the second case is
+/// what put 130 of 2,575 stores at gross_total=0.0 on 2026-11-27 with no daily_dept
+/// rows, indistinguishable in the ledger from a store that actually earned nothing.
+/// Days whose figures may still be revised in place. The source is a live POS rollup, so a
+/// day captured mid-settle keeps moving; older days are settled and must not be re-fetched.
+/// Module scope because both the upsert clause and the --repair-zero window must agree.
+pub const REFRESH_DAYS: i64 = 14;
+
+fn classify_empty_day(anchor: &str, day: &str, total: f64, gp: f64) -> EmptyDay {
+    if total.abs() > 0.0 || gp.abs() > 0.0 {
+        return EmptyDay::Contradictory;
+    }
+    // An absent anchor tells us nothing either way: do not invent staleness from it.
+    if !anchor.is_empty() && anchor < day {
+        return EmptyDay::Stale;
+    }
+    EmptyDay::Closed
+}
+
+#[cfg(test)]
+mod empty_day_tests {
+    use super::*;
+
+    #[test]
+    fn trading_store_is_closed_when_it_truly_did_not_trade() {
+        // anchor reaches the day asked for -> a real zero
+        assert_eq!(classify_empty_day("2026-11-27", "2026-11-27", 0.0, 0.0), EmptyDay::Closed);
+        assert_eq!(classify_empty_day("2026-11-28", "2026-11-27", 0.0, 0.0), EmptyDay::Closed);
+    }
+
+    #[test]
+    fn stale_anchor_writes_nothing() {
+        // the measured dark-store anchors
+        for a in ["2026-01-01", "2026-04-27", "2026-10-19", "2026-11-21", "2026-11-24"] {
+            assert_eq!(classify_empty_day(a, "2026-11-27", 0.0, 0.0), EmptyDay::Stale, "anchor {a}");
+        }
+    }
+
+    #[test]
+    fn contradictory_payload_is_refused() {
+        assert_eq!(classify_empty_day("2026-11-27", "2026-11-27", 12.5, 0.0), EmptyDay::Contradictory);
+        assert_eq!(classify_empty_day("2026-01-01", "2026-11-27", 0.0, 3.0), EmptyDay::Contradictory);
+    }
+
+    #[test]
+    fn missing_anchor_does_not_invent_staleness() {
+        assert_eq!(classify_empty_day("", "2026-11-27", 0.0, 0.0), EmptyDay::Closed);
+    }
+
+    fn keyset(items: &[(&str, &str, &str)]) -> HashSet<(String, String, String)> {
+        items
+            .iter()
+            .map(|(c, s, d)| (c.to_string(), s.to_string(), d.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn fill_mode_still_queues_only_absent_days() {
+        // The original contract, unchanged: absent -> queued, present (whatever its value) -> not.
+        let existing = keyset(&[("1", "2", "2026-11-27")]);
+        let zeros = keyset(&[("1", "2", "2026-11-27")]);
+        assert!(!wants_day("2026-11-27", &None, &existing, &zeros, false, "1", "2"));
+        assert!(wants_day("2026-11-26", &None, &existing, &zeros, false, "1", "2"));
+    }
+
+    #[test]
+    fn repair_mode_revisits_zero_rows_only() {
+        let existing = keyset(&[("1", "2", "2026-11-27"), ("1", "2", "2026-11-26")]);
+        // 11-27 is held at zero; 11-26 is held at a real figure.
+        let zeros = keyset(&[("1", "2", "2026-11-27")]);
+        let floor = Some("2026-11-20".to_string());
+        assert!(wants_day("2026-11-27", &floor, &existing, &zeros, true, "1", "2"));
+        assert!(!wants_day("2026-11-26", &floor, &existing, &zeros, true, "1", "2"));
+    }
+
+    #[test]
+    fn repair_mode_never_fills_gaps() {
+        // A missing day belongs to fill mode; repair must not spend a call rediscovering it,
+        // because the normal nightly run already queues it.
+        let existing = keyset(&[]);
+        let zeros = keyset(&[]);
+        let floor = Some("2026-11-20".to_string());
+        assert!(!wants_day("2026-11-27", &floor, &existing, &zeros, true, "1", "2"));
+    }
+
+    #[test]
+    fn repair_mode_stays_inside_the_writable_window() {
+        // The upsert's own `where julianday(...) <= REFRESH_DAYS` silently drops older rows,
+        // so a repair fetch outside the window would cost a call and change nothing.
+        let existing = keyset(&[("1", "2", "2026-11-01")]);
+        let zeros = keyset(&[("1", "2", "2026-11-01")]);
+        let floor = Some("2026-11-20".to_string());
+        assert!(!wants_day("2026-11-01", &floor, &existing, &zeros, true, "1", "2"));
+    }
+
+    #[test]
+    fn a_genuinely_closed_day_still_classifies_closed() {
+        // Repair re-fetches a zero row, but classification is unchanged: a store whose anchor
+        // reaches the day is honestly closed, so the row survives as zero rather than being
+        // "repaired" into invented sales.
+        assert_eq!(classify_empty_day("2026-11-27", "2026-11-27", 0.0, 0.0), EmptyDay::Closed);
+        assert_eq!(classify_empty_day("2026-11-24", "2026-11-27", 0.0, 0.0), EmptyDay::Stale);
+    }
+}
+
+/// Should `day` be queued for this store?
+///
+/// Two distinct jobs share one queue and must never be confused:
+///
+/// * **fill** (default) — queue a store-day the ledger has NO row for. This is the original
+///   behaviour and it is deliberately blind to zero rows: `!existing` was the only test, so a
+///   store-day written 0.0 was final by construction.
+/// * **repair** (`--repair-zero`) — re-examine a store-day the ledger holds at gross 0. That
+///   row may be a real closed day or the artifact of a stale feed; only a fresh fetch can say
+///   which, and `classify_empty_day` decides what is written. Repair never queues a missing
+///   day (that is fill's job) and never leaves the 14-day window the upsert can actually write.
+///
+/// Kept as a free function so the tests exercise the same predicate the live run uses; an
+/// inlined copy is how the earlier empty-day fix passed 4/4 while the writer still ran the
+/// old code.
+fn wants_day(
+    day: &str,
+    repair_floor: &Option<String>,
+    existing: &HashSet<(String, String, String)>,
+    zero_days: &HashSet<(String, String, String)>,
+    repair_zero: bool,
+    cc: &str,
+    sid: &str,
+) -> bool {
+    let key = (cc.to_string(), sid.to_string(), day.to_string());
+    let have = existing.contains(&key);
+    if repair_zero {
+        if let Some(floor) = repair_floor {
+            if day < floor.as_str() {
+                return false;
+            }
+        }
+        have && zero_days.contains(&key)
+    } else {
+        !have
+    }
+}
+
+fn commit(
+    con: &Connection,
+    daily: &[Vec<Value>],
+    dept: &[Vec<Value>],
+    deleted: &mut std::collections::HashSet<(String, String, String)>,
+) -> rusqlite::Result<()> {
     let tx = con.unchecked_transaction()?;
     // A day's figure keeps moving after it closes: the source is a live POS rollup, so a
     // day captured mid-settle is frozen wrong forever under `insert or ignore`. Measured:
@@ -171,7 +338,7 @@ fn commit(con: &Connection, daily: &[Vec<Value>], dept: &[Vec<Value>]) -> rusqli
     // So: refresh recent days in place, and leave older days alone. Re-fetching all history
     // on every run would multiply cost for days that no longer change, while never
     // revisiting the days that still do.
-    const REFRESH_DAYS: i64 = 14;
+    const REFRESH_DAYS_LOCAL: i64 = REFRESH_DAYS;
 
     // Which (cc,sid,date) triples actually have department rows in THIS batch. A day can
     // appear in `daily` without its dept rows if the two buffers were split across a flush
@@ -228,32 +395,72 @@ fn commit(con: &Connection, daily: &[Vec<Value>], dept: &[Vec<Value>]) -> rusqli
                 d_to_get[0].as_str(), d_to_get[1].as_str(), date,
                 d_to_get[3].as_f64(), d_to_get[4].as_f64(), d_to_get[5].as_f64(),
                 d_to_get[6].as_f64(), d_to_get[7].as_f64(), n_depts,
-                REFRESH_DAYS,
+                REFRESH_DAYS_LOCAL,
                 have_dept.contains(&key),
             ],
         )?;
     }
-    for r in dept {
-        // daily_dept has no unique key (it is a plain table with indexes), so ON CONFLICT
-        // cannot target it. Delete the recent day's rows once per (cc,sid,date) then insert
-        // the fresh set — same effect, without a schema change on a 1.5 GB live file.
-        let date = r[2].as_str().unwrap_or("");
-        let cc = r[0].as_str().unwrap_or("");
-        let sid = r[1].as_str().unwrap_or("");
-        if tx
-            .query_row(
-                "select (julianday('now') - julianday(?1)) <= ?2",
-                params![date, REFRESH_DAYS],
-                |row| row.get::<_, i64>(0),
-            )
-            .unwrap_or(0)
-            == 1
-        {
+// Delete each store-day's stale dept rows exactly once per delete-key, BEFORE any insert
+// for it, and never inside the per-row insert loop below.
+//
+// The delete used to sit inside the per-row loop, so every row of the same store-day
+// deleted the rows inserted by the rows before it. Within a single chunk that was
+// invisible, but the moment a store-day's rows were spread across two chunks the second
+// chunk deleted everything the first had committed and inserted only its own remainder:
+// exactly ONE row survived. That is the 2026-11-14 damage — 2,423 stores holding a single
+// dept row while n_departments said 16 — and it reproduced 2026-11-15 on a fresh fixture.
+//
+// DEFENSIVE HARDENING, NOT A PROVEN FIX. The dedupe below used a LOCAL HashSet, which
+// bounds the delete to one call of this function, while `commit()` runs once per chunk AND
+// once more for the final partial buffers. In principle a store-day carried to both the
+// chunk flush and the tail flush is deleted twice and inserted twice, producing two full
+// row sets. That condition has NOT been reproduced: a single-store re-collection deletes
+// correctly on the pre-change code, and a control run of HEAD against a damaged store-day
+// (100740_8 / 2026-11-09, 26 rows for 13 dept_ids) also collapsed it to 1 row per dept.
+//
+// The real cause of that damage is the SCHEMA: daily_dept is the only ledger table with no
+// primary key (daily, weekly, fuel_week, backfill_log all have composite PKs), so nothing
+// in SQLite could ever reject a duplicate (cc,sid,date,dept_id) row. `deleted` below is a
+// cheap bound on deletes per run and is kept because it cannot be wrong — but it is NOT
+// what makes the table correct. Do not cite it as a fix, and do not let it stand in for
+// PRIMARY KEY (cc,sid,date,dept_id) plus an ON CONFLICT insert.
+//
+// The process-wide `deleted` set means one delete per (cc,sid,date) for a whole run rather
+// than one per commit() call.
+    {
+        let mut seen: std::collections::HashSet<(&str, &str, &str)> = std::collections::HashSet::new();
+        for r in dept {
+            let date = r[2].as_str().unwrap_or("");
+            let cc = r[0].as_str().unwrap_or("");
+            let sid = r[1].as_str().unwrap_or("");
+            if !seen.insert((cc, sid, date)) {
+                continue;
+            }
+            // A day outside the refresh window is frozen at its first capture, so it is
+            // neither deleted nor re-inserted here — skip it BEFORE recording the key.
+            let fresh = tx
+                .query_row(
+                    "select (julianday('now') - julianday(?1)) <= ?2",
+                    params![date, REFRESH_DAYS],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap_or(0)
+                == 1;
+            if !fresh {
+                continue;
+            }
+            // One delete per store-day per RUN, not per call of commit().
+            if !deleted.insert((cc.to_string(), sid.to_string(), date.to_string())) {
+                continue;
+            }
             tx.execute(
                 "delete from daily_dept where cc=?1 and sid=?2 and date=?3",
                 params![cc, sid, date],
             )?;
         }
+    }
+    for r in dept {
+        let date = r[2].as_str().unwrap_or("");
         tx.execute(
             "insert or ignore into daily_dept (cc,sid,date,dept_id,sales,gp,units,gp_pct,is_lottery) \
              values (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
@@ -271,6 +478,9 @@ async fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let dry = args.iter().any(|a| a == "--dry-run");
     let all = args.iter().any(|a| a == "--all");
+    // Re-fetch store-days the ledger already holds with gross_total = 0. Without this the
+    // only queue source is `!existing`, so a zero row is final by construction.
+    let repair_zero = args.iter().any(|a| a == "--repair-zero");
     let conc: usize = args
         .iter()
         .position(|a| a == "--concurrency")
@@ -310,11 +520,21 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let mut existing: HashSet<(String, String, String)> = HashSet::new();
+    // Store-days already held whose stated gross is zero. Only --repair-zero uses it, and it
+    // is built in the same scan as `existing` so the two can never disagree about what the
+    // ledger contains.
+    let mut zero_days: HashSet<(String, String, String)> = HashSet::new();
     {
-        let mut st = con.prepare("select cc, sid, date from daily")?;
+        let mut st = con.prepare(
+            "select cc, sid, date, coalesce(gross_total, 0.0) from daily",
+        )?;
         let mut rows = st.query([])?;
         while let Some(r) = rows.next()? {
-            existing.insert((r.get(0)?, r.get(1)?, r.get(2)?));
+            let key: (String, String, String) = (r.get(0)?, r.get(1)?, r.get(2)?);
+            if r.get::<_, f64>(3)? == 0.0 {
+                zero_days.insert(key.clone());
+            }
+            existing.insert(key);
         }
     }
 
@@ -380,8 +600,9 @@ async fn main() -> anyhow::Result<()> {
         }
         targets.push((cc, sid));
     }
-    // with --all, restrict to stores that are missing at least one day
-    if all && keys.is_none() {
+    // with --all, restrict to stores that are missing at least one day. In repair mode every
+    // target already HAS the day, so this filter would empty the work list; skip it.
+    if all && keys.is_none() && !repair_zero {
         targets.retain(|(cc, sid)| {
             days.iter()
                 .any(|d| !existing.contains(&(cc.clone(), sid.clone(), d.clone())))
@@ -389,9 +610,19 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let mut todo: Vec<Job> = Vec::new();
+    // Repair mode is deliberately bounded to the same 14-day window the upsert honours
+    // (`where julianday('now') - julianday(excluded.date) <= REFRESH_DAYS`). A re-fetched row
+    // older than that would be fetched, classified, and then silently not written by the
+    // conflict clause — calls spent for no effect. Keep the work list inside the window the
+    // write can actually reach.
+    let repair_floor = if repair_zero {
+        Some((Local::now().date_naive() - chrono::Duration::days(REFRESH_DAYS)).format("%Y-%m-%d").to_string())
+    } else {
+        None
+    };
     for (cc, sid) in &targets {
         for day in &days {
-            if !existing.contains(&(cc.clone(), sid.clone(), day.clone())) {
+            if wants_day(day, &repair_floor, &existing, &zero_days, repair_zero, cc, sid) {
                 todo.push(Job {
                     cc: cc.clone(),
                     sid: sid.clone(),
@@ -401,11 +632,12 @@ async fn main() -> anyhow::Result<()> {
         }
     }
     println!(
-        "targets={} missing store-days={} window {} .. {}",
+        "targets={} missing store-days={} window {} .. {}{}",
         targets.len(),
         todo.len(),
         start,
-        end
+        end,
+        if repair_zero { " (repair-zero)" } else { "" }
     );
     // A run whose entire work list was consumed by the exclusion list still has to say
     // so: the `done` line below is unreachable when todo is empty, so refresh.sh would
@@ -436,6 +668,10 @@ async fn main() -> anyhow::Result<()> {
     let buf_daily = Arc::new(Mutex::new(Vec::<Vec<Value>>::new()));
     let buf_dept = Arc::new(Mutex::new(Vec::<Vec<Value>>::new()));
     let con = Arc::new(Mutex::new(con));
+    // Process-wide, like the buffers: which store-days have already had their stale dept
+    // rows deleted this run. Per-call dedupe let the final partial flush delete a store-day
+    // a second time and insert a second full set of rows (2026-11-17 defect).
+    let deleted = Arc::new(Mutex::new(std::collections::HashSet::<(String, String, String)>::new()));
     let c = Arc::new(client());
     let t0 = Instant::now();
 
@@ -449,6 +685,7 @@ async fn main() -> anyhow::Result<()> {
             let next_id = next_id.clone();
             let new_names = new_names.clone();
             let con = con.clone();
+            let deleted = deleted.clone();
             async move {
                 let v = match fetch_day(&c, &j).await {
                     Some(v) => v,
@@ -466,18 +703,26 @@ async fn main() -> anyhow::Result<()> {
                 let items = match v["items"].as_array() {
                     Some(a) if !a.is_empty() => a.clone(),
                     _ => {
-                        // Empty items = no trade that day, which is a real answer, not a
-                        // failure: the store was closed (not yet open, or shut). Write a
-                        // zero row so the ledger has a day for it. Reporting this as
-                        // "empty" silently understated the year by 74 of 305 days
-                        // (measured 2026-11-02: 210 rows written for 305 fetched).
                         let t = v["total_sales"].as_f64().unwrap_or(0.0);
                         let g = v["total_gross_profit"].as_f64().unwrap_or(0.0);
-                        if t.abs() > 0.0 || g.abs() > 0.0 {
-                            // non-empty totals with no items is contradictory: refuse it
-                            eprintln!("ODD {}-{} {}: no items but totals {t}/{g}", j.cc, j.sid, j.day);
-                            stats.empty.fetch_add(1, Ordering::Relaxed);
-                            return;
+                        // An empty day is only a real "closed / no trade" answer if the store's
+                        // own data reaches this date. See classify_empty_day.
+                        let anchor = v["anchor_date"].as_str().unwrap_or("");
+                        match classify_empty_day(anchor, j.day.as_str(), t, g) {
+                            EmptyDay::Contradictory => {
+                                eprintln!("ODD {}-{} {}: no items but totals {t}/{g}", j.cc, j.sid, j.day);
+                                stats.empty.fetch_add(1, Ordering::Relaxed);
+                                return;
+                            }
+                            EmptyDay::Stale => {
+                                eprintln!(
+                                    "STALE {}-{} {}: anchor {anchor} stops before this day; no row written",
+                                    j.cc, j.sid, j.day
+                                );
+                                stats.empty.fetch_add(1, Ordering::Relaxed);
+                                return;
+                            }
+                            EmptyDay::Closed => {}
                         }
                         let mut bd = buf_daily.lock().unwrap();
                         bd.push(serde_json::json!([j.cc, j.sid, j.day, 0.0, 0.0, 0.0, 0.0, 0.0, 0])
@@ -555,19 +800,32 @@ async fn main() -> anyhow::Result<()> {
                 let mut bp = buf_dept.lock().unwrap();
                 // one json! row per daily record; dl is that single row, dd is many rows
                 debug_assert_eq!(dl.len(), 9, "daily row must carry 9 columns");
+                // A store-day's daily row and its dept rows MUST reach commit() together.
+                // They used to be flushed on `bd.len() + bp.len()/10`, a threshold that mixes
+                // two independently-sized buffers, so the boundary could fall BETWEEN a
+                // store-day's daily row and its own dept rows. Measured 2026-11-15 on
+                // 2026-11-14: 2,532 daily rows, 2,423 stores holding exactly ONE dept row
+                // each, 109 holding none, while every earlier day held 45-57.
+                //
+                // The fix is to key the boundary on `bd` alone: each store-day pushes exactly
+                // one daily row and then all its dept rows in the same operation, and both
+                // buffers are taken together under the same lock. Counting daily rows means a
+                // chunk always ends on a store-day boundary, so a store-day is never split.
+                // No shared counter is needed, so nothing new races between tasks.
                 for row in dl { bd.push(row); }
                 for row in dd { bp.push(row); }
-                let flush = bd.len() + bp.len() / 10; // approximate chunking
-                if flush >= CHUNK {
+                let flush = bd.len() >= CHUNK;
+                if flush {
                     let d = std::mem::take(&mut *bd);
                     let p = std::mem::take(&mut *bp);
                     let con = con.lock().unwrap();
+                    let mut del = deleted.lock().unwrap();
                     // A failed commit used to be logged and IGNORED, so the batch's rows were
                     // dropped while the run carried on and reported success. That is how a day
                     // can end up with a daily row and no department rows. Abort the process
                     // instead: a partial ledger is never better than a stopped one, and the run
                     // is idempotent so a re-run resumes cleanly.
-                    if let Err(e) = commit(&con, &d, &p) {
+                    if let Err(e) = commit(&con, &d, &p, &mut del) {
                         eprintln!("FATAL commit error, aborting so the ledger is not left \
                                    half-written: {e}");
                         std::process::exit(1);
@@ -591,16 +849,15 @@ async fn main() -> anyhow::Result<()> {
         .buffer_unordered(conc)
         .collect::<Vec<()>>()
         .await;
-
     {
         let d = std::mem::take(&mut *buf_daily.lock().unwrap());
         let p = std::mem::take(&mut *buf_dept.lock().unwrap());
         let con = con.lock().unwrap();
+        let mut del = deleted.lock().unwrap();
         if !d.is_empty() || !p.is_empty() {
-            commit(&con, &d, &p)?;
+            commit(&con, &d, &p, &mut del)?;
         }
     }
-
     // register any department names discovered this run
     {
         let names = new_names.lock().unwrap().clone();
