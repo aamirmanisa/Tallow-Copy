@@ -197,15 +197,27 @@ console.log("\n=== SHIPPED FIXES ===");
   ck("2.5.7", "arrow pans", pre !== post, "");
 
   // filter sync
-  const sync = await p.evaluate(() => {
-    const s = window.__atlasFilter.state; s.rev = "500k+";
+  // The band MUST be read from the page, not invented. An earlier version set rev="500k+",
+  // which is not a valid band (real set: all, none, lt250k, 250k-500k, 500k-1m, 1m-2m,
+  // 2m-plus). apply() ignored it, shown stayed 0, and "shown < total" passed on 0 < 2562 --
+  // so this check had never once exercised a filter. Measured 2026-11-28: 500k-1m -> 999,
+  // 2m-plus -> 120, lt250k -> 228, none -> 15.
+  const bands = await p.evaluate(() => [...document.querySelectorAll('input[name="rev"]')].map(i => i.value));
+  const band = bands.includes("2m-plus") ? "2m-plus" : bands[bands.length - 1];
+  const sync = await p.evaluate((band) => {
+    const s = window.__atlasFilter.state; s.rev = band;
     const o = window.__atlasFilter.apply();
-    return { shown: o.shown, total: o.total,
+    return { band, shown: o.shown, total: o.total,
       listShown: [...document.querySelectorAll("#map-kbd-list li")].filter(l => !l.hidden).length,
       sum: document.getElementById("map-kbd-sum").textContent,
       hidden: document.getElementById("map-kbd-details").hasAttribute("hidden") };
-  });
-  ck("C3", "list follows filter", sync.shown < sync.total && sync.listShown === sync.shown, JSON.stringify(sync));
+  }, band);
+  // Three independent assertions, each of which fails when the filter no-ops:
+  // the band must be a real option, it must actually narrow, and the summary must change.
+  ck("C3", "filter band is a real option", bands.includes(sync.band), `bands=${bands.join(",")}`);
+  ck("C3", "filter narrows the set", sync.shown > 0 && sync.shown < sync.total, JSON.stringify(sync));
+  ck("C3", "list follows filter", sync.listShown === sync.shown, JSON.stringify({listShown:sync.listShown, shown:sync.shown}));
+  ck("C3", "summary reflects the narrowed count", !/Browse all/.test(sync.sum), sync.sum.slice(0, 60));
   const restored = await p.evaluate(() => {
     const s = window.__atlasFilter.state; s.rev = "all";
     const o = window.__atlasFilter.apply();
