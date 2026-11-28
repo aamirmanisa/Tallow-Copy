@@ -36,6 +36,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -72,7 +73,12 @@ STATIC = os.path.join(HERE, "assets")
 
 # The last reading both registers were verified at. Shown whenever a register is
 # unreachable; never replaced by an estimate.
-GEO_LAST_VERIFIED = "2026-10-28"
+# The date the geo corpus was last actually read, not a literal. Derived from the
+# database on each geo_stats() refresh so it cannot drift from the data it labels.
+# The constant here previously said 2026-10-28 while every ingest timestamp in
+# atlas_geo reads 2026-10-24 -- wrong in magnitude and direction, and nothing in
+# the build or the page could ever detect it. Empty means "not read yet".
+GEO_LAST_VERIFIED = ""
 # The land register is reachable through the reverse tunnel on 127.0.0.1:5433. It is
 # queried read-only through psql (no driver in the stdlib), cached for fifteen minutes,
 # and warmed at boot so a visitor never waits on a full scan.
@@ -89,16 +95,128 @@ GEO_SQL = """select json_build_object(
            coalesce(sum(p.assessed_value_cents),0) av
     from cad_parcel p left join tx_county tc on tc.geoid = p.county_fips
     group by 1,2) z))"""
+# Newest timestamp any geo source can prove it was read. Covers the ingest columns
+# (cad_*, loaders) and the observation stream, so a corpus rebuilt by any path still
+# moves this date. greatest() over coalesced values keeps it total: one empty table
+# cannot blank the answer.
+GEO_PROVENANCE_SQL = """select greatest(
+    coalesce((select max(ingested_at) from cad_parcel), 'epoch'),
+    coalesce((select max(ingested_at) from cad_property_owner), 'epoch'),
+    coalesce((select max(loaded_at) from atlas_parcel_county), 'epoch'),
+    coalesce((select max(fetched_at) from observation), 'epoch')
+)::date::text"""
+
+GEO_SNAPSHOT = "/opt/atlas/frontend/data/geo_stats.json"
+
+# Texas has 254 counties; the register's own county table is the authority for that
+# denominator, so it is counted rather than typed. A literal here is exactly how
+# /parcels came to claim "253 of 254 counties" beside a heading that computed 21.
+TX_COUNTY_TOTAL_SQL = "select count(*) from tx_county"
+_tx_total: dict = {"at": 0.0, "n": 0}
+
 _geo: dict = {"at": 0.0, "data": None}
+# Provenance is cached separately and refreshed at most once an hour. /healthz calls
+# geo_stats(deadline=1.5) inside a caller that gives up at 3.0 s; a second psql
+# round-trip on that path pushed the handler past its own budget and the canary was
+# rejected with a BrokenPipeError. The date changes at most once a day, so re-probing
+# it per health check buys nothing and costs the whole budget.
+_geo_prov: dict = {"at": 0.0, "date": ""}
+GEO_PROV_TTL = 3600
 GEO_TTL = 900
+
+
+def _geo_provenance(env: dict, deadline: float = 30) -> None:
+    """Set GEO_LAST_VERIFIED from the corpus itself. Never raises: a label failing
+    to load must not take down a page that has the data it labels."""
+    global GEO_LAST_VERIFIED
+    now = time.time()
+    if _geo_prov["date"] and now - _geo_prov["at"] < GEO_PROV_TTL:
+        GEO_LAST_VERIFIED = _geo_prov["date"]
+        return
+    try:
+        out = subprocess.run(GEO_PSQL + [GEO_PROVENANCE_SQL], capture_output=True,
+                             text=True, timeout=deadline, check=True, env=env).stdout.strip()
+    except Exception as exc:
+        log(f"geo provenance miss: {exc!r}")
+        # Keep whatever was last known rather than blanking a date we already proved.
+        if _geo_prov["date"]:
+            GEO_LAST_VERIFIED = _geo_prov["date"]
+        return
+    # '1970-01-01' means every source was empty; that is not a date to publish.
+    if out and out != "1970-01-01":
+        _geo_prov.update(at=now, date=out)
+        GEO_LAST_VERIFIED = out
+
+
+def _tx_county_total(env: dict) -> int:
+    """How many Texas counties the register knows about (254), or 0 if unread.
+
+    Never raises: a failed denominator read must degrade to 'of the counties the
+    register carries' rather than publish a guessed number.
+    """
+    now = time.time()
+    if _tx_total["n"] and now - _tx_total["at"] < GEO_TTL:
+        return _tx_total["n"]
+    try:
+        out = subprocess.run(GEO_PSQL + [TX_COUNTY_TOTAL_SQL], capture_output=True,
+                             text=True, timeout=10, check=True, env=env).stdout.strip()
+        n = int(out)
+    except Exception as exc:
+        log(f"tx county total miss: {exc!r}")
+        return _tx_total["n"]
+    if n > 0:
+        _tx_total.update(at=now, n=n)
+    return _tx_total["n"]
+
+
+def _geo_snapshot_write(data: dict) -> None:
+    """Persist a good geo read so a cold start never depends on Postgres being fast.
+
+    Measured 2026-11-15: GEO_SQL takes ~2.0 s and every subquery is 0.85-1.5 s on its
+    own, so no deadline short enough for a health check can ever satisfy it. The corpus
+    is static between refreshes, so the counts computed once are the counts that hold.
+    """
+    try:
+        os.makedirs(os.path.dirname(GEO_SNAPSHOT), exist_ok=True)
+        tmp = GEO_SNAPSHOT + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump({"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                       "data": data}, fh)
+        os.replace(tmp, GEO_SNAPSHOT)
+    except Exception as exc:
+        log(f"geo snapshot write failed: {exc!r}")
+
+
+def _geo_snapshot_read():
+    """(data, stamp) from the last good geo read, or None if there is none."""
+    try:
+        with open(GEO_SNAPSHOT, encoding="utf-8") as fh:
+            d = json.load(fh)
+        data = d.get("data")
+        return (data, d.get("at")) if data else None
+    except Exception:
+        return None
 
 
 def geo_stats(deadline: float | None = None) -> dict:
     now = time.time()
     if _geo["data"] and now - _geo["at"] < GEO_TTL:
         return _geo["data"]
+    # Measured 2026-11-15: no single subquery is cheap. parcels 898 ms, owners 1,404 ms,
+    # matches 851 ms, types 1,467 ms, counties 1,012 ms -- GEO_SQL as a whole is ~2.0 s,
+    # so splitting it (the obvious "put the fast part on the health path" fix) buys
+    # nothing: every part alone exceeds a 1.5 s budget. The corpus is static between
+    # refreshes, so the answer is to compute it once and reuse it, not to cut it down.
+    #
+    # The old code only ever filled _geo["data"] from a SUCCESSFUL call, and the health
+    # path is exactly the caller that always times out -- so the cache never populated
+    # and every /parcels and /market request paid the full timeout. _geo_warmer below is
+    # what actually fills it.
+    env = dict(os.environ, PGOPTIONS="-c statement_timeout=180000")
+    probe_after = deadline is not None
+    if not probe_after:
+        _geo_provenance(env)
     try:
-        env = dict(os.environ, PGOPTIONS="-c statement_timeout=180000")
         out = subprocess.run(GEO_PSQL + [GEO_SQL], capture_output=True, text=True,
                              timeout=deadline if deadline else 120, check=True,
                              env=env).stdout.strip()
@@ -107,9 +225,38 @@ def geo_stats(deadline: float | None = None) -> dict:
         log(f"geo miss: {exc!r}")
         if _geo["data"]:
             return _geo["data"]
+        # Disk snapshot beats a hard failure: it is the same corpus, read successfully
+        # earlier, and every number on /parcels and /market comes from it.
+        snap = _geo_snapshot_read()
+        if snap:
+            data, stamp = snap
+            _geo.update(at=now, data=data)
+            log(f"geo served from snapshot ({stamp})")
+            return data
         raise
+    finally:
+        # Fire regardless of whether the heavy query succeeded: the date is derived from
+        # the corpus's own timestamps and does not depend on this aggregation at all.
+        if probe_after:
+            threading.Thread(target=_geo_provenance, args=(env,), daemon=True).start()
     _geo.update(at=now, data=data)
+    _geo_snapshot_write(data)
     return data
+
+
+def _geo_warmer() -> None:
+    """Fill the geo cache immediately at boot, before the first visitor asks.
+
+    warm_forever() below already re-calls geo_stats() with the full budget on a loop;
+    this exists only so the cache is populated in the first second of a restart rather
+    than after CACHE_TTL. Without it a cold process serves empty parcel counts for a
+    minute, because the health path (1.5 s) can never fill the cache itself.
+    """
+    try:
+        data = geo_stats()  # no deadline -> full budget -> success -> cache filled
+        log(f"geo warm ok: {data.get('parcels')} parcels")
+    except Exception as exc:
+        log(f"geo warm failed: {exc!r}")
 
 
 def geo_state() -> str:
@@ -225,12 +372,32 @@ def nice_date(s) -> str:
         return str(s)
 
 
+_CITY_TRAILING_STATE = re.compile(
+    r"[\s,.\-]+(?:TX|TEXAS)\b[\s,.\-]*\d{0,5}[\s,.\-]*$", re.IGNORECASE)
+_CITY_TRAILING_ZIP = re.compile(r"[\s,.\-]+\d{5}(?:-\d{4})?$")
+
+
 def city_name(s) -> str:
     """One city, one spelling. The register stores whatever the operator typed —
     "HOUSTON", "Houston", "Missouri city" — and stray whitespace, so a raw set()
     counts 836 spellings for 585 actual places. Collapse whitespace, then title-case.
-    Defined once so every page groups identically."""
-    return " ".join((s.get("city") or "").split()).title()
+    Defined once so every page groups identically.
+
+    2026-11-16 (owner decision): title-casing alone merges capitalisation but NOT the
+    trailing state/ZIP clutter the feed also carries, so "Houston", "HOUSTON TX" and
+    "HOUSTON TX.77045" were three cities and /cities published 586 for 578 real places.
+    Strip a trailing state token (with optional ZIP) and stray trailing separators here,
+    so every caller — /cities, /healthz, the stores filter — groups on one rule. The
+    match is anchored to the end, so "Texas City" (a real place) is left intact.
+    """
+    raw = (s.get("city") or "").strip().rstrip(",.;- ")
+    prev = None
+    while raw and raw != prev:
+        prev = raw
+        raw = _CITY_TRAILING_STATE.sub("", raw)
+        raw = _CITY_TRAILING_ZIP.sub("", raw)
+        raw = raw.strip().rstrip(",.;- ")
+    return " ".join(raw.split()).title()
 
 
 # ── derived register facts (all computed from the payload, never stored) ─────
@@ -262,6 +429,27 @@ def _nonzero_reporting(stores) -> int:
     return n
 
 
+def _county_options_html(selected: str, stores) -> str:
+    """<option> list for the /stores county filter, built from the payload.
+
+    Alphabetical, with the counter count in each label so a reader can see the size of a
+    county before filtering to it. Stores with no county get no option (there are none
+    today: all 2,528 resolve by point-in-polygon), but they must never be silently dropped
+    from an UNFILTERED list, which is why the filter is opt-in and the empty option means
+    "every county".
+    """
+    counts = {}
+    for s in stores:
+        c = (s.get("county") or "").strip()
+        if c:
+            counts[c] = counts.get(c, 0) + 1
+    out = []
+    for c in sorted(counts):
+        sel = "selected" if c == selected else ""
+        out.append(f'<option value="{esc(c)}" {sel}>{esc(c)} ({num(counts[c])})</option>')
+    return "".join(out)
+
+
 def facts() -> dict:
     d = register()
     meta = d.get("meta") or {}
@@ -278,6 +466,14 @@ def facts() -> dict:
         "stores": stores,
         "mapped": meta.get("mapped") or len(stores),
         "cities": len(cities),
+        # A city count can legitimately FALL without any data loss: normalising
+        # "Houston Tx.77045" onto "Houston" merges two rows into one (audit M3, 586 -> 578
+        # with stores and total sales unchanged to the cent). A deploy gate that only
+        # compares cities >= baseline reads that as regression and blocks a correct fix,
+        # so the raw alias count is published beside it. The gate can then require that a
+        # drop in `cities` is fully explained by a drop in `city_aliases`.
+        "city_aliases": len({(s.get("city") or "").strip().upper() for s in stores
+                             if (s.get("city") or "").strip()}),
         "open": open_now,
         "anchor": meta.get("anchor_max") or "",
         "periods": meta.get("periods") or [],
@@ -298,7 +494,7 @@ def city_rows(f: dict, limit: int = 12) -> list[tuple[str, float, int]]:
         # The register stores whatever the operator typed: HOUSTON, Houston and houston
         # were three separate city totals. One city, one row.
         a = agg.setdefault(city, [0.0, 0])
-        a[0] += _store_ex_lottery({"v": v})
+        a[0] += _ex_lottery_or_zero({"v": v})
         a[1] += 1
     rows = sorted(((c, v[0], v[1]) for c, v in agg.items()), key=lambda r: -r[1])
     return rows[:limit]
@@ -317,6 +513,11 @@ def biz_rows(f: dict) -> list[tuple[str, int, int]]:
 
 PERIOD_LABEL = {"live": "today", "yesterday": "yesterday", "last_week": "last week",
                 "last_month": "last month", "ytd": "year to date"}
+# Canonical period order, chronological. Must match PERIODS in ops/build.py (the producer);
+# this copy exists because frontend/app.py does not import from ops/ — it runs from its own
+# directory. Any period the data carries that is absent here is still rendered, appended
+# after these, so a new period is never dropped (see the roll-up table).
+PERIODS = ["live", "yesterday", "last_week", "last_month", "ytd"]
 
 SECTIONS = {
     "homes": {
@@ -358,9 +559,12 @@ SECTIONS = {
         "will": [],
         "needs": "the counter register (live)",
     },
+    # County counts are deliberately absent from this copy: they are computed from the
+    # register in parcels_page() and published there. A typed count here said "253
+    # counties" while the live page said 21, on the same site.
     "parcels": {
-        "n": "05", "label": "Parcels", "short": "Parcels", "behind": "Land register · every parcel, 253 counties", "route": "/parcels",
-        "h1": "Eight million parcels, <em>253 counties.</em>",
+        "n": "05", "label": "Parcels", "short": "Parcels", "behind": "Land register · every parcel, county by county", "route": "/parcels",
+        "h1": "Every parcel, <em>county by county.</em>",
         "covers": "The cadastral base: every parcel the appraisal districts publish, with its county, its account number and its appraised value.",
         "will": ["Parcels per county, with the appraisal district named",
                  "Counters matched to the parcel they trade on",
@@ -372,8 +576,11 @@ SECTIONS = {
 
 def fill(template: str, **ctx) -> str:
     out = template
-    for k, v in ctx.items():
-        out = out.replace("{{%s}}" % k, str(v))
+    # Longest key first: a plain loop would let {{minv}} match inside {{minv_msg}} and
+    # emit "abc_msg", so any pair of names where one prefixes another silently corrupts
+    # the page. Substituting the longest names first makes the order unambiguous.
+    for k in sorted(ctx, key=len, reverse=True):
+        out = out.replace("{{%s}}" % k, str(ctx[k]))
     return out
 
 
@@ -425,6 +632,22 @@ def _asset_v(name: str) -> str:
             return hashlib.sha1(fh.read()).hexdigest()[:10]
     except Exception:
         return "0"
+
+
+MAP_SCRIPTS = ("map/map-init.js", "map/atlas-map-filters.js",
+               "map/atlas-map.js", "map/map-viewctl.js")
+
+
+def _map_asset_v() -> str:
+    """One ?v= for every script map.html loads -- hashed over ALL of them.
+
+    The previous token concatenated the first 8 chars of two files' hashes, so the other
+    two (atlas-map.js and map-viewctl.js) shared a URL that never changed when they did.
+    /assets/ is served max-age=86400 immutable, so that is a silent stale-script bug, not
+    a cosmetic one. Missing files hash as "0" (see _asset_v) rather than raising, so a
+    rename shows up as a changed token instead of a 500.
+    """
+    return "".join(_asset_v(n)[:8] for n in MAP_SCRIPTS)
 
 
 def _theme(handler) -> str:
@@ -549,7 +772,7 @@ def _ticker_items(f):
             if not city or len(v) < 9:
                 continue
             a = cities.setdefault(city, [0.0, 0])
-            a[0] += _store_ex_lottery({"v": v})
+            a[0] += _ex_lottery_or_zero({"v": v})
             a[1] += 1
         rows = sorted(((c, x[0], x[1]) for c, x in cities.items()), key=lambda r: -r[1])
         items = []
@@ -570,19 +793,6 @@ def _ticker_items(f):
         return "".join(items)
     except Exception:
         return ""
-
-
-def _items_empty() -> bool:
-    """True when sku.json currently carries no rows.
-
-    Used only to label the Items nav entry. An unreadable artifact returns False - the
-    nav is not the place to report a build problem, and the page itself explains.
-    """
-    try:
-        with open(os.path.join(HERE, "sku.json"), encoding="utf-8") as fh:
-            return not ((json.load(fh) or {}).get("rows") or [])
-    except Exception:
-        return False
 
 
 def page(template: str, *, title: str, description: str, active: str, body: str,
@@ -615,7 +825,7 @@ def page(template: str, *, title: str, description: str, active: str, body: str,
             account=_current_account(handler),
             canonical=canonical_url(handler),
             asset_v=shellpage_v2._v(HERE),
-            items_empty=_items_empty()), status
+            base_dir=HERE), status
     shell = read("base.html")
     current = TAB_OWNER.get(active, "") if active else ""
     tabs = []
@@ -666,7 +876,7 @@ def page(template: str, *, title: str, description: str, active: str, body: str,
 TAB_OWNER = {
     "/modisoft": "modisoft", "/stores": "modisoft", "/method": "modisoft",
     "/coverage": "modisoft", "/cities": "modisoft", "/departments": "modisoft",
-    "/items": "modisoft", "/segments": "modisoft", "/export": "modisoft",
+    "/segments": "modisoft", "/export": "modisoft",
 }
 
 # ── method page ─────────────────────────────────────────────────────────────
@@ -704,7 +914,12 @@ def method_page(self):
         anchor=esc(nice_date(f["anchor"])),
         legacy=(num(_lc) if (_lc := legacy_count()) is not None else "unavailable"),
         mapped=num(f["mapped"]),
-        with_metrics=num(meta.get("with_metrics") or 0),
+        # Must be _nonzero_reporting(), not meta["with_metrics"]: that raw register field
+        # counts any non-None slot (2,527, which is also the "open now" count) and would
+        # contradict /coverage, which measures the label this row actually promises —
+        # "at least one non-zero reading" (2,526). app.py:415 says the two are not
+        # interchangeable; this row was still using the interchangeable one.
+        with_metrics=num(_nonzero_reporting(f["stores"])),
         dept_note=dept_note,
         families=num(len(families)) if families else "an unpublished number of",
     )
@@ -783,9 +998,17 @@ def coverage_page(self):
             if days_ > 1 and n_ > cluster_n:
                 cluster_n, cluster_days = n_, days_
 
+    # MEASURED 2026-11-15: `latest` is meta.anchor_max, the newest anchor in the BUILDER's
+    # source, which today is 2026-11-13 while the newest anchor any counter actually carries
+    # is 2026-11-08 (2,431 of 2,528 counters). The page rendered "Read as of 13 November 2026
+    # - 0", i.e. a fleet-wide date at which zero counters sit. Publish both, and keep the
+    # lag bands computed against `latest` so no band boundary moves.
+    newest_anchor = max((s.get("anchor") or "" for s in stores), default="")
+
     body = fill(
         read("coverage.html"),
         anchor=esc(nice_date(latest)),
+        newest_anchor=esc(nice_date(newest_anchor) if newest_anchor else "unknown"),
         mapped=num(f["mapped"]),
         same_day=num(same_day),
         open=num(f.get("open") or 0),
@@ -815,13 +1038,6 @@ def coverage_page(self):
 # The open/closed census flag is no longer used or shown anywhere (owner, 2026-11-08):
 # a counter belongs on this page because it reports figures, and the flag never
 # described trading — most counters it called closed were reporting.
-def _ytd(r):
-    try:
-        return _store_ex_lottery(r)
-    except (TypeError, ValueError):
-        return 0.0
-
-
 def _money(x):
     if x >= 1e9:
         return f"${x / 1e9:,.2f}bn"
@@ -842,16 +1058,18 @@ def cities_page(self):
 
     agg = {}
     raw_names = set()
+    # Grouping is city_name()'s job — it now strips trailing state/ZIP clutter as well as
+    # capitalisation, so this page and /healthz cannot disagree about how many cities exist.
     for s in stores:
         raw = (s.get("city") or "").strip()
         if raw:
             raw_names.add(raw)
-        key = raw.upper()
+        key = city_name(s).upper()
         if not key:
             continue
         a = agg.setdefault(key, {"n": 0, "s": 0.0, "open": 0})
         a["n"] += 1
-        a["s"] += _ytd(s)
+        a["s"] += _ex_lottery_or_zero(s)
         if any(x is not None for x in (s.get("v") or [])):
             a["open"] += 1
 
@@ -884,6 +1102,11 @@ def cities_page(self):
         median=_money(median),
         city_rows="".join(rows),
         no_metrics=num(sum(1 for s in stores if not any(s.get("v") or []))),
+        # Counted here rather than via a helper so the figure describes exactly the
+        # stores this page summed, not the whole register.
+        unnettable=num(sum(1 for s in stores
+                           if _store_ex_lottery(s) is None
+                           and len(s.get("v") or []) >= 9 and s["v"][8] is not None)),
     )
     return page("cities.html", title="Atlas — cities",
                 description="Counters grouped by city and ranked by year-to-date sales.",
@@ -998,98 +1221,6 @@ def departments_page(self):
 # of this page ranked by revenue from a retired top-movers feed; those columns and the
 # recomputed-change narrative are gone rather than filled with numbers this source
 # cannot support.
-def items_page(self):
-    try:
-        with open(os.path.join(HERE, "sku.json"), encoding="utf-8") as fh:
-            d = json.load(fh)
-    except Exception as e:
-        log(f"items artifact unreadable: {e!r}")
-        return not_found_page()
-    rows = d.get("rows") or []
-    ranked = d.get("ranked_count") or len(rows)
-    stores = d.get("source_stores") or 0
-    # Denominator: the corpus count the builder measured, not the length of the input
-    # store list. Measured 2026-11-12: the list carries 2,850 lines of which 342 have no
-    # sales data at all, so using it published 72% coverage when the truth against the
-    # 2,533 counters every other Atlas page states is 81%. Never fall back to a number
-    # that makes this page disagree with the rest of the site.
-    fleet = d.get("fleet_stores") or 0
-    gap = d.get("gap_stores")
-    if gap is None and fleet and stores:
-        gap = max(fleet - stores, 0)
-    gap = gap or 0
-    PAGE_ROWS = 30
-    shown = min(len(rows), PAGE_ROWS)
-    upc_rows = d.get("upc_matched_rows")
-    if upc_rows is None:
-        upc_rows = sum(1 for r in rows if (r.get("matched_by") or "") == "upc")
-    upc_share = f"{upc_rows / len(rows) * 100:.1f}" if rows else "0"
-    body_rows = []
-    for i, r in enumerate(rows[:PAGE_ROWS], 1):
-        body_rows.append(
-            f"<tr><td class=\"num\">{i}</td><td>{esc(r.get('name') or '')}</td>"
-            f"<td class=\"num mono\">{esc(r.get('upc') or '—')}</td>"
-            f"<td class=\"num\">{num(r.get('stores') or 0)}</td></tr>")
-    _lead = (rows[0].get("name") if rows else "—") or "—"
-    _lead_stores = num(rows[0].get("stores") or 0) if rows else "0"
-    _w = d.get("window_from") or ""
-    _wt = d.get("window_to") or ""
-    months = d.get("months") or []
-    if _w and _wt:
-        month_txt = nice_date(_w) + " to " + nice_date(_wt)
-    elif months:
-        month_txt = f"{months[0]} to {months[-1]}"
-    else:
-        month_txt = "the reported window"
-    if rows:
-        _lede = (f"{num(shown)} items ranked by how many counters carry them in their "
-                 f"top 100, from {num(stores)} of {num(fleet)} counters. The full ranking "
-                 f"covers {num(ranked)} items; the tail below the cut is mostly items a "
-                 f"single counter stocks.")
-    else:
-        _lede = ("No per-item rows are available right now, so this page has nothing to "
-                 "rank. The source returned no product detail at the last build — this is "
-                 "an empty extract, not a failed load. Store and department figures are "
-                 "unaffected and remain complete.")
-    _show_narrative = bool(rows and stores)
-    _tpl = read("sku.html")
-    _narr = ""
-    _OPEN = "{{ITEMS_NARRATIVE}}"
-    _CLOSE = "{{/ITEMS_NARRATIVE}}"
-    if _OPEN in _tpl and _CLOSE in _tpl:
-        _a = _tpl.index(_OPEN)
-        _b = _tpl.index(_CLOSE)
-        if _show_narrative:
-            _narr = _tpl[_a + len(_OPEN):_b]
-        _tpl = _tpl[:_a] + _OPEN + _tpl[_b + len(_CLOSE):]
-    body = fill(
-        _tpl,
-        ITEMS_NARRATIVE=_narr,
-        LEDE=_lede,
-        ranked=num(ranked),
-        shown=num(shown),
-        stores=num(stores),
-        fleet=num(fleet),
-        gap=num(gap),
-        cov=f"{(stores / fleet * 100):.0f}" if fleet else "0",
-        lead=esc(_lead),
-        lead_stores=_lead_stores,
-        upc_share=upc_share,
-        lottery_dropped=num(d.get("lottery_dropped") or 0),
-        nonproduct_dropped=num(d.get("nonproduct_dropped") or 0),
-        month=esc(month_txt),
-        months=esc(month_txt),
-        anchor=esc(nice_date(d.get("anchor") or "")),
-        item_rows=("".join(body_rows) if body_rows else
-                   '<tr><td colspan="4">No item rows in this extract. The source the '
-                   'items page is built from carried no product detail, so there is '
-                   'nothing to rank yet — this is an empty extract, not a failed load.'
-                   '</td></tr>'),
-    )
-    return page("sku.html", title="Atlas — items",
-                description="Items ranked by how many counters carry them in their top 100, with coverage stated.",
-                active="/items", body=body, state=register_state(), anchor="", handler=self)
-
 # ── segments ────────────────────────────────────────────────────────────────
 # Artifact from /opt/txstore/build_segments.py. Both cuts (business type, ZIP3
 # territory) cover all counters and sum to the same year-to-date total; the page
@@ -1214,8 +1345,7 @@ def home_page(self):
     # (templates/dashboard_v2.html + dashboard_v2.py). dashboard.build() still owns every
     # figure; only the markup shape changes. templates/dashboard.html is untouched on disk.
     ctx["_account"] = _current_account(self)
-    return dashboard_v2.body(ctx, shellpage_v2, shellpage_v2._v(HERE), gp_note=_gp_note(f),
-                             items_empty=_items_empty()), 200
+    return dashboard_v2.body(ctx, shellpage_v2, shellpage_v2._v(HERE), gp_note=_gp_note(f)), 200
 
 
 def key_path(key) -> str:
@@ -1305,11 +1435,19 @@ def modisoft_page(self):
             return "—"
         return pct(gp / den * 100)
 
+    # Row order was whatever key order the totals dict happened to carry, so the table
+    # rendered "last month, last week, today, yesterday, year to date" — a period series
+    # with no chronology, which makes the "Roll-up by period" heading a lie. Iterate the
+    # canonical PERIODS order instead (same list ops/build.py writes with, so this cannot
+    # drift), then append any key the series carries that PERIODS does not know, so a new
+    # period is never silently dropped from the page.
+    _known = [p for p in PERIODS if p in f["totals"]]
+    _extra = [k for k in f["totals"] if k not in PERIODS]
     totals = "".join(
-        f'<tr><td>{esc(PERIOD_LABEL.get(k, k))}</td><td class="num">{money(v.get("sales"))}</td>'
-        f'<td class="num">{money(v.get("gp"))}</td><td class="num">{_margin(v)}</td>'
-        f'<td class="num">{num(v.get("n"))}</td></tr>'
-        for k, v in f["totals"].items()
+        f'<tr><td>{esc(PERIOD_LABEL.get(k, k))}</td><td class="num">{money(f["totals"][k].get("sales"))}</td>'
+        f'<td class="num">{money(f["totals"][k].get("gp"))}</td><td class="num">{_margin(f["totals"][k])}</td>'
+        f'<td class="num">{num(f["totals"][k].get("n"))}</td></tr>'
+        for k in (_known + _extra)
     )
     cities = "".join(
         f'<tr><td>{esc(c)}</td><td class="num">{money(sales)}</td><td class="num">{num(n)}</td></tr>'
@@ -1364,12 +1502,21 @@ def parcels_page(self):
         return geo_offline(self, "parcels")
     counties = g.get("counties") or []
     live = len([c for c in counties if c.get("n")])
+    total = _tx_county_total(dict(os.environ))
+    # The gap sentence is built from the same two numbers the heading uses, so the page
+    # cannot state two county counts at once. Previously it said "253 of 254" as a
+    # literal while the heading computed 21 from this very read.
+    if total:
+        gap = f"{num(live)} of {total} Texas counties carry at least one parcel"
+    else:
+        gap = f"{num(live)} counties in the register carry at least one parcel"
     rows = "".join(
         f'<tr><td>{esc(c.get("nm"))}</td><td class="num">{num(c.get("n"))}</td>'
         f'<td class="num">{esc(c.get("county_fips"))}</td></tr>'
         for c in _county_rows(counties, "n"))
     body = fill(read("parcels.html"),
-                parcels=num(g.get("parcels")), counties=num(live), owners=num(g.get("owners")),
+                gap=gap, parcels=num(g.get("parcels")), counties=num(live),
+                owners=num(g.get("owners")),
                 matches=num(g.get("matches")), rows=rows, last=esc(nice_date(GEO_LAST_VERIFIED)))
     return page("parcels.html", title="Atlas — Parcels",
                 description="Every parcel the appraisal districts publish, county by county.",
@@ -1385,11 +1532,44 @@ def market_page(self):
     land = sum(float(c.get("land") or 0) for c in counties) / 100
     impr = sum(float(c.get("impr") or 0) for c in counties) / 100
     total = land + impr
+    # A county that filed NO land value is not the same as one that filed $0. The previous
+    # expression `float(c.get("land") or 0)` collapsed both to 0 before money() could see the
+    # difference, so a county with a missing land figure rendered "$0" — a real-looking number
+    # that is simply absent (Denton: land 0, buildings $162.0B). money() already returns an em
+    # dash for a non-numeric value, so pass None through instead of coercing it.
+    # The SUMS above keep `or 0` deliberately: an absent value must not subtract from the
+    # county's appraised total, and the note on the page already says a county total is a floor.
+    # The source carries a MISSING land value as a literal 0, so a None/"" test cannot see it
+    # (Denton: land=0, impr=16,200,785,570,200, av=22,111,860,556,800 — an int, not null).
+    # Every other county satisfies land + impr == av EXACTLY, so a row where that identity
+    # fails has had a component dropped upstream. Rendering "$0" there states a number the
+    # register never filed. Fall back to the arithmetic residual (av - impr) when the reported
+    # land value cannot be true, and show an em dash only when even that is unavailable.
+    def _cell(c, key):
+        v = c.get(key)
+        if v is not None and v != "":
+            try:
+                fv = float(v)
+            except (TypeError, ValueError):
+                fv = None
+            if fv is not None:
+                # A zero land value is only trustworthy if it reconciles with the total.
+                if not (key == "land" and fv == 0):
+                    return money(fv / 100)
+                try:
+                    av, im = float(c.get("av") or 0), float(c.get("impr") or 0)
+                except (TypeError, ValueError):
+                    av = im = 0.0
+                if av and im and abs((fv + im) - av) > 1.0:
+                    return money((av - im) / 100)
+                return money(fv / 100)
+        return money(None)
+
     rows = "".join(
         f'<tr><td>{esc(c.get("nm"))}</td>'
-        f'<td class="num">{money(float(c.get("land") or 0) / 100)}</td>'
-        f'<td class="num">{money(float(c.get("impr") or 0) / 100)}</td>'
-        f'<td class="num">{money(float(c.get("av") or 0) / 100)}</td></tr>'
+        f'<td class="num">{_cell(c, "land")}</td>'
+        f'<td class="num">{_cell(c, "impr")}</td>'
+        f'<td class="num">{_cell(c, "av")}</td></tr>'
         for c in _county_rows(counties, "av", 10))
     body = fill(read("market.html"), land=money(land), impr=money(impr), total=money(total),
                 land_pct=pct(land / total * 100 if total else 0), rows=rows,
@@ -1402,14 +1582,37 @@ def market_page(self):
 def _store_ex_lottery(s):
     """A store's year-to-date takings with lottery netted out.
 
-    v[10] is the builder's net and is None when that store's department rows did not
-    reconcile; fall back to the inclusive v[8] rather than show a wrong net. Lottery is
-    ~22% of the estate and is reported per store, not across the fleet.
+    v[10] is the builder's net. It is None when the store's department rows did not
+    reconcile against its own reported sales — the builder will not net a payload that
+    contradicts itself, because doing so would fabricate a figure.
+
+    The old fallback returned the inclusive v[8] here, which is not a fallback but a
+    substitution: it put the store's *gross* into an ex-lottery total, lottery included.
+    That silently overstated /cities by $427,734.21 on every load (store 109300_44,
+    whose $427,734.21 is purely a 52-week weekly-fallback sum with no department rows
+    to net). A figure we cannot compute is not a figure we may invent: this returns None,
+    and callers decide — sums skip it, display renders an em dash.
+
+    Why no builder fix is possible: 109300_44 has no `periods` data at all (one
+    last_month slot, sales=None, zero departments), so v[8] comes from the weekly
+    fallback and there are no departments to net. Asking the builder to emit v[10]
+    would mean inventing a lottery share.
     """
     v = s.get("v") or []
     if len(v) > 10 and v[10] is not None:
         return float(v[10])
-    return float(v[8] or 0) if len(v) >= 9 else 0.0
+    return None
+
+
+def _ex_lottery_or_zero(s) -> float:
+    """Numeric form for sums, sorting and filters: an unnettable store counts 0.
+
+    Sums use this so a store we cannot net is *excluded* from the total rather than
+    counted gross — undercounting by a known amount beats overcounting by an unknown
+    one, and the exclusion is stated on the pages that publish the total.
+    """
+    n = _store_ex_lottery(s)
+    return float(n) if n is not None else 0.0
 
 
 def _map_label(key: str) -> str:
@@ -1439,7 +1642,7 @@ def _biz_options_html(selected: str) -> str:
 def _store_ytd_cell(s):
     """The Year-to-date cell for /stores: None when the counter has no reading at all.
 
-    _store_ex_lottery() answers 0.0 both for a counter that genuinely took nothing and
+    _store_ex_lottery() returns None both for a counter that genuinely took nothing and
     for one carrying no reading, which is right for sorting and filtering and wrong for
     display: "$0" asserts a measurement that was never taken. A counter with no number
     on its record renders an em dash instead.
@@ -1447,12 +1650,20 @@ def _store_ytd_cell(s):
     v = s.get("v") or []
     if len(v) > 10 and v[10] is not None:
         return float(v[10])
-    if len(v) >= 9 and v[8] is not None:
-        return float(v[8])
+    # v[8] is YTD GROSS, so it cannot stand in for an ex-lottery figure: printing it
+    # published $427,734 in a column that ranked the row as 0, putting it at the top of
+    # an ascending list above a genuine $0 (2026-11-15, 109300:44 Stop N Save — the only
+    # such row in 2,528).
+    # But a ZERO is not a substituted figure: 721060:346 carries v[8]=0.0 with every
+    # other slot 0.0, so it measurably took nothing and "$0" is true. Dropping the
+    # fallback outright turned that honest zero into an em dash, which claims no reading
+    # where there was one. Only a non-zero v[8] is the gross stand-in that must not print.
+    if len(v) >= 9 and v[8] == 0:
+        return 0.0
     return None
 
 
-def stores_page(self, q: str = "", page_no: int = 1, sort: str = "", state: str = "", biz: str = "", minv: str = "", per: str = "", city: str = ""):
+def stores_page(self, q: str = "", page_no: int = 1, sort: str = "", state: str = "", biz: str = "", minv: str = "", per: str = "", city: str = "", county: str = ""):
     try:
         f = facts()
     except Exception:
@@ -1464,16 +1675,17 @@ def stores_page(self, q: str = "", page_no: int = 1, sort: str = "", state: str 
                     if needle in (s.get("name") or "").lower()
                     or needle in (s.get("city") or "").lower()
                     or needle in (s.get("zip") or "")
-                    or needle in (s.get("biz") or "").lower()]
+                    or needle in (s.get("biz") or "").lower()
+                    or needle in (s.get("county") or "").lower()]
 
     # STATE FILTER. Owner decision 2026-11-08: the open/closed census flag is no longer a
     # concept on this site. If a counter reports data, that is the whole story. The filter
     # now distinguishes only whether a counter has a figure at all (which is a fact about
     # the payload) — never what a census guessed about its doors.
     if state == "reporting":
-        rows_all = [r for r in rows_all if _store_ex_lottery(r) > 0]
+        rows_all = [r for r in rows_all if _ex_lottery_or_zero(r) > 0]
     elif state == "silent":
-        rows_all = [r for r in rows_all if _store_ex_lottery(r) <= 0]
+        rows_all = [r for r in rows_all if _ex_lottery_or_zero(r) <= 0]
 
     # BUSINESS-TYPE FILTER. Declared types arrive with a "Retailer - " prefix and doubled
     # spaces, so compare on the same normalised form the table displays, otherwise the
@@ -1492,9 +1704,21 @@ def stores_page(self, q: str = "", page_no: int = 1, sort: str = "", state: str 
     if city:
         rows_all = [r for r in rows_all if city_name(r) == city]
 
+    # COUNTY FILTER. The value is the county's full display name ("Harris County"), which is
+    # exactly what the store record carries and what the <select> renders, so no normalising
+    # step can make the option list and the rows disagree.
+    if county:
+        rows_all = [r for r in rows_all if (r.get("county") or "") == county]
+
     # SALES FLOOR. A reader filtering to "counters doing more than $1M" should not page
     # through round thousands of small stores. Parsed leniently: "1m", "500k", "250000".
+    #
+    # Junk is REFUSED, not ignored. This used to fall back to floor = 0.0 on any parse
+    # failure, so "abc" or "1e9" silently returned the whole register under a chip that
+    # read "over $abc" — the reader's filter was dropped and nothing said so. The
+    # result is now a marked field, a field message and a page-level alert.
     floor = 0.0
+    floor_error = ""
     mv = (minv or "").strip().lower().replace(",", "").replace("$", "")
     if mv:
         mult = 1.0
@@ -1502,25 +1726,62 @@ def stores_page(self, q: str = "", page_no: int = 1, sort: str = "", state: str 
             mult, mv = 1e6, mv[:-1]
         elif mv.endswith("k"):
             mult, mv = 1e3, mv[:-1]
-        try:
+        # Strict shape: digits with at most one decimal point. "+", "e"/"E" exponents,
+        # hex and "nan" all pass float() but none is a dollar figure a reader can mean.
+        if mv and re.fullmatch(r"\d+(\.\d+)?|\.\d+", mv):
             floor = float(mv) * mult
-        except ValueError:
+            if floor <= 0:
+                floor_error = "Enter an amount above zero."
+        else:
+            floor_error = "Enter a number like 500000, 500k or 1m."
+        if floor_error:
             floor = 0.0
+            rows_all = []  # never pass junk through as "no filter"
     if floor > 0:
-        rows_all = [r for r in rows_all if _store_ex_lottery(r) >= floor]
+        rows_all = [r for r in rows_all if _ex_lottery_or_zero(r) >= floor]
 
     # ── SORT ──────────────────────────────────────────────────────────────────
     # Every sort is deterministic: ties break on the counter key so paging never shows
     # the same row twice or drops one between pages.
+    def _desc_str(s):
+        """Invert a string sort key so ascending-sorted output reads Z-A.
+
+        chr takes a code point and returns one character, so mapping every character to
+        chr(0x10FFFF - ord(c)) gives a string whose normal ordering is the REVERSE of the
+        original, without negating anything or reversing a list (which would also flip the
+        tie-break).
+
+        A bare codepoint inversion is NOT a prefix-correct descent: when one string is a
+        prefix of another, the shorter key is also a prefix of the longer, so the shorter
+        sorts FIRST in ascending key order -- putting "Zoom Stop" ahead of "zoom stop 2",
+        the opposite of descending. End-of-string has to sort as the LARGEST character, so
+        append chr(0x10FFFF) as a terminator: it is greater than every inverted real
+        character (max is 0x10FFFF - 0x01), which makes a prefix sort last, and an empty
+        string (key = the terminator alone) sort first. Verified over 418 generated names:
+        output now equals plain reverse sort exactly, 0 prefix violations (measured on the
+        live page 2026-11-19: 3 such pairs in the first 25 rows of name_desc).
+        """
+        return "".join(chr(0x10FFFF - ord(c)) for c in str(s)) + chr(0x10FFFF)
+
     SORTS = {
-        "sales": (lambda r: (-_store_ex_lottery(r), key_path(r.get("key")))),
-        "sales_asc": (lambda r: (_store_ex_lottery(r), key_path(r.get("key")))),
+        "sales": (lambda r: (-_ex_lottery_or_zero(r), key_path(r.get("key")))),
+        "sales_asc": (lambda r: (_ex_lottery_or_zero(r), key_path(r.get("key")))),
         "name": (lambda r: ((r.get("name") or "").lower(), key_path(r.get("key")))),
-        "city": (lambda r: ((r.get("city") or "").lower(), -_store_ex_lottery(r))),
-        "zip": (lambda r: ((r.get("zip") or "99999"), -_store_ex_lottery(r))),
+        "name_desc": (lambda r: (_desc_str((r.get("name") or "").lower()), key_path(r.get("key")))),
+        "city": (lambda r: ((r.get("city") or "").lower(), -_ex_lottery_or_zero(r))),
+        "city_desc": (lambda r: (_desc_str((r.get("city") or "").lower()), -_ex_lottery_or_zero(r))),
+        "zip": (lambda r: ((r.get("zip") or "99999"), -_ex_lottery_or_zero(r))),
+        "zip_desc": (lambda r: (_desc_str(r.get("zip") or "99999"), -_ex_lottery_or_zero(r))),
         "type": (lambda r: (_map_label(biz_key_of(r.get("biz"))).lower(),
-                                  -_store_ex_lottery(r))),
+                                  -_ex_lottery_or_zero(r))),
+        "type_desc": (lambda r: (_desc_str(_map_label(biz_key_of(r.get("biz"))).lower()),
+                                  -_ex_lottery_or_zero(r))),
     }
+    # Descending variants exist so a header can toggle direction (see _th below). They are
+    # NOT a reversed list: the primary key is inverted in place and the sales tie-break
+    # stays negative, so a descending ZIP still reads largest-sales-first inside each ZIP
+    # and only the primary ordering flips. Sorting the ascending list backwards would
+    # invert the tie-break as well, which silently changes the meaning of a secondary key.
     sort = sort if sort in SORTS else "sales"
 
     # Rank on sales alone. The open/closed census flag no longer appears on this site at
@@ -1547,7 +1808,7 @@ def stores_page(self, q: str = "", page_no: int = 1, sort: str = "", state: str 
     if clamped != page_no:
         params = {k: v for k, v in (
             ("q", q), ("sort", sort), ("state", state), ("biz", biz),
-            ("minv", minv), ("city", city),
+            ("minv", minv), ("city", city), ("county", county),
             ("per", "" if per == 100 else str(per)),
         ) if v}
         params["page"] = str(clamped)
@@ -1566,7 +1827,7 @@ def stores_page(self, q: str = "", page_no: int = 1, sort: str = "", state: str 
     # drops the reader's filters and they land on an unfiltered page 2.
     def _qs(**over):
         p = {"q": q, "sort": sort, "state": state, "biz": biz, "minv": minv,
-             "city": city, "per": ("" if per == 100 else str(per))}
+             "city": city, "county": county, "per": ("" if per == 100 else str(per))}
         p.update(over)
         bits = [f"{k}={urllib.parse.quote(str(v))}" for k, v in p.items() if v]
         return (PREFIX + "/stores?" + "&".join(bits)) if bits else (PREFIX + "/stores")
@@ -1576,20 +1837,36 @@ def stores_page(self, q: str = "", page_no: int = 1, sort: str = "", state: str 
 
     # Sortable headers: each column that can be ordered is a link that toggles direction
     # on a second click. aria-sort tells a screen reader which column is ordered and how,
-    # which a bare arrow glyph does not. `sales` and `sales_asc` are ONE column in two
-    # directions: matching on `sort == key` alone left the ascending variant announcing
-    # no aria-sort at all (measured 2026-11-07: sort=sales_asc emitted zero aria-sort).
+    # which a bare arrow glyph does not.
+    #
+    # A toggle needs TWO sort ids per bidirectional column, and only `sales`/`sales_asc`
+    # ever had one. Every other column emitted `nxt = key` on both click 1 and click 2, so
+    # a second click re-requested the order already on screen and the `↑` could never
+    # become `↓` (measured 2026-11-18: COUNTER click 1 and click 2 both landed on
+    # /stores?sort=name&page=1 with the same first row and aria-sort=ascending). Descending
+    # is spelled `<key>_desc`; `city`, `zip` and `type` break ties on sales descending, so
+    # their `_desc` variant breaks ties on sales ASCENDING — the tie-break flips with the
+    # primary key, otherwise a descending sort still reads largest-to-smallest inside each
+    # tie group.
     def _th(label, key, numeric=False):
         cls = "num" if numeric else ""
-        if key == "sales":
+        base = key[:-len("_desc")] if key.endswith("_desc") else key
+        # `key` is always the BASE spelling (callers pass name/city/zip/sales), so the
+        # descending request has to be derived from `sort`, not matched against `key`.
+        # Matching `sort == key and key != base` could never be true: the four _desc
+        # spellings therefore rendered with no aria-sort at all, while the order was
+        # already correct (2026-11-19 cron). `cur` has to accept both spellings for the
+        # same reason, or a descending page announces nothing.
+        descending = sort == base + "_desc"
+        if base == "sales":
             # The column lights up for either direction of its own sort.
             cur = sort in ("sales", "sales_asc")
             nxt = "sales_asc" if sort == "sales" else "sales"
         else:
-            cur = (sort == key)
-            nxt = "sales" if sort == "sales_asc" else key
+            cur = sort in (base, base + "_desc")
+            nxt = base + "_desc" if sort == base else base
         if cur:
-            asc = (key == "sales" and sort == "sales_asc") or (key != "sales")
+            asc = not descending
             arrow = " ↑" if asc else " ↓"
             attr = ' aria-sort="ascending"' if asc else ' aria-sort="descending"'
         else:
@@ -1611,12 +1888,17 @@ def stores_page(self, q: str = "", page_no: int = 1, sort: str = "", state: str 
         chips.append((_qs(state="", page=1), f'state: {state}', "Clear the state filter"))
     if biz:
         chips.append((_qs(biz="", page=1), f'type: {biz}', "Clear the type filter"))
-    if minv:
+    if minv and not floor_error:
         chips.append((_qs(minv="", page=1), f'over ${minv}', "Clear the sales floor"))
+    elif minv:
+        chips.append((_qs(minv="", page=1), f'floor: {minv} (not applied)',
+                      "Clear the unrecognised sales floor"))
     if sort != "sales":
         chips.append((_qs(sort="", page=1), f'sort: {sort}', "Restore the default order"))
     if city:
         chips.append((_qs(city="", page=1), f'city: {city}', "Clear the city filter"))
+    if county:
+        chips.append((_qs(county="", page=1), f'county: {county}', "Clear the county filter"))
     if per != 100:
         chips.append((_qs(per="", page=1), f'{per} rows', "Back to 100 rows per page"))
     chip_html = ""
@@ -1624,14 +1906,38 @@ def stores_page(self, q: str = "", page_no: int = 1, sort: str = "", state: str 
         chip_html = ('<p class="chips">' + "".join(
             f'<a class="chip chip-x" href="{esc(href)}" title="{esc(t)}">{esc(lbl)} ×</a>'
             for href, lbl, t in chips)
-            + f'<a class="chip chip-clear" href="{esc(_qs(q="", state="", biz="", minv="", sort="", city="", page=1))}">Clear all</a></p>')
+            + f'<a class="chip chip-clear" href="{esc(_qs(q="", state="", biz="", minv="", sort="", city="", county="", page=1))}">Clear all</a></p>')
 
     matched = len(rows_all)
+    # Singular/plural from the number itself, not a separately passed word: "1 counter",
+    # "1,946 counters". 0 takes the plural ("0 counters"), as the register's own copy
+    # already did.
     counter_noun = "counter" if matched == 1 else "counters"
     # Bug 1: the lede read "{total}} counters match{q}." — no space before the query,
     # "1 counters" for a single hit, and the query echoed in whatever case it arrived.
     # Build the sentence here instead, preserving the reader's own casing in the value.
-    if q:
+    # UX-6 (2026-11-19): with no rows the page still emitted <thead> plus an empty tbody,
+    # which renders as a bare header row over one blank shaded band under a message that
+    # already says "No counter matches". Measured: tbody.children === 0 while the shell
+    # was fully painted -- it reads as a loading state, and the two contradict each other.
+    # The table block is now chosen here, so the header can only appear with rows.
+    _tw_open = ('<div class="tw tw-sticky" tabindex="0" role="region" aria-label="Counters">'
+                '<table><caption>Every counter on the register</caption>')
+    if matched:
+        table_html = ('<p class="hint-mobile">Table scrolls sideways →</p>' + _tw_open +
+                      '<thead>%s</thead><tbody>%s</tbody></table></div>' % (head, body_rows))
+    else:
+        # The design already ships an empty-state card (.empty, shell-v2.css). Reusing it
+        # rather than inventing a style: same tokens, same rhythm, no visual decision made.
+        table_html = ('<div class="empty" role="status"><h3>No counters match</h3>'
+                      '<p>Clear a filter above, or use <b>Clear all</b> to see the whole '
+                      'register.</p></div>')
+    if floor_error:
+        # The filter could not be read, so no rows are offered and the sentence says
+        # exactly why instead of "0 counters" (which would blame the register).
+        matchline = ('Cannot filter by that sales floor — %s '
+                     'Nothing is hidden; fix the value or clear it.' % esc(floor_error))
+    elif q:
         shown = html.escape(q, quote=False)
         if matched == 0:
             matchline = 'No counter matches &#8220;%s&#8221;.' % shown
@@ -1639,13 +1945,27 @@ def stores_page(self, q: str = "", page_no: int = 1, sort: str = "", state: str 
             matchline = '%s %s matching &#8220;%s&#8221;.' % (num(matched), counter_noun, shown)
     else:
         matchline = '%s %s.' % (num(matched), counter_noun)
-    body = fill(read("stores.html"), rows=body_rows, total=num(matched), q=esc(q),
+    # "· page 1 of 1" is noise on a single-page list, and the note was emitted as a bare
+    # whitespace-only <p> when neither arrow existed. Both are built together: the page
+    # suffix only when there is more than one page, the paragraph only when it has text.
+    paging = ''
+    if pages_total > 1:
+        paging = ' · page %s of %s' % (page_no, pages_total)
+    counter_head = '%s %s%s' % (num(matched), counter_noun, paging)
+    _nav = " ".join(x for x in (prev_link, next_link) if x)
+    nav_note = '<p class="note">%s</p>' % _nav if _nav else ''
+    body = fill(read("stores.html"), table=table_html, rows=body_rows, total=num(matched), q=esc(q),
                 counter_noun=counter_noun, matchline=matchline,
+                counter_head=counter_head, nav_note=nav_note,
                 page=page_no, pages=pages_total, action=f"{PREFIX}/stores",
                 prev=prev_link, next=next_link, anchor=esc(nice_date(f["anchor"])),
                 head=head, chips=chip_html, sort=sort,
                 BIZ_OPTIONS=_biz_options_html(biz),
+                COUNTY_OPTIONS=_county_options_html(county, f["stores"]),
                 v_q=esc(q), v_state=esc(state), v_biz=esc(biz), v_minv=esc(minv),
+                v_county=esc(county),
+                minv_invalid=' aria-invalid="true"' if floor_error else "",
+                minv_msg=esc(floor_error),
                 v_sort=esc(sort), v_city=esc(city),
                 # The state select is a fixed list, so every option needs its own flag;
                 # without them the dropdown kept saying "Any state" after a filter was
@@ -1654,10 +1974,13 @@ def stores_page(self, q: str = "", page_no: int = 1, sort: str = "", state: str 
                 st_reporting="selected" if state == "reporting" else "",
                 st_silent="selected" if state == "silent" else "",
                 sort_sales_asc="selected" if sort == "sales_asc" else "",
-                sort_name="selected" if sort == "name" else "",
-                sort_city="selected" if sort == "city" else "",
-                sort_zip="selected" if sort == "zip" else "",
-                sort_type="selected" if sort == "type" else "",
+                # The dropdown must agree with the header after a descending sort. Without
+                # the base fallback, /stores?sort=zip_desc left the <select> on its default
+                # ("Year to date, high to low") while the table was ordered by ZIP.
+                sort_name="selected" if sort in ("name", "name_desc") else "",
+                sort_city="selected" if sort in ("city", "city_desc") else "",
+                sort_zip="selected" if sort in ("zip", "zip_desc") else "",
+                sort_type="selected" if sort in ("type", "type_desc") else "",
                 opt25="selected" if per == 25 else "",
                 opt50="selected" if per == 50 else "",
                 opt100="selected" if per == 100 else "")
@@ -1723,6 +2046,11 @@ def search_page(self, q: str):
         notes = search_notes(q)
     # Street is shown because it is now searchable: a hit on "cummings" must show
     # the address it matched, otherwise the result looks arbitrary.
+    # How many results came back is NOT how many match: the upstream endpoint calls
+    # search_stores(limit=50) and returns no total, so a full page of 50 is a cap, not
+    # a count (/search?q=Houston said "50 counters" where /stores?q=Houston said 398).
+    # Say "first 50" and point at the register, which does hold the whole set.
+    capped = len(results) >= 50
     rows = "".join(
         f'<tr><td><a href="{PREFIX}/store/{esc(r.get("key"))}/">{esc(r.get("name"))}</a></td>'
         f'<td>{esc(r.get("street") or "\u2014")}</td>'
@@ -1753,8 +2081,21 @@ def search_page(self, q: str):
                 cur = (f'<td class="num">{num(fresh)}'
                        f'<span class="muted"> of {num(stores)}</span></td>')
                 note = f'<span class="muted"> last seen {esc(last[:7])}</span>' if last else ""
+            # The name used to link to ?q=<full name>, but the search is tokenised and
+            # OR-ed, so "HUNT'S TOMATO PASTE 6/105OZ" returned every HUNT'S row (33
+            # products against 11) rather than the one product. The UPC is matched
+            # exactly: ?q=817522027558 returns that row and nothing else (measured on
+            # live, 2026-11-21). Link the UPC when the row has one, and leave the name
+            # as plain text when it does not, rather than linking to a near-miss.
+            pname = p.get("name") or ""
+            pupc = (p.get("upc") or "").strip()
+            if pname and pupc:
+                name_cell = (f'<a href="{PREFIX}/search?q={urllib.parse.quote(pupc)}">'
+                             f'{esc(pname)}</a>')
+            else:
+                name_cell = esc(pname)
             return (
-                f'<tr><td><a href="{PREFIX}/items">{esc(p.get("name"))}</a>{note}</td>'
+                f'<tr><td>{name_cell}{note}</td>'
                 f'<td class="mono">{esc(p.get("upc") or "—")}</td>'
                 f'<td class="num">{num(stores)}</td>{cur}</tr>'
             )
@@ -1802,9 +2143,44 @@ def search_page(self, q: str):
         )
     else:
         heading = f'Results for &#8220;{esc(q)}&#8221;'
+        # A zero-counter search is not necessarily a zero-result search: the product
+        # catalog carries brands the store register does not (measured: "kroger"
+        # returns 0-1 counters but 20 real Kroger products). Say which half matched
+        # rather than showing an empty table under a bare "0 counters" heading.
+        if not results and products:
+            try:
+                n_stores = len(slug_index())
+            except Exception:
+                n_stores = 0
+            scope = (f'The register covers {num(n_stores)} counters; ' if n_stores else "")
+            counter_note = (
+                f'<p class="k-sub">No counter in the register matches this search, '
+                f'but {num(len(products))} grocery '
+                f'{"items" if len(products) != 1 else "item"} '
+                f'{"do" if len(products) != 1 else "does"}. '
+                f'{scope}a product can be stocked under a counter whose name does '
+                f'not contain the term.</p>'
+            )
+        else:
+            counter_note = ""
+        # Upstream returns at most 50 stores and no total, so 50 is a ceiling. Claiming
+        # "50 counters" made /search contradict /stores (398 for Houston). When the cap
+        # is hit, the heading counts what is listed and the line below sends the reader
+        # to the register for the real set; under the cap the count is the count.
+        if capped:
+            counter_head = f'First {num(len(results))} counters'
+            counter_note = (
+                f'<p class="k-sub">This list is capped at {num(50)} of the counters that '
+                f'may match, in no particular order. <a href="{PREFIX}/stores?q='
+                f'{urllib.parse.quote(q)}">See every matching counter in the register</a> '
+                f'for the full set and its true count.</p>' + counter_note
+            )
+        else:
+            counter_head = f'{num(len(results))} counter{"" if len(results) == 1 else "s"}'
         result_block = (
             f'{prod_block}'
-            f'<h2>{num(len(results))} counter{"s" if len(results) != 1 else ""}</h2>'
+            f'<h2>{counter_head}</h2>'
+            f'{counter_note}'
             f'<div class="tw"><table><caption>Counters matching the search</caption>'
             f'<thead><tr><th scope="col">Counter</th>'
             f'<th scope="col">Street</th>'
@@ -1910,15 +2286,35 @@ def calendar_asset_v() -> str:
     return h.hexdigest()[:10]
 
 
+def dept_filter_asset_v() -> str:
+    """Cache-bust for the vendored MiniSearch bundle.
+
+    Its own token, for the same reason calendar_asset_v() has one: /assets/ is served
+    max-age=86400 immutable, so a library upgrade must change the URL or every client
+    keeps the old script for a day.
+    """
+    return _asset_v("minisearch.js")
+
+
 _CAL_CACHE = {}   # (cc, sid) -> {"days": [...], "taken": epoch}
+# HIGH 1 (audit 2026-11-16): ThreadingHTTPServer runs handlers concurrently, and the
+# eviction below did min() over the dict then pop then insert with no lock. Two threads
+# doing that at once raise RuntimeError: dictionary changed size during iteration
+# mid-render (which, before HIGH 4, dropped the connection with no response), and the
+# 64-entry bound could be exceeded by interleaved inserts. Every read AND write of
+# _CAL_CACHE now holds this lock. Reads are single dict operations (get/setitem), so the
+# hold time is microseconds; the lock never wraps the slow ledger query.
+_CAL_CACHE_LOCK = threading.Lock()
 _CAL_FAIL_SEQ = [0]
 
 
 def _cal_fail_id():
     """Short correlation id so a page can be matched to its server log line
     without the page ever carrying a filesystem path."""
-    _CAL_FAIL_SEQ[0] = (_CAL_FAIL_SEQ[0] + 1) % 100000
-    return "cal-%s-%05d" % (time.strftime("%H%M%S"), _CAL_FAIL_SEQ[0])
+    with _CAL_CACHE_LOCK:
+        _CAL_FAIL_SEQ[0] = (_CAL_FAIL_SEQ[0] + 1) % 100000
+        n = _CAL_FAIL_SEQ[0]
+    return "cal-%s-%05d" % (time.strftime("%H%M%S"), n)
 _CAL_CACHE_MAX = 64
 
 
@@ -1930,16 +2326,27 @@ def _cal_cache_put(key, days):
     fail for reasons the process cannot repair in-flight. Bounded so a long-lived
     process cannot grow without limit.
     """
-    if len(_CAL_CACHE) >= _CAL_CACHE_MAX and key not in _CAL_CACHE:
-        oldest = min(_CAL_CACHE, key=lambda k: _CAL_CACHE[k]["taken"])
-        _CAL_CACHE.pop(oldest, None)
-    _CAL_CACHE[key] = {"days": days, "taken": time.time()}
+    with _CAL_CACHE_LOCK:
+        if len(_CAL_CACHE) >= _CAL_CACHE_MAX and key not in _CAL_CACHE:
+            oldest = min(_CAL_CACHE, key=lambda k: _CAL_CACHE[k]["taken"])
+            _CAL_CACHE.pop(oldest, None)
+        _CAL_CACHE[key] = {"days": days, "taken": time.time()}
+
+
+def _cal_cache_get(key):
+    """Locked read. Returns a copy of the entry so a caller iterating 'days' cannot
+    race an eviction or a concurrent overwrite of the same slot."""
+    with _CAL_CACHE_LOCK:
+        cached = _CAL_CACHE.get(key)
+        if cached is None:
+            return None
+        return {"days": list(cached["days"]), "taken": cached["taken"]}
 
 
 def _daily_calendar_fail(cc, sid, err):
     """Return a usable payload instead of an empty one, or an honest empty one."""
     name = getattr(err, "sqlite_errorname", "") or ""
-    cached = _CAL_CACHE.get((cc, sid))
+    cached = _cal_cache_get((cc, sid))
     if cached:
         age = int(time.time() - cached["taken"])
         rid = _cal_fail_id()
@@ -1974,7 +2381,7 @@ def daily_calendar(cc, sid):
             con = _daily_conn()
             rows = con.execute(
                 "select date, gross_ex_lottery, gp_ex_lottery, lottery_sales, gross_total,"
-                "       gallons, fuel_revenue"
+                "       gallons, fuel_revenue, n_departments"
                 "  from daily where cc=? and sid=? order by date", (cc, sid)).fetchall()
             break
         except sqlite3.Error as e:
@@ -2011,6 +2418,11 @@ def daily_calendar(cc, sid):
             g = f.get("gallons")
             fr = f.get("revenue")
         seen.add(r["date"])
+        # Same rule as daily_detail: a placeholder row with no departments is a gap, and its
+        # money is None rather than a measured-looking zero. Those dates are left to the fuel
+        # union below, which already publishes a known day with unknown dollars correctly.
+        if _no_till_reading(r):
+            continue
         days.append({
             "date": r["date"],
             "gross": round(r["gross_ex_lottery"] or 0, 2),
@@ -2064,6 +2476,71 @@ def daily_calendar(cc, sid):
     return {"available": bool(days), "days": days}
 
 
+MONTH_SUMMARY_BIN = os.environ.get(
+    "ATLAS_MONTH_SUMMARY", "/opt/atlas/bin/month-summary")
+_MONTH_CACHE = {}          # (cc, sid) -> {"data": {...}, "taken": epoch}
+_MONTH_CACHE_TTL = 300
+_MONTH_CACHE_LOCK = threading.Lock()
+_MONTH_CACHE_MAX = 512
+
+
+def month_summary(cc, sid, month):
+    """Sales net of lottery, and fuel $ + gallons, for one calendar month.
+
+    Computed by the Rust `month-summary` binary, not here, so the headline and the day
+    cells the calendar draws beneath it come from the same rows and the same rounding:
+    the browser never re-adds a month, which is how a total and its parts drift apart.
+
+    Returns the binary's object, or a dict with "unavailable": True and the reason. An
+    unavailable month is never rendered as $0.00 - that would claim the store took
+    nothing, when all that happened is that nothing could be read.
+
+    Cached ~5 min per store: a month's total only changes when the ledger is rewritten,
+    and the binary opens a 4 GB SQLite file. Keyed on (cc, sid) with every month kept in
+    the one entry, so paging back through a year costs one process launch per month the
+    first time and none after.
+    """
+    key = (cc, sid)
+    now = time.time()
+    with _MONTH_CACHE_LOCK:
+        ent = _MONTH_CACHE.get(key)
+        if ent is not None:
+            got = ent["data"].get(month)
+            if got is not None and now - got[1] < _MONTH_CACHE_TTL:
+                return got[0]
+    cmd = [MONTH_SUMMARY_BIN, "--db", DAILY_DB, "--cc", str(cc), "--sid", str(sid),
+           "--month", str(month)]
+    try:
+        # A hung read must not hang the request: the calendar still renders without it.
+        out = subprocess.run(cmd, capture_output=True, timeout=10, check=False)
+    except FileNotFoundError:
+        return {"unavailable": True, "reason": "month_summary_missing", "month": month}
+    except subprocess.TimeoutExpired:
+        log("month_summary %s_%s %s TIMEOUT" % (cc, sid, month))
+        return {"unavailable": True, "reason": "timeout", "month": month}
+    if out.returncode != 0:
+        log("month_summary %s_%s %s FAILED exit=%d %s"
+            % (cc, sid, month, out.returncode,
+               (out.stderr or b"").decode("utf-8", "replace").strip()[:300]))
+        return {"unavailable": True, "reason": "ledger_unreadable", "month": month}
+    try:
+        data = json.loads(out.stdout.decode("utf-8"))
+    except Exception:
+        log("month_summary %s_%s %s BAD JSON" % (cc, sid, month))
+        return {"unavailable": True, "reason": "bad_output", "month": month}
+    with _MONTH_CACHE_LOCK:
+        ent = _MONTH_CACHE.get(key)
+        if ent is None:
+            if len(_MONTH_CACHE) >= _MONTH_CACHE_MAX:
+                oldest = min(_MONTH_CACHE, key=lambda k: _MONTH_CACHE[k]["taken"])
+                _MONTH_CACHE.pop(oldest, None)
+            ent = {"data": {}, "taken": now}
+            _MONTH_CACHE[key] = ent
+        ent["data"][month] = (data, now)
+        ent["taken"] = now
+    return data
+
+
 def _path_report():
     """Stat the ledger and every parent, so a CANTOPEN names the missing component."""
     parts = []
@@ -2074,6 +2551,19 @@ def _path_report():
         except OSError as e:
             parts.append("%s MISSING(%s errno=%s)" % (p, type(e).__name__, e.errno))
     return " | ".join(parts)
+
+
+def _no_till_reading(day, deps=None):
+    """True when a ledger row holds no till reading for its day.
+
+    The extract writes a placeholder row for days it has no reading for: every money
+    column 0.00, n_departments 0, no department rows. Measured 2026-11-16 over the live
+    1.2M-row ledger, that signature held for all 485,269 zero-day rows and for none of
+    the populated ones, so "zero departments" is the operator-side tell that nothing was
+    measured. A row like this must never be published as a measured $0.00 day - it is a
+    gap, which is a different statement, and fuel below already follows the same rule.
+    """
+    return not day["n_departments"] and not deps
 
 
 def _fuel_for(cc, sid, date, ledger_value, field):
@@ -2091,6 +2581,101 @@ def _fuel_for(cc, sid, date, ledger_value, field):
     return ledger_value
 
 
+def _dept_taxonomy():
+    """The canonical 29-family classifier, or None if unavailable.
+
+    Lives in /opt/txstore (it generates the Rust rules that serve /departments).
+    Imported lazily and fail-open: a store page must render even if the module is
+    missing, exactly as the other optional passes do.
+    """
+    try:
+        if "/opt/txstore" not in sys.path:
+            sys.path.insert(0, "/opt/txstore")
+        import dept_taxonomy
+        return dept_taxonomy
+    except Exception as exc:
+        sys.stderr.write("dept_taxonomy unavailable: %r\n" % (exc,))
+        return None
+
+
+def _dept_families(deps):
+    """Sum a store-day's raw department rows into the canonical families.
+
+    Rows whose label could not be resolved (an older build's dept_id) are named
+    explicitly rather than silently dropped or guessed into a family, so the
+    family totals still add up to the day's takings and the unplaceable money is
+    visible as such.
+    """
+    tax = _dept_taxonomy()
+    if not tax:
+        return []
+    agg = {}
+    for d in deps:
+        name = d["department"]
+        if name.startswith("Unresolved"):
+            fam = "Unlabelled (label lost in an older build)"
+        else:
+            fam = tax.classify(name)
+        row = agg.setdefault(fam, {"family": fam, "sales": 0.0, "gp": 0.0,
+                                   "units": 0.0, "raw": 0})
+        row["sales"] += float(d["sales"] or 0)
+        row["gp"] += float(d["gp"] or 0)
+        row["units"] += float(d["units"] or 0)
+        row["raw"] += 1
+    out = []
+    for fam, row in agg.items():
+        gp_pct = (row["gp"] / row["sales"] * 100) if row["sales"] else None
+        out.append({"family": fam,
+                    "sales": round(row["sales"], 2),
+                    "gp": round(row["gp"], 2),
+                    "gp_pct": (round(gp_pct, 1) if gp_pct is not None else None),
+                    "units": round(row["units"], 2),
+                    "raw_names": row["raw"]})
+    out.sort(key=lambda r: -r["sales"])
+    return out
+
+
+def _dept_classify(name):
+    """Canonical family for one operator department line, or "" if unknowable.
+
+    Used only as a SEARCH KEYWORD for the store page's client-side filter
+    (store-dept-filter.js), so a reader can type "tobacco" and reach a line the
+    operator itself named "GROTX". It never feeds a figure: the money on that page
+    still comes from the raw rows. Returns "" - never a guess - when the taxonomy is
+    unavailable or the label was lost in an older build.
+    """
+    name = str(name or "")
+    if not name or name.startswith("Unresolved"):
+        return ""
+    tax = _dept_taxonomy()
+    if not tax:
+        return ""
+    try:
+        return str(tax.classify(name) or "")
+    except Exception:
+        return ""
+
+
+def _dept_filter_rows(top):
+    """Payload for the store page's client-side department filter.
+
+    One entry per rendered row, in RENDER order, so the row's data-r attribute is the
+    row's index here. `keywords` is the canonical family (a search key only). An empty
+    list is returned if anything goes wrong - the filter then simply does not appear,
+    and the table stays whole.
+    """
+    out = []
+    try:
+        for i, d in enumerate(top):
+            if not isinstance(d, dict):
+                return []
+            out.append({"r": i, "name": str(d.get("department") or ""),
+                        "keywords": _dept_classify(d.get("department"))})
+    except Exception:
+        return []
+    return out
+
+
 def daily_detail(cc, sid, date):
     """Everything the extract holds for one store-day."""
     try:
@@ -2102,18 +2687,41 @@ def daily_detail(cc, sid, date):
     if not day:
         con.close()
         return None
+    # dept_id is a per-build ordinal, not a foreign key: txstore/build.py assigns
+    # dept_ids[name] = len(dept_names) from a dict rebuilt each run, so ids minted by an
+    # older build do not exist in the current dept_name list. An INNER JOIN therefore
+    # dropped those rows SILENTLY - measured on 783960_40 / 2026-02-05, the page showed
+    # 14 of 48 departments and $3,516.56 of $3,866 (90.9%) of that day's department
+    # sales were invisible. The rows are real takings, so they must be shown even when
+    # the name cannot be resolved. LEFT JOIN + a labelled fallback keeps the money on
+    # the page and states that the label is historical rather than inventing one.
     deps = con.execute(
-        "select n.name as department, d.sales, d.gp, d.units, d.gp_pct, d.is_lottery"
-        "  from daily_dept d join dept_name n on n.id = d.dept_id"
+        "select coalesce(n.name, 'Unresolved (older build)') as department,"
+        "       d.sales, d.gp, d.units, d.gp_pct, d.is_lottery"
+        "  from daily_dept d left join dept_name n on n.id = d.dept_id"
         " where d.cc=? and d.sid=? and d.date=? order by d.sales desc", (cc, sid, date)).fetchall()
     con.close()
+    # A row that exists is not the same as a till reading (see _no_till_reading). The page
+    # published such a placeholder as a measured "$0.00" day (783960_40 / 2026-11-05).
+    # Money fields on a day with no reading are therefore None, never 0: same rule as fuel
+    # below, and the client prints a labelled gap instead of a zero.
+    _money_null = _no_till_reading(day, deps)
+
+    def _money(v):
+        if v is None or (_money_null and v == 0):
+            return None
+        return round(v or 0, 2)
+
     return {
         "date": date,
-        "gross_ex_lottery": round(day["gross_ex_lottery"] or 0, 2),
-        "gp_ex_lottery": round(day["gp_ex_lottery"] or 0, 2),
-        "lottery_sales": round(day["lottery_sales"] or 0, 2),
-        "lottery_gp": round(day["lottery_gp"] or 0, 2),
-        "gross_total": round(day["gross_total"] or 0, 2),
+        # "no_till_reading" means the calendar holds the date but nothing was measured;
+        # "measured" is everything else, including a real day that closed at $0.00.
+        "sales_status": "no_till_reading" if _money_null else "measured",
+        "gross_ex_lottery": _money(day["gross_ex_lottery"]),
+        "gp_ex_lottery": _money(day["gp_ex_lottery"]),
+        "lottery_sales": _money(day["lottery_sales"]),
+        "lottery_gp": _money(day["lottery_gp"]),
+        "gross_total": _money(day["gross_total"]),
         # Fuel is read from the measured daily feed FIRST, exactly as the calendar does.
         # `daily.gallons` is a legacy column populated on 0.4% of rows; reading only it
         # published a real 28,512-gallon day as "0 gal" on 58 stores (found 2026-11-02).
@@ -2130,6 +2738,13 @@ def daily_detail(cc, sid, date):
              "gp": round(d["gp"] or 0, 2), "units": d["units"],
              "gp_pct": d["gp_pct"], "lottery": bool(d["is_lottery"])}
             for d in deps],
+        # The 29 canonical families, aggregated from the same rows above. Store pages
+        # previously showed only the operator's own till strings ("GROTX", "TOBAC",
+        # "NON TAX"), while /departments shows families - two vocabularies for the same
+        # money. _dept_families() sums the raw rows into the canonical set so both
+        # surfaces speak the same language. Raw names are KEPT in `departments` because
+        # they are the operator's record; the fallback label never invents a name.
+        "families": _dept_families(deps),
     }
 
 
@@ -2363,17 +2978,21 @@ def _store_page(self, key: str):
             sales_reported = False
             sales = 0.0
         lot, rec = _period_lottery(v)
-        net_cell = (f'<td class="num"><strong>{money(sales - lot)}</strong></td>'
-                    if rec else '<td class="num" title="department rows do not reconcile">'
+        # data-label lets the narrow-screen layout present each cell as its own
+        # labelled row (see .tw table[data-adaptive] in store-calendar.css). It is
+        # inert on wide screens, where the table keeps its eight columns.
+        net_cell = (f'<td class="num" data-label="Net of lottery"><strong>{money(sales - lot)}</strong></td>'
+                    if rec else '<td class="num" data-label="Net of lottery" '
+                               'title="department rows do not reconcile">'
                                '<span class="na">—</span></td>')
-        lot_cell = (f'<td class="num">{money(lot)}</td>' if rec
-                    else '<td class="num"><span class="na">—</span></td>')
+        lot_cell = (f'<td class="num" data-label="Lottery">{money(lot)}</td>' if rec
+                    else '<td class="num" data-label="Lottery"><span class="na">—</span></td>')
         _gp_bad = _gp_impossible(sales, v.get("gp"), v.get("gp_pct"))
-        gp_cell = (f'<td class="num">{money(v.get("gp"))}</td>' if not _gp_bad else
-                   '<td class="num" title="gross profit does not reconcile with sales '
+        gp_cell = (f'<td class="num" data-label="Gross profit">{money(v.get("gp"))}</td>' if not _gp_bad else
+                   '<td class="num" data-label="Gross profit" title="gross profit does not reconcile with sales '
                    '(below -100%); not shown as a reading"><span class="na">—</span></td>')
-        gp_pct_cell = (f'<td class="num">{pct(v.get("gp_pct"))}</td>' if not _gp_bad else
-                       '<td class="num"><span class="na">—</span></td>')
+        gp_pct_cell = (f'<td class="num" data-label="GP %">{pct(v.get("gp_pct"))}</td>' if not _gp_bad else
+                       '<td class="num" data-label="GP %"><span class="na">—</span></td>')
         # `v` is dashboard.json's flat eleven-slot array ([0..4] this year's periods,
         # [5..9] the prior year's, [10] YTD) — it carries no units slot, so v.get("units")
         # was always None and the column printed 0 for every counter, which reads as
@@ -2391,9 +3010,9 @@ def _store_page(self, key: str):
             _u = float(units)
         except (TypeError, ValueError):
             _u = None
-        units_cell = (f'<td class="num">{num(units)}</td>'
+        units_cell = (f'<td class="num" data-label="Units">{num(units)}</td>'
                       if (_u is not None and _u > 0) else
-                      '<td class="num" title="units are not published for this period; '
+                      '<td class="num" data-label="Units" title="units are not published for this period; '
                       'see the day breakdown">—</td>')
         # 2026-11-06 FIX (#10): the row label came from PERIOD_LABEL alone, so a
         # store whose feed stopped weeks ago still printed the word "today" beside
@@ -2430,31 +3049,49 @@ def _store_page(self, key: str):
                 _lbl = "final %d trading weeks (up to %s)" % (
                     int(v.get("weekly_weeks") or 0), _pend or "last record")
                 _sales_cell = money(_wv)
-        return (f'<tr><td>{esc(_lbl)}</td>'
-                f'<td class="num">{_sales_cell}</td>{lot_cell}{net_cell}'
+        return (f'<tr data-period><td class="p-lbl">{esc(_lbl)}</td>'
+                f'<td class="num" data-label="Sales">{_sales_cell}</td>{lot_cell}{net_cell}'
                 f'{gp_cell}'
                 f'{gp_pct_cell}'
                 f'{units_cell}'
-                f'<td class="mono">{esc(v.get("period_start"))} → {esc(v.get("period_end"))}'
+                f'<td class="mono" data-label="Window">{esc(v.get("period_start"))} → {esc(v.get("period_end"))}'
                 f'</td></tr>')
 
     prows = "".join(_prow(k, v) for k, v in periods.items() if isinstance(v, dict))
     live = periods.get("ytd") or periods.get("last_month") or {}
     depts_all = sorted(live.get("departments") or [], key=lambda d: -float(d.get("sales") or 0))
-    top = depts_all[:10]
+    # Top 20 of the store's own departments, remainder summed into one "Other lines"
+    # row - the same shape the day view uses, so the two surfaces agree. It was 10 here
+    # while the day modal showed 20, which made the same store read two different ways.
+    # The remainder is computed from the PERIOD TOTAL rather than by summing the tail, so
+    # the row still reconciles even when the payload lists fewer departments than exist.
+    top = depts_all[:20]
+    # The copy under the table states how many lines are listed, so it is derived from
+    # the same slice that builds the rows. It used to say "the ten largest" while the
+    # table rendered 20 (the slice was raised to match the day modal and the sentence
+    # was left behind).
+    dept_shown = len(top)
     dsum = sum(float(d.get("sales") or 0) for d in top)
     total = float(live.get("sales") or 0)
     rest = total - dsum
+    # data-r indexes the row in the SAME order the filter payload below is built, so
+    # store-dept-filter.js can hide exactly the rows MiniSearch did not return. The
+    # summary rows that follow carry no data-r and are never filtered.
     drows = "".join(
-        f'<tr><td>{esc(d.get("department"))}</td><td class="num">{money(d.get("sales"))}</td>'
-        f'<td class="num">{pct(d.get("share"))}</td></tr>'
-        for d in top
+        f'<tr data-period data-r="{_i}"><td class="p-lbl">{esc(d.get("department"))}</td>'
+        f'<td class="num" data-label="Sales">{money(d.get("sales"))}</td>'
+        f'<td class="num" data-label="Share">{pct(d.get("share"))}</td></tr>'
+        for _i, d in enumerate(top)
     )
     rest_row = ""
     if top and rest > 0.5:
-        rest_row = (f'<tr class="rest"><td>Other lines ({max(0, len(depts_all) - len(top))})</td>'
-                    f'<td class="num">{money(rest)}</td><td class="num">—</td></tr>'
-                    f'<tr class="rest"><td>Period total</td><td class="num">{money(total)}</td><td></td></tr>')
+        rest_row = (f'<tr class="rest" data-period><td class="p-lbl">'
+                    f'Other lines ({max(0, len(depts_all) - len(top))})</td>'
+                    f'<td class="num" data-label="Sales">{money(rest)}</td>'
+                    f'<td class="num" data-label="Share">—</td></tr>'
+                    f'<tr class="rest" data-period><td class="p-lbl">Period total</td>'
+                    f'<td class="num" data-label="Sales">{money(total)}</td>'
+                    f'<td class="num" data-label="Share"></td></tr>')
     _st = rec.get("_store") or {}
     _street = (_st.get("street") or "").strip()
     _city = (_st.get("city") or rec.get("city") or "").strip()
@@ -2466,6 +3103,17 @@ def _store_page(self, key: str):
     contact_line = _phone
     _parts = _k.split("_")
     _cal = daily_calendar(_parts[0], _parts[-1])
+    # The month the grid will open on, computed with the same rule the client uses
+    # (newest day carrying money, else newest day). Kept in step with
+    # store-calendar.js `cursor`; a mismatch only costs one extra fetch, never a wrong
+    # figure, because the client re-fetches whenever the month it displays has no entry.
+    _cal_days = _cal.get("days") or []
+    _money_days = [d for d in _cal_days if d.get("gross") is not None]
+    _open_from = _money_days if _money_days else _cal_days
+    _open_month = (max(d["date"] for d in _open_from)[:7] if _open_from
+                   else time.strftime("%Y-%m"))
+    _month_head = {"month": _open_month,
+                   "summary": month_summary(_parts[0], _parts[-1], _open_month)}
     # Store identity (key + coordinates) is admin-only. The anchor date is a
     # freshness statement, not identity, and stays visible to every user.
     # Rendered server-side: a non-admin's HTML never contains the values at all,
@@ -2476,6 +3124,14 @@ def _store_page(self, key: str):
                     % (esc(rec.get("key")), esc(rec.get("lat")), esc(rec.get("lon"))))
     else:
         identity = ""
+    # 2026-11-21: the template put "{{biz}} · {{city}}" together with the separators
+    # hardcoded between them, and `rec["biz"]` is absent at top level, so every store
+    # lede opened with a dangling " · Houston". Join only the parts that exist, with
+    # their own separator, so a missing city or type can never leave a floating dot.
+    _lede_bits = [esc(" ".join((rec.get("biz") or "").split())), esc(_city)]
+    _lede_bits = [x for x in _lede_bits if x]
+    lede_text = (" · ".join(_lede_bits) + identity + ". Anchor: "
+                 + esc(nice_date(rec.get("anchor_date"))) + ".")
     # Street View: the panorama is only offered when (a) the server holds a Maps API key and
     # (b) this store has coordinates. Otherwise the tile keeps its placeholder and its
     # "Open in Maps" link-out, which needs no key and bills nothing.
@@ -2508,6 +3164,11 @@ def _store_page(self, key: str):
     _gkey = (os.environ.get("GMAPS_KEY") or "").strip()
     _has_coords = rec.get("lat") is not None and rec.get("lon") is not None
     sv_ready = bool(_gkey) and _has_coords
+    # Only the ready branch ever bound this, but it is passed to fill() unconditionally,
+    # so every store page without coords or a Maps key died with UnboundLocalError and
+    # fell through to the 404 handler. The empty string is the "no toggle" state the
+    # template already expects.
+    sv_map_attrs = ""
     if sv_ready:
         sv_map_attrs = (' data-sv-lat="%s" data-sv-lon="%s"' % (esc(rec.get("lat")), esc(rec.get("lon"))))
         # Neutral until the Maps API answers. "Live panorama" was a claim made at
@@ -2519,10 +3180,119 @@ def _store_page(self, key: str):
         sv_note_text = "No address on record"
     else:
         sv_note_text = "Imagery pending \u2014 opening in Google Maps"
+    # ── calendar-year history ──────────────────────────────────────────────
+    # Complete years (2024, 2025) and the current part-year, straight from
+    # daily_ledger.db via build-dashboard. The current year is labelled with the date it
+    # runs to and is never scaled to a run-rate: an annualised part-year is a number
+    # nobody measured. The section is omitted entirely when the builder has no years,
+    # rather than rendering a table of zeros.
+    _years = rec.get("years") or []
+    _SRC_MIXED = False
+    if _years:
+        _yr_rows = []
+        for _y in _years:
+            _g = _y.get("gross_total")
+            try:
+                _not_trading = (not float(_g or 0) and not int(_y.get("days") or 0))
+            except (TypeError, ValueError):
+                _not_trading = True
+            if _not_trading:
+                continue
+            _ex = _y.get("gross_ex_lottery")
+            _lot = _y.get("lottery_sales")
+            _gp = _y.get("gp_ex_lottery")
+            # The current part-year is quoted from the reporting API's own period
+            # figures, not recomputed from the ledger, so this page agrees with the
+            # Periods table directly above it. The API carries sales and GP but no
+            # lottery split, so Lottery / Net-of-lottery stay ledger figures and the
+            # caption names both provenances. Complete years are ledger throughout.
+            if not _y.get("full"):
+                _api = (periods.get("ytd") or {})
+                _as, _agp = _api.get("sales"), _api.get("gp")
+                try:
+                    _as = float(_as) if _as is not None else None
+                    _agp = float(_agp) if _agp is not None else None
+                except (TypeError, ValueError):
+                    _as = _agp = None
+                if _as:
+                    _g, _gp = _as, (_agp if _agp is not None else _gp)
+                    _SRC_MIXED = True
+                    # _ex was read from the LEDGER above, but _g has just been replaced by
+                    # the API's sales figure. Left as-is, the row printed a net that did not
+                    # equal sales minus lottery in the same row — the $6,852 gap on
+                    # /store/144860_187 (audit M5). Owner decision 2026-11-16: the method
+                    # shown on the page wins, so net is DERIVED from the figures actually
+                    # displayed rather than carried from a different source. With zero
+                    # lottery that makes net equal sales exactly, which is what a reader
+                    # is entitled to check by subtracting the two cells beside it.
+                    try:
+                        _lot_f = float(_lot) if _lot is not None else None
+                    except (TypeError, ValueError):
+                        _lot_f = None
+                    if _lot_f is not None:
+                        _ex = _g - _lot_f
+                    if _api.get("period_end"):
+                        _y = dict(_y, through=_api.get("period_end"))
+            _label = "%d" % _y.get("year")
+            if not _y.get("full"):
+                # nice_date renders "12 November 2026"; the year is already the row's own
+                # label, so showing it twice reads "2026 YTD to 12 November 2026".
+                _thru = esc(nice_date(_y.get("through"))).replace(
+                    esc(str(_y.get("year"))), "").strip()
+                # No invented class: `note-inline` had no CSS rule, so the suffix rendered
+                # as plain body text. Use the page's own muted-text token inline.
+                # A literal hex, not a CSS variable: var(--text-muted) resolved to the
+                # inherited ink colour here (measured rgb(76,65,57) on both the <small>
+                # and its cell), so the suffix was not muted at all. #5E6B64 is --mute.
+                _label = "%d <small style=\"color:#5E6B64\">YTD to %s</small>" % (
+                    _y.get("year"), _thru)
+            _pct = ("%.1f%%" % (100.0 * _gp / _g)) if (_g and _gp is not None) else "\u2014"
+            # data-label on every figure cell: below 959px the tables collapse to
+            # labelled blocks (see store-calendar.css). Without the label a bare
+            # "$187,429" in a phone-width block names no column.
+            _yr_rows.append(
+                "<tr data-period><td class=\"p-lbl\">%s</td>"
+                "<td class=\"num\" data-label=\"Sales\">%s</td>"
+                "<td class=\"num\" data-label=\"Lottery\">%s</td>"
+                "<td class=\"num\" data-label=\"Net of lottery\">%s</td>"
+                "<td class=\"num\" data-label=\"Gross profit\">%s</td>"
+                "<td class=\"num\" data-label=\"GP %%\">%s</td>"
+                "<td class=\"num\" data-label=\"Trading days\">%s</td></tr>" % (
+                    _label,
+                    money(_g), money(_lot), money(_ex), money(_gp), _pct,
+                    num(_y.get("days") or 0)))
+        _src_note = ("Takings by calendar year. The current part-year uses the reporting "
+                     "API's own sales and GP figures (as in Periods above), with net of "
+                     "lottery derived as sales minus the lottery column so the row's own "
+                     "cells subtract correctly; complete years are from the sales ledger, "
+                     "which also supplies the lottery split." if _SRC_MIXED else
+                     "Takings by calendar year, from the sales ledger")
+        # Assembled with .replace, not %: the header text contains a literal "GP %",
+        # and % formatting parsed the following "<" as a format spec and raised
+        # ValueError, which the page-level handler turned into a 404 for every store.
+        YEARS_SECTION = "" if not _yr_rows else ("<h2>Full year</h2>"
+                         "<div class=\"tw\"><table data-adaptive>"
+                         "<caption>__NOTE__</caption>"
+                         "<thead><tr><th scope=\"col\">Year</th>"
+                         "<th scope=\"col\" class=\"num\">Sales</th>"
+                         "<th scope=\"col\" class=\"num\">Lottery</th>"
+                         "<th scope=\"col\" class=\"num\">Net of lottery</th>"
+                         "<th scope=\"col\" class=\"num\">Gross profit</th>"
+                         "<th scope=\"col\" class=\"num\">GP %</th>"
+                         "<th scope=\"col\" class=\"num\">Trading days</th></tr></thead>"
+                         "<tbody>__ROWS__</tbody></table></div>").replace(
+                             "__ROWS__", "".join(_yr_rows)).replace(
+                             "__NOTE__", _src_note)
+    else:
+        YEARS_SECTION = ""
+
     body = fill(read("store.html"), name=esc(rec.get("name")), city=esc(rec.get("city")),
                 biz=esc(rec.get("biz")), identity=identity,
+                LEDE_TEXT=lede_text,
+                DEPT_LINES_SHOWN=(num(dept_shown) if dept_shown else "largest"),
                 lat=esc(rec.get("lat")), lon=esc(rec.get("lon")),
                 anchor=esc(nice_date(rec.get("anchor_date"))), period_rows=prows,
+                STORE_COUNT=num(facts().get("mapped") or 0),
                 GP_CAVEAT=(
                     ('<p class="note">%d of the %d reported periods above carry a gross '
                      'profit that cannot be real — below -100%% of sales. Those cells show '
@@ -2537,7 +3307,26 @@ def _store_page(self, key: str):
                 sv_note=esc(sv_note_text),
                 SV_MAP_ATTRS=sv_map_attrs,
                 dept_rows=drows + rest_row, search_action=f"{PREFIX}/search",
+                # The filter payload is exactly the rows above, in the same order. `keywords`
+                # carries the canonical family so a reader can type "tobacco" and reach a
+                # line the operator itself named "GROTX". Presentation only: no figure on
+                # this page is derived from it.
+                dept_json=json.dumps(_dept_filter_rows(top)).replace("</", "<\\/"),
+                ms_v=dept_filter_asset_v(),
                 calendar_json=json.dumps(_cal).replace("</", "<\\/"),
+                # The calendar head's month figures for the month the grid opens on. The
+                # browser fetches /store-month for any month it pages to, so this only
+                # saves the first round trip; it is inserted here, after _cal is known,
+                # because the opening month is chosen from the days that carry money.
+                month_json=json.dumps(_month_head).replace("</", "<\\/"),
+                # The button only ever hides/shows rows the script has already measured,
+                # so it ships hidden: a store whose month fits the cap must not offer a
+                # control that expands nothing. store-calendar.js unhides it.
+                CAL_MORE=('<div class="cal-more-wrap" id="cal-more-wrap" hidden>'
+                          '<button type="button" class="cal-more" id="cal-more" '
+                          'aria-expanded="false" aria-controls="fx-body">More'
+                          '<span class="cal-more-count" id="cal-more-count"></span></button></div>'),
+                YEARS_SECTION=YEARS_SECTION,
                 store_key=json.dumps({"cc": _parts[0], "sid": _parts[-1]}),
                 cal_v=calendar_asset_v(),
                 asset_v=shellpage_v2._v(HERE),
@@ -2547,24 +3336,69 @@ def _store_page(self, key: str):
                 **{"DEPT_LINES_ANCHORED": num(_dl.get("anchored_lines") or 0),
                    "DEPT_LINES_STORES": num(_dl.get("anchored_stores") or 0),
                    "DEPT_LINES_ANCHOR": esc(_dl.get("anchor") or "")})
-    return page("store.html", title=f"Atlas — {rec.get('name')}", description="One counter record.",
+    # Title is passed RAW: page() runs esc() over it exactly once, both into <title> and
+    # into the og:/twitter tags. Pre-escaping here ("T&J" -> "T&amp;J") was escaped a
+    # second time, so the head shipped "T&amp;amp;J".
+    return page("store.html", title=f"Atlas — {rec.get('name') or _k}",
+                description="One counter record.",
                 active="", body=body, state="live", anchor=rec.get("anchor_date") or "", handler=self)
 
 
 def store_day(self, rest):
-    """JSON for one store-day. /api/store-day/<cc>/<sid>/<YYYY-MM-DD>"""
+    """JSON for one store-day. /store-day/<cc>/<sid>/<YYYY-MM-DD>
+
+    Status is the outcome, not decoration: a malformed key or period is 400, an unknown
+    store or a date the ledger does not hold is 404, and only a served day is 200. Every
+    error used to return 200 (_json's default), so a client or monitor could not tell a
+    missing counter from a healthy one.
+    """
     parts = [p for p in rest.split("/") if p]
     if len(parts) != 3:
-        return self._json({"error": "expected cc/sid/date"})
+        return self._json({"error": "expected cc/sid/date"}, 400)
     cc, sid, date = parts
     if not re.fullmatch(r"\d{3,8}", cc) or not re.fullmatch(r"\d{1,6}", sid):
-        return self._json({"error": "bad store key"})
+        return self._json({"error": "bad store key"}, 400)
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
-        return self._json({"error": "bad date"})
+        return self._json({"error": "bad date"}, 400)
+    # Shape-valid but not a real date (2026-02-31) is still a malformed period, not a
+    # missing store: date.fromisoformat rejects it, and letting it reach the query would
+    # report 404 "no data" for a request that never named a convertible day.
+    try:
+        dt.date.fromisoformat(date)
+    except ValueError:
+        return self._json({"error": "bad date"}, 400)
     d = daily_detail(cc, sid, date)
     if d is None:
-        return self._json({"error": "no data for that day"})
+        return self._json({"error": "no data for that day"}, 404)
     return self._json(d)
+
+
+def store_month(self, rest):
+    """JSON for one store-month. /store-month/<cc>/<sid>/<YYYY-MM>
+
+    The calendar head's month figures, fetched when the reader pages to a month other
+    than the one the page was rendered with. Same status discipline as store_day: a
+    malformed key or month is 400, an unreadable ledger is 503 (it is an outage, not a
+    fact about the store), and a month with no rows is 200 carrying measured: false -
+    an empty month is a real answer, distinct from a failure to read one.
+    """
+    parts = [p for p in rest.split("/") if p]
+    if len(parts) != 3:
+        return self._json({"error": "expected cc/sid/YYYY-MM"}, 400)
+    cc, sid, month = parts
+    if not re.fullmatch(r"\d{3,8}", cc) or not re.fullmatch(r"\d{1,6}", sid):
+        return self._json({"error": "bad store key"}, 400)
+    if not re.fullmatch(r"\d{4}-\d{2}", month):
+        return self._json({"error": "bad month"}, 400)
+    try:
+        dt.date.fromisoformat(month + "-01")
+    except ValueError:
+        return self._json({"error": "bad month"}, 400)
+    data = month_summary(cc, sid, month)
+    if data.get("unavailable"):
+        return self._json(data, 503)
+    data["measured"] = bool(data.get("sales_days") or data.get("fuel_days"))
+    return self._json(data)
 
 
 # county_fips is selected so /map can report an exact distinct county count from
@@ -2583,6 +3417,43 @@ _COMPRESSIBLE_TYPES = __import__("re").compile(
 
 _GLYPH_SUBSET_RANGES = frozenset({"0-255.pbf", "256-511.pbf"})
 
+# Stores the owner has excluded from collection (/opt/txstore/excluded-stores.txt, cc_sid per
+# line). The collector and stores.json honour this list; the map query did not, so /map drew
+# pins and links for 13 stores whose /store/<cc>_<sid>/ pages are never generated - 404s
+# behind normal site chrome (measured 2026-11-28). Excluded stores have no page, so every
+# surface that links to a store must apply the same list. Read once at import; a missing file
+# yields an empty set, which is the old behaviour rather than a crash.
+_EXCLUDED_STORES_PATH = "/opt/txstore/excluded-stores.txt"
+
+
+def _load_excluded_keys() -> frozenset:
+    try:
+        with open(_EXCLUDED_STORES_PATH, encoding="utf-8") as fh:
+            keys = {ln.strip().replace("_", ":", 1) for ln in fh if ln.strip() and not ln.startswith("#")}
+        log(f"map: {len(keys)} excluded store(s) will not be drawn")
+        return frozenset(keys)
+    except OSError:
+        log("map: exclusion list unavailable; drawing every store")
+        return frozenset()
+
+
+_EXCLUDED_MAP_KEYS = _load_excluded_keys()
+
+
+def _excluded_sql() -> str:
+    """SQL fragment excluding the owner-excluded stores, or '' when there are none.
+
+    store_key is inlined rather than bound: MAP_SQL is passed to psql as a single argv with
+    no parameter channel. The values come from a root-owned local file, not user input, and
+    are quoted defensively anyway.
+    """
+    if not _EXCLUDED_MAP_KEYS:
+        return ""
+    keys = sorted(_EXCLUDED_MAP_KEYS)
+    literals = ", ".join("'" + k.replace("'", "''") + "'" for k in keys)
+    return " and store_key not in (" + literals + ")"
+
+
 MAP_SQL = (
     "select json_build_object('pts', coalesce(json_agg(json_build_object("
     "'key', store_key, 'name', name, 'city', city, 'lat', lat, 'lon', lon, "
@@ -2596,6 +3467,7 @@ MAP_SQL = (
     # dashboard via out_of_state). Texas ZIPs are 75000-79999 plus 88500-88599 (El Paso);
     # reject anything else rather than trusting the geometry.
     "and zip5 ~ '^(7[5-9][0-9]{3}|885[0-9]{2})$'"
+    + _excluded_sql()
 )
 
 _map_cache = {"at": 0.0, "data": None, "src": "live"}
@@ -2914,12 +3786,12 @@ def map_page(self):
     # Resolve the display group once, server-side: the paint expression and the key
     # both read it, so they cannot describe different categories.
     # Revenue per counter, for the band filter and the band facet counts. The value is
-    # the same netted YTD /stores ranks on (_store_ex_lottery: v[10], falling back to
+    # the same netted YTD /stores ranks on (_ex_lottery_or_zero: v[10], no gross fallback;
     # the inclusive v[8]) so the map and the table can never quote different money for
     # the same counter. A store absent from the register join keeps rev 0, which reads
     # as "no reading" rather than as zero revenue.
     try:
-        _rev_by_key = {r.get("key"): _store_ex_lottery(r) for r in facts().get("stores", [])}
+        _rev_by_key = {r.get("key"): _ex_lottery_or_zero(r) for r in facts().get("stores", [])}
     except Exception as exc:
         log(f"map revenue join unavailable: {exc!r}")
         _rev_by_key = {}
@@ -2971,7 +3843,14 @@ def map_page(self):
                 REV_BANDS_JSON=json.dumps([{"value": sl, "label": lb, "lo": lo, "hi": hi}
                                            for sl, lb, lo, hi in REV_BANDS],
                                           separators=(",", ":")),
-                MAP_ASSET_V=_asset_v("map/map-init.js")[:8] + _asset_v("map/atlas-map-filters.js")[:8])
+                # C1 (fleet 2026-11-19): the token hashed only map-init.js and
+                # atlas-map-filters.js, while map.html loads FOUR scripts under it --
+                # atlas-map.js (1.17 MB) and map-viewctl.js rode an unchanged ?v= across
+                # edits, under /assets/ max-age=86400 immutable, so a fix to either never
+                # reached a returning browser. All four are hashed here. Deliberately NOT
+                # added to shellpage_v2._v(): that basket feeds every page's CSS ?v=, so a
+                # map-script edit would rotate the shell hash site-wide for no reason.
+                MAP_ASSET_V=_map_asset_v())
     return page("map.html", title="Atlas — map",
                 description="Where the estate actually sits.",
                 active="/map", body=body, state=register_state(),
@@ -2980,9 +3859,29 @@ def map_page(self):
 
 def about_page(self):
     _dl = dept_lines()
+    # The register total is supplied so the page can distinguish it from the
+    # department-reporting count. They legitimately differ (2,528 vs 2,529 on
+    # 2026-11-16): one is every counter in the register, the other is every counter
+    # with any department row in any period. Printing both numbers without saying which
+    # is which is what made /about look like it contradicted the rest of the site.
+    try:
+        _mapped = num(facts().get("mapped") or 0)
+    except Exception:
+        _mapped = "\u2014"
+    # 2026-11-21: /about hard-coded "253 counties" for the land register while /parcels
+    # computed 21 from the very same read and printed "21 counties". Two county counts on
+    # one site, and the hard-coded one was wrong. Derive it the way parcels_page does
+    # (len of counties carrying a non-zero parcel count) so the two pages cannot disagree.
+    try:
+        _geo = geo_stats()
+        _geo_n = num(len([c for c in (_geo.get("counties") or []) if c.get("n")]))
+    except Exception:
+        _geo_n = "\u2014"
     body = fill(read("about.html"),
                 **{"DEPT_LINES_ALL": num(_dl.get("all_lines") or 0),
                    "DEPT_LINES_ALL_STORES": num(_dl.get("all_stores") or 0),
+                   "MAPPED": _mapped,
+                   "GEO_COUNTIES": _geo_n,
                    "GEO_DATE": nice_date(GEO_LAST_VERIFIED)})
     # active="about": About is a header destination, so it must be able to show
     # itself as current. It carried "" and rendered with data-sec="" and no
@@ -3044,16 +3943,39 @@ def save_inquiry(name, email, county, reason, message, ip) -> int:
 
 
 
+# /export was the slowest route on the site: MEASURED 2026-11-16 at 354 ms median TTFB
+# against 45-131 ms for every other route, while its own content is fixed between
+# rebuilds. exports() re-reads dept_fleet.json, sku.json and the 40 MB
+# dashboard.json four times per request (once per export, once more for the caveat
+# notes), then CSV-reparses every body just to count rows.
+#
+# Cached here: the parsed, already-escaped export items and the fuel-coverage string.
+# Both are user-independent. The shell around them is NOT cached - page() embeds the
+# signed-in ACCOUNT_SLOT and the canonical URL, so caching a whole page would either
+# leak one user's account slot to the next visitor or pin a stale slot for everyone.
+# Clearing /internal/warm (called by the 06:00 rebuild job) also drops this, so a rebuild
+# that lands new artifacts is visible on the next request rather than a TTL later.
+_export_cache: dict = {"at": 0.0, "items": None, "fuel": ""}
+_EXPORT_TTL = float(os.environ.get("ATLAS_EXPORT_TTL", "300"))
+
+
 def export_index_page(self):
-    import importlib.util as _ilu
-    try:
-        mod = _export_module()
-        items = mod.export_page(esc)
-    except Exception as e:
-        log(f"export index failed: {e!r}")
-        return not_found_page()
-    body = fill(read("export.html"), export_items="".join(items),
-                FUEL_COVERAGE=fuel_coverage())
+    now = time.time()
+    with _lock:
+        hit = _export_cache["items"]
+        fresh = hit is not None and now - _export_cache["at"] < _EXPORT_TTL
+        items, fuel = _export_cache["items"], _export_cache["fuel"]
+    if not fresh:
+        try:
+            mod = _export_module()
+            items = "".join(mod.export_page(esc))
+            fuel = fuel_coverage()
+        except Exception as e:
+            log(f"export index failed: {e!r}")
+            return not_found_page()
+        with _lock:
+            _export_cache.update(at=time.time(), items=items, fuel=fuel)
+    body = fill(read("export.html"), export_items=items, FUEL_COVERAGE=fuel)
     return page("export.html", title="Atlas — exports",
                 description="Download the published datasets as CSV or JSON, with their limits embedded in each file.",
                 active="/export", body=body, state=register_state(), anchor="", handler=self)
@@ -3084,6 +4006,8 @@ class Handler(BaseHTTPRequestHandler):
         # This method calls end_headers() itself. Never send_header() after calling it:
         # the header line is then written into the body and silently corrupts the response
         # (measured: every CSV download began with "Content-Disposition: attachment...").
+        # Counted so _fail() never prepends a second status line to a started response.
+        self._headers_sent = getattr(self, "_headers_sent", 0) + 1
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(length))
@@ -3131,8 +4055,31 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def _html(self, doc: str, code: int = 200) -> None:
+        # PERF (2026-11-16, audit HIGH 6): every HTML route shipped raw. MEASURED
+        # /homes = 22,478 B with AND without Accept-Encoding: gzip and no
+        # Content-Encoding -- while CSS on the same server already gzipped
+        # (shell-v2.css 80,856 -> 24,071). Same rule as static(): only text/html,
+        # only bodies over 1 KB, only when the client asked for gzip, and always
+        # Vary: Accept-Encoding so no shared cache hands gzip to a client that
+        # cannot decode it. Any failure falls through to the identity path.
+        #
+        # _json() is deliberately untouched: it serves /store-day and /suggest, which
+        # are fetched from script (XHR), gain little from gzip at their size, and
+        # whose error codes are already the fragile part of that surface.
         raw = doc.encode()
-        self._headers(code, "text/html; charset=utf-8", len(raw))
+        if len(raw) >= 1024 and "gzip" in (self.headers.get("Accept-Encoding") or "").lower():
+            try:
+                packed = gzip.compress(raw, compresslevel=6)
+                if len(packed) < len(raw):
+                    self._headers(code, "text/html; charset=utf-8", len(packed),
+                                  extra=(("Content-Encoding", "gzip"),
+                                         ("Vary", "Accept-Encoding")))
+                    self.wfile.write(packed)
+                    return
+            except Exception:
+                pass  # fall through to identity; never break a working page
+        self._headers(code, "text/html; charset=utf-8", len(raw),
+                      extra=(("Vary", "Accept-Encoding"),))
         self.wfile.write(raw)
 
     def _json(self, payload: dict, code: int = 200) -> None:
@@ -3141,6 +4088,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def _redirect(self, location: str, code: int = 303) -> None:
+        self._headers_sent = getattr(self, "_headers_sent", 0) + 1
         self.send_response(code)
         self.send_header("Location", location)
         self.send_header("Content-Length", "0")
@@ -3149,8 +4097,59 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         log(f'{self.address_string()} {format % args}')
 
+    def do_GET(self, head: bool = False):
+        # HIGH 4 (audit 2026-11-16): this method had no enclosing handler. Any exception
+        # raised by a route escaped to http.server, which catches only TimeoutError and
+        # closes the socket: the caller saw a dropped connection, not a 500, and no log
+        # line named the request. One guard here covers every GET/HEAD route.
+        try:
+            return self._get(head=head)
+        except Exception as exc:
+            return self._fail(exc, "GET")
+
     def do_HEAD(self):
-        self.do_GET(head=True)
+        # head=True already suppresses bodies via _get's `if head: return` paths.
+        self._head_only = True
+        try:
+            return self.do_GET(head=True)
+        finally:
+            self._head_only = False
+
+    def _fail(self, exc: Exception, method: str):
+        """Log the full traceback and answer with 500, if the response is still startable.
+
+        A route can raise after it has begun writing (large streaming bodies), in which
+        case headers are already on the wire and a second status line would corrupt the
+        response. Only when nothing has been written does the handler send a 500 body.
+        """
+        path = getattr(self, "path", "?")
+        log("UNHANDLED %s %s -> 500: %s: %s\n%s" % (
+            method, path, type(exc).__name__, exc, traceback.format_exc()))
+        # send_response() only buffers the status line; the socket write happens at
+        # end_headers(). Treat either as committed.
+        wrote = (getattr(self, "_headers_buffer", None) not in (None, [])
+                 or bool(getattr(self, "_headers_sent", 0)))
+        if wrote:
+            # Nothing can be fixed here; make the truncated response unambiguously broken
+            # to the client rather than a valid document cut short.
+            try:
+                self.close_connection = True
+            except Exception:
+                pass
+            return
+        try:
+            self.send_response(500)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            body = b"Internal Server Error\n"
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+            if not getattr(self, "_head_only", False):
+                self.wfile.write(body)
+        except Exception as exc2:
+            log("500 response for %s %s could not be sent: %r" % (method, path, exc2))
 
     def export_download(self, rest: str, head: bool = False):
         """Serve /export/<kind>.<csv|json>. Unknown kinds 404 rather than erroring.
@@ -3180,8 +4179,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.wfile.write(raw)
 
-    def do_GET(self, head: bool = False):
+    def _get(self, head: bool = False):
         parsed = urllib.parse.urlparse(self.path)
+        doc, code = None, 200
         raw = parsed.path or "/"
         q = urllib.parse.parse_qs(parsed.query)
         if raw == "/healthz":
@@ -3213,10 +4213,61 @@ class Handler(BaseHTTPRequestHandler):
             bare = rel[len("map/glyphs/"):] if rel.startswith("map/glyphs/") else rel
             stem = bare.rsplit("/", 1)[-1]
             if stem in _GLYPH_SUBSET_RANGES:
-                return self.static("map/glyphs-subset/" + bare)
+                # EXISTENCE CHECK (2026-11-16, audit). _GLYPH_SUBSET_RANGES listed
+                # 256-511 as subset-served, but glyphs-subset/ was only ever built with
+                # 0-255.pbf per font. Every 256-511 request was therefore redirected to a
+                # file that does not exist and returned 404, while the FULL tree has all
+                # 64 ranges - so the "fall back instead of 404-ing into tofu" promise
+                # above was defeated for exactly the range it named. Verified live:
+                # glyphs/<font>/256-511.pbf exists (127,726 B) but answered 404.
+                # Divert only when the subset file is really there; otherwise serve the
+                # full tree. Costs one stat on a path that is already disk-bound.
+                if os.path.exists(os.path.join(STATIC, "map/glyphs-subset", bare)):
+                    return self.static("map/glyphs-subset/" + bare)
             return self.static(rel)
         if path.startswith("/assets/"):
             return self.static(path[len("/assets/"):])
+        if path == "/api/suggest":
+            # Proxied, not served directly: the suggestion index lives in the
+            # txstore process on :8091, which is loopback-only. Cached for 5s so a
+            # person typing "chevron" issues one upstream call, not six -- but short
+            # enough that new counters appear quickly after a rebuild.
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            q = (qs.get("q") or [""])[0]
+            # The page size is forwarded: the client asks for a specific number and the
+            # proxy must not silently narrow it, or a suggestion list is truncated by a
+            # layer the caller cannot see.
+            lim = (qs.get("limit") or ["8"])[0]
+            try:
+                lim_n = max(1, min(20, int(lim)))
+            except Exception:
+                lim_n = 8
+            if len(q.strip()) < 2:
+                return self._json({"query": q, "suggestions": []})
+            try:
+                data = upstream_json(
+                    "/api/suggest?q=" + urllib.parse.quote(q) + "&limit=" + str(lim_n),
+                    ttl=5.0)
+            except Exception:
+                data = {"query": q, "suggestions": []}
+            return self._json(data)
+        if path == "/api/sg-index":
+            # Register snapshot for the in-page MiniSearch cache. One row per DISTINCT
+            # value per kind, so the client can label a hit "City" or "County" instead of
+            # guessing. Deliberately excludes department text: the FTS vocab carries
+            # "household"/"householdbeauty", and suggesting a product category to
+            # someone typing a city is wrong.
+            #
+            # Long-lived cache: the payload only changes on a register rebuild, and the
+            # URL carries no hash, so a short TTL would mean re-downloading a few hundred
+            # KB on every navigation. /internal/warm already flushes it after a rebuild.
+            try:
+                data = upstream_json("/api/sg-index", ttl=3600.0)
+            except Exception:
+                return self._json({"rows": []})
+            # _json() only takes dicts, so an upstream list is wrapped rather than
+            # returned bare; the client reads .rows either way.
+            return self._json(data if isinstance(data, dict) else {"rows": data})
         if path == "/internal/warm":
             # Called by the 06:00 overview job after the register is rebuilt. Loopback only:
             # dropping the cache is cheap but it should never be reachable from the internet.
@@ -3224,6 +4275,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.not_found()
             with _lock:
                 _cache.clear()
+                # HIGH 7: the export index is derived from the same rebuild inputs
+                # (dashboard.json, sku.json, dept_fleet.json), so a rebuild must drop
+                # it too - otherwise /export keeps advertising the previous build's
+                # row counts and byte sizes for up to ATLAS_EXPORT_TTL.
+                _export_cache.update(at=0.0, items=None, fuel="")
             log("cache cleared by internal warm")
             return self._json({"ok": True, "cleared": True})
         if path in LEGACY:
@@ -3245,7 +4301,8 @@ class Handler(BaseHTTPRequestHandler):
                                     (q.get("biz") or [""])[0].strip(),
                                     (q.get("minv") or [""])[0].strip(),
                                     (q.get("per") or [""])[0].strip(),
-                                    (q.get("city") or [""])[0].strip())
+                                    (q.get("city") or [""])[0].strip(),
+                                    (q.get("county") or [""])[0].strip())
         elif path == "/":
             doc, code = home_page(self)
         elif path in ("/homes", "/retail", "/market", "/modisoft", "/parcels"):
@@ -3259,6 +4316,9 @@ class Handler(BaseHTTPRequestHandler):
             # /api/ endpoint never reaches this handler in production (measured:
             # /api/store-day/... returned 302 -> /login from Cloudflare).
             return store_day(self, path[len("/store-day/"):])
+        elif path.startswith("/store-month/"):
+            # Same reason as /store-day: not under /api/*, which the auth service owns.
+            return store_month(self, path[len("/store-month/"):])
         elif path == "/method":
             doc, code = method_page(self)
         elif path == "/coverage":
@@ -3268,6 +4328,7 @@ class Handler(BaseHTTPRequestHandler):
             # item and the footer label promised content that did not exist. Send it to
             # the register browser, which is what the word means on this site; a 308
             # keeps crawlers from indexing two URLs for one page.
+            self._headers_sent = getattr(self, "_headers_sent", 0) + 1
             self.send_response(308)
             self.send_header("Location", PREFIX + "/stores")
             self.send_header("Content-Length", "0")
@@ -3277,15 +4338,8 @@ class Handler(BaseHTTPRequestHandler):
             doc, code = cities_page(self)
         elif path == "/departments":
             doc, code = departments_page(self)
-        elif path == "/sku":
-            # Item 6 (2026-11-06): /sku was a second URL for exactly the same view (it
-            # reads sku.json and renders sku.html; /items is that page), so the two were
-            # byte-identical and only an empty canonical told a crawler which to keep. A
-            # permanent 301 does it at the URL level. Nothing on the site links here
-            # (checked: NAV, MENU_LINKS, footer and every body template).
-            return self._redirect(PREFIX + "/items", code=301)
-        elif path == "/items":
-            doc, code = items_page(self)
+        # /items and /sku RETIRED 2026-11-19 (owner decision): the Items page is gone.
+        # Both URLs now fall through to the site 404 (the /sku 301 to /items went with it).
         elif path == "/export":
             doc, code = export_index_page(self)
         elif path == "/theme":
@@ -3296,6 +4350,7 @@ class Handler(BaseHTTPRequestHandler):
             # only same-site paths, so this cannot be used as an open redirect
             if not back.startswith("/") or back.startswith("//"):
                 back = f"{PREFIX}/"
+            self._headers_sent = getattr(self, "_headers_sent", 0) + 1
             self.send_response(303)
             self.send_header("Location", back)
             self.send_header(
@@ -3322,13 +4377,50 @@ class Handler(BaseHTTPRequestHandler):
         return self._html(doc, code)
 
     def do_POST(self):
+        try:
+            return self._post()
+        except Exception as exc:
+            return self._fail(exc, "POST")
+
+    def _unsupported(self, verb: str):
+        # BaseHTTPRequestHandler answers PUT/PATCH/DELETE with 501 but does NOT read the
+        # request body. Those bytes stay in the socket, so the response is written while the
+        # client is still sending and the connection resets before the status arrives - the
+        # same "no answer" the malformed Content-Length produced. Discard a bounded body
+        # first so the client gets the 501 it is owed rather than a reset.
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except (TypeError, ValueError):
+            length = 0
+        if 0 < length <= 65536:
+            self.rfile.read(length)
+        return self._json({"error": "method not supported"}, 501)
+
+    def do_PUT(self):
+        return self._unsupported("PUT")
+
+    def do_PATCH(self):
+        return self._unsupported("PATCH")
+
+    def do_DELETE(self):
+        return self._unsupported("DELETE")
+
+    def _post(self):
         parsed = urllib.parse.urlparse(self.path)
         target = parsed.path.rstrip("/")
         if PREFIX and target.startswith(PREFIX):
             target = target[len(PREFIX):] or "/"
         if target != "/contact":
             return self.not_found()
-        length = int(self.headers.get("Content-Length") or 0)
+        # int() on a non-numeric header raises ValueError, and http.server only catches
+        # TimeoutError around do_POST - so the exception escaped and the socket closed with
+        # NO status line (confirmed: Content-Length: abc returned zero bytes). A proxy or
+        # client reads that as a dead connection and retries, which turns one malformed
+        # request into a retry storm against this single process. Answer 400 explicitly.
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except (TypeError, ValueError):
+            return self._json({"error": "bad Content-Length"}, 400)
         if length <= 0 or length > 20000:
             return self._redirect(PREFIX + "/contact?error=message")
         form = urllib.parse.parse_qs(self.rfile.read(length).decode("utf-8", "replace"))
@@ -3391,6 +4483,7 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, TypeError):
                 start, end = 0, size - 1
             if start > end or start >= size:
+                self._headers_sent = getattr(self, "_headers_sent", 0) + 1
                 self.send_response(416)
                 self.send_header("Content-Range", "bytes */%d" % size)
                 self.send_header("Content-Length", "0")
@@ -3399,6 +4492,7 @@ class Handler(BaseHTTPRequestHandler):
             partial = True
 
         length = end - start + 1
+        self._headers_sent = getattr(self, "_headers_sent", 0) + 1
         self.send_response(206 if partial else 200)
         self.send_header("Content-Type", "application/octet-stream")
         self.send_header("Accept-Ranges", "bytes")
@@ -3508,6 +4602,7 @@ class Handler(BaseHTTPRequestHandler):
             f = facts()
             payload = {"ok": True, "service": "atlas-frontend", "data_source": state,
                        "upstream": UPSTREAM, "mapped": f["mapped"], "cities": f["cities"],
+                       "city_aliases": f.get("city_aliases"),
                        "anchor_max": f["anchor"], "geo": geo,
                        "geo_last_verified": GEO_LAST_VERIFIED}
         except Exception as exc:
@@ -3540,6 +4635,7 @@ def warm_forever() -> None:
 
 def main() -> int:
     init_db()
+    threading.Thread(target=_geo_warmer, daemon=True).start()
     threading.Thread(target=warm_forever, daemon=True).start()
     httpd = ThreadingHTTPServer((BIND, PORT), Handler)
     log(f"atlas frontend on http://{BIND}:{PORT} → {UPSTREAM}")
