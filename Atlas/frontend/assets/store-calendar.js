@@ -406,129 +406,6 @@
   });
 
   render();
-  // ---- Forecourt ---------------------------------------------------------
-  // Fuel left the calendar because the pump feed is collected in batches: only the days it
-  // actually answered for exist in the payload. This table lists exactly those days, so the
-  // reader can see both the figures and the coverage instead of inferring either from a
-  // calendar cell that may hold a measured number or a blank.
-  (function () {
-    var el = document.getElementById("fx-data");
-    var body = document.getElementById("fx-body");
-    if (!el || !body) return;
-    var d;
-    try { d = JSON.parse(el.textContent); } catch (e) { return; }
-    var rows = (d && d.rows) || [];
-    var tot = document.getElementById("fx-totals");
-    var cov = document.getElementById("fx-cov");
-    var note = document.getElementById("fx-note");
-
-    if (!rows.length) {
-      // No reading at all is a different statement from "the pumps sold nothing".
-      body.innerHTML = '<tr class="fx-empty-row"><td colspan="5" class="fx-empty">' +
-        "No pump readings have been collected for this store.</td></tr>";
-      if (tot) tot.textContent = "No readings";
-      if (note) note.textContent = "";
-      return;
-    }
-
-    function gallons(v) {
-      if (v === null || v === undefined) return "\u2014";
-      return Number(v).toLocaleString("en-US", { maximumFractionDigits: 0 }) + " gal";
-    }
-    function cash(v) {
-      if (v === null || v === undefined) return "\u2014";
-      return "$" + Number(v).toLocaleString("en-US",
-        { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    }
-    function ppg(v) {
-      if (v === null || v === undefined) return "\u2014";
-      return "$" + Number(v).toFixed(3);
-    }
-    function hour(v) {
-      if (v === null || v === undefined) return "\u2014";
-      var h = Number(v), suffix = h < 12 ? "am" : "pm", h12 = h % 12;
-      if (h12 === 0) h12 = 12;
-      return h12 + ":00 " + suffix;
-    }
-    function dateLabel(iso) {
-      // Build from parts: new Date("2026-11-03") is parsed as UTC midnight and can
-      // display as the previous day west of Greenwich.
-      var p = iso.split("-");
-      var dd = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2]));
-      return dd.toLocaleDateString("en-GB",
-        { weekday: "short", day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
-    }
-
-    body.innerHTML = rows.map(function (r) {
-      var zero = r.gallons === 0;
-      return "<tr" + (r.partial ? ' class="fx-partial"' : "") + ">" +
-        '<td class="fx-d">' + esc(dateLabel(r.date)) +
-          (r.partial ? ' <span class="fx-now">part day</span>' : "") + "</td>" +
-        '<td class="num' + (zero ? " fx-zero" : "") + '" data-label="Gallons">' + gallons(r.gallons) + "</td>" +
-        '<td class="num" data-label="Fuel revenue">' + cash(r.revenue) + "</td>" +
-        '<td class="num" data-label="Price / gal">' + ppg(r.ppg) + "</td>" +
-        '<td class="num" data-label="Peak hour">' + hour(r.peak_hour) + "</td>" +
-        "</tr>";
-    }).join("");
-
-    // ---- collapse the forecourt list -------------------------------------
-    // 21 measured days is ~684px of rows and the tallest list-like block on the page, so
-    // this is the one place a "More" control earns its keep. A month grid cannot be
-    // truncated the same way: 7 columns x 6 rows is the calendar's whole structure, so
-    // slicing days off it would break the weekday alignment it exists to show.
-    (function () {
-      var SHOW = 7;
-      var wrap = document.getElementById("cal-more-wrap");
-      var btn = document.getElementById("cal-more");
-      var count = document.getElementById("cal-more-count");
-      if (!wrap || !btn) return;
-      var trs = Array.prototype.slice.call(body.querySelectorAll("tr"));
-      // A store with one "no readings" row has nothing to collapse — hide the control
-      // rather than offer a button that expands nothing.
-      if (trs.length <= SHOW) { wrap.hidden = true; return; }
-      var expanded = false;
-      function apply() {
-        trs.forEach(function (tr, i) { tr.hidden = !expanded && i >= SHOW; });
-        btn.setAttribute("aria-expanded", expanded ? "true" : "false");
-        btn.firstChild.nodeValue = expanded ? "Show less" : "More";
-        if (count) {
-          count.textContent = expanded
-            ? ""
-            : SHOW + " of " + trs.length + " days";
-        }
-      }
-      btn.addEventListener("click", function () {
-        expanded = !expanded;
-        apply();
-        // Collapsing pushes the button down the page; keep it under the reader's thumb.
-        if (!expanded) btn.focus({ preventScroll: true });
-      });
-      wrap.hidden = false;
-      apply();
-    })();
-
-    if (tot) {
-      tot.innerHTML =
-        '<div class="fx-stat"><span class="fx-k">Gallons measured</span>' +
-          '<span class="fx-v">' + gallons(d.total_gallons) + "</span></div>" +
-        '<div class="fx-stat"><span class="fx-k">Fuel revenue</span>' +
-          '<span class="fx-v">' + cash(d.total_revenue) + "</span></div>" +
-        '<div class="fx-stat"><span class="fx-k">Days measured</span>' +
-          '<span class="fx-v">' + d.measured_days + "</span></div>";
-    }
-    if (cov) {
-      var span = d.first === d.last ? dateLabel(d.first)
-                                   : dateLabel(d.first) + " \u2013 " + dateLabel(d.last);
-      cov.textContent = "Covers " + span + "." + (rows.some(function (r) { return r.partial; })
-        ? " Today is a part day; its volume is not a full day's." : "");
-    }
-    if (note) {
-      note.textContent = "Totals are over the " + d.measured_days +
-        " days actually read, not an estimate of the full month. The pump feed is collected " +
-        "in batches, so days outside this window have no measurement \u2014 that is not a zero, " +
-        "and no figure here is extrapolated to stand in for them.";
-    }
-  })();
 
 /* ---------------------------------------------------------------- caption height (audit 20261104)
    The Periods caption is a table-caption sized by the intrinsically wide table (699px) instead of
@@ -562,39 +439,15 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
   else start();
 })();
+})();
 
-/* ---------------------------------------------------------------- street view + back control
-   CSP is style-src 'self'/script-src 'self', so this is an external file and the elements carry
-   data-* hooks only — an inline onclick would be silently dropped by the browser. */
+/* ---------------------------------------------------------------- back control
+   Street View was removed site-wide (owner 2026-12-01). The store tile now carries only the
+   outbound Maps deep links, so the fullscreen controller, the on-demand Google Maps loader and
+   their data-* hooks are gone — no third-party script is fetched by this page at all.
+   The back control is unrelated to either and stays. CSP is script-src 'self', so this is an
+   external file with data-* hooks only; an inline onclick would be dropped by the browser. */
 (function () {
-  var tile = document.getElementById('sv-tile');
-
-  function setFull(on) {
-    if (!tile) return;
-    tile.classList.toggle('sv-fs-on', on);
-    document.body.classList.toggle('sv-locked', on);
-    var btn = tile.querySelector('[data-sv-fullscreen]');
-    if (btn) {
-      btn.setAttribute('aria-label', on ? 'Exit full screen street view' : 'Show street view full screen');
-      var t = btn.querySelector('.sv-fs-t');
-      if (t) t.textContent = on ? 'Close' : 'Full screen';
-    }
-  }
-
-  if (tile) {
-    tile.addEventListener('click', function (ev) {
-      var btn = ev.target.closest('[data-sv-fullscreen]');
-      if (btn) { ev.preventDefault(); setFull(!tile.classList.contains('sv-fs-on')); return; }
-      var min = ev.target.closest('[data-sv-minimise]');
-      if (min) { ev.preventDefault(); setFull(false); return; }
-      // clicking the dark placeholder while full screen exits, and so does the backdrop
-      if (tile.classList.contains('sv-fs-on') && ev.target.classList.contains('sv-ph')) setFull(false);
-    });
-    document.addEventListener('keydown', function (ev) {
-      if (ev.key === 'Escape' && tile.classList.contains('sv-fs-on')) { setFull(false); }
-    });
-  }
-
   var back = document.querySelector('[data-back]');
   if (back) {
     back.addEventListener('click', function () {
@@ -609,238 +462,182 @@
   }
 })();
 
-/* ---------------------------------------------------------------- Google Street View panorama
-   Loaded from assets/ (script-src 'self'), never inline, so the CSP needs no unsafe-inline.
-   The Maps API is pulled in on demand and only when the page actually carries coordinates,
-   so a store with no geocode — or a deployment with no key — costs nothing and renders the
-   existing placeholder. */
 (function () {
-  var ph = document.getElementById('sv-ph');
-  if (!ph) return;
-  var lat = ph.getAttribute('data-sv-lat'), lon = ph.getAttribute('data-sv-lon');
-  if (!lat || !lon) return;
-  var panoEl = document.getElementById('sv-pano');
-  if (!panoEl) return;
+  var el = document.getElementById("fx-data");
+  var body = document.getElementById("fx-body");
+  if (!el || !body) return;
+  var d;
+  try { d = JSON.parse(el.textContent); } catch (e) { return; }
+  var rows = (d && d.rows) || [];
+  var tot = document.getElementById("fx-totals");
+  var cov = document.getElementById("fx-cov");
+  var note = document.getElementById("fx-note");
 
-  var key = document.documentElement.getAttribute('data-gmaps-key') || '';
-  if (!key) return;                       /* server had no key: keep placeholder */
-
-  var panorama = null, loading = false;
-
-  function resize() {
-    if (panorama && google.maps.event) google.maps.event.trigger(panorama, 'resize');
+  if (!rows.length) {
+    // No reading at all is a different statement from "the pumps sold nothing".
+    body.innerHTML = '<tr class="fx-empty-row"><td colspan="5" class="fx-empty">' +
+      "No pump readings have been collected for this store.</td></tr>";
+    if (tot) tot.textContent = "No readings";
+    if (note) note.textContent = "";
+    return;
   }
 
-  /* Bearing from the panorama camera position to the store, so the view faces the building
-     rather than true north. Returns null when the two points coincide: the store was
-     geocoded from the pano itself, so there is no independent direction to derive and 0
-     (the API default) is as honest as any answer. */
-  function bearingToStore(panoLatLng) {
-    if (!panoLatLng) return null;
-    var plat = panoLatLng.lat(), plng = panoLatLng.lng();
-    var slat = parseFloat(lat), slng = parseFloat(lon);
-    if (!isFinite(plat) || !isFinite(plng) || !isFinite(slat) || !isFinite(slng)) return null;
-    /* ~0.1 m: below this the bearing is float noise, not a direction. */
-    if (Math.abs(plat - slat) < 1e-6 && Math.abs(plng - slng) < 1e-6) return null;
-    var rad = Math.PI / 180;
-    var dLng = (slng - plng) * rad;
-    var y = Math.sin(dLng) * Math.cos(slat * rad);
-    var x = Math.cos(plat * rad) * Math.sin(slat * rad) -
-            Math.sin(plat * rad) * Math.cos(slat * rad) * Math.cos(dLng);
-    var deg = Math.atan2(y, x) / rad;
-    return (deg + 360) % 360;
+  function gallons(v) {
+    if (v === null || v === undefined) return "\u2014";
+    return Number(v).toLocaleString("en-US", { maximumFractionDigits: 0 }) + " gal";
+  }
+  function cash(v) {
+    if (v === null || v === undefined) return "\u2014";
+    return "$" + Number(v).toLocaleString("en-US",
+      { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+  function ppg(v) {
+    if (v === null || v === undefined) return "\u2014";
+    return "$" + Number(v).toFixed(3);
+  }
+  function hour(v) {
+    if (v === null || v === undefined) return "\u2014";
+    var h = Number(v), suffix = h < 12 ? "am" : "pm", h12 = h % 12;
+    if (h12 === 0) h12 = 12;
+    return h12 + ":00 " + suffix;
+  }
+  // Escapes for text interpolated into innerHTML. Local to this block on purpose: the
+  // forecourt renders independently of the calendar, so it must not depend on a helper
+  // defined inside the calendar's scope — that coupling is exactly what left this table
+  // blank on stores with no daily ledger.
+  function esc(s) {
+    return String(s === null || s === undefined ? "" : s)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
   }
 
-  /* The caption is the only place the page states whether imagery is present, so
-     every state goes through one function. The server renders a neutral value; this
-     replaces it the moment the API tells us something definite. */
-  function setNote(text) {
-    var el = document.querySelector('.sv-tile .sv-n');
-    if (el && el.textContent !== text) el.textContent = text;
+  function dateLabel(iso) {
+    // Build from parts: new Date("2026-11-03") is parsed as UTC midnight and can
+    // display as the previous day west of Greenwich.
+    var p = iso.split("-");
+    var dd = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2]));
+    return dd.toLocaleDateString("en-GB",
+      { weekday: "short", day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
   }
 
-  /* One place decides what an unavailable panorama looks like, so every failure mode is
-     distinguishable from success: the decorative tile returns, the caption says why, and the
-     Links (Open in Maps / Directions) stay — they are still the useful action when Google has
-     no imagery or the API is unreachable. */
-  var sawReady = false, panicTimer = null;
-  function failOpen(why) {
-    ph.classList.remove('sv-has-pano');
-    setNote(why);
-    if (panicTimer) { window.clearTimeout(panicTimer); panicTimer = null; }
+  body.innerHTML = rows.map(function (r) {
+    var zero = r.gallons === 0;
+    // data-month lets the monthly digest filter these rows without re-rendering them.
+    return "<tr data-month=\"" + String(r.date).slice(0, 7) + "\"" +
+      (r.partial ? ' class="fx-partial"' : "") + ">" +
+      '<td class="fx-d">' + esc(dateLabel(r.date)) +
+        (r.partial ? ' <span class="fx-now">part day</span>' : "") + "</td>" +
+      '<td class="num' + (zero ? " fx-zero" : "") + '" data-label="Gallons">' + gallons(r.gallons) + "</td>" +
+      '<td class="num" data-label="Fuel revenue">' + cash(r.revenue) + "</td>" +
+      '<td class="num" data-label="Price / gal">' + ppg(r.ppg) + "</td>" +
+      '<td class="num" data-label="Peak hour">' + hour(r.peak_hour) + "</td>" +
+      "</tr>";
+  }).join("");
+
+  // ---- monthly digest ---------------------------------------------------
+  // The section leads with one row per month, not one row per day: a daily list grows by
+  // a row every day forever (33 rows now, 365 by next December), while a monthly digest
+  // grows by a row every thirty days and stays readable for years. Selecting a month
+  // reveals that month's days underneath — so the detail is always available, but the
+  // default view is bounded by the number of months, not the number of days.
+  var months = (d && d.months) || [];
+  var mbody = document.getElementById("fx-month-body");
+  var dayWrap = document.getElementById("fx-day-wrap");
+  var dayCap = document.getElementById("fx-day-cap");
+
+  function monthLabel(mk) {
+    // "2026-12" -> "December 2026". Built from parts: new Date("2026-12") is UTC and can
+    // render as the previous month west of Greenwich.
+    var p = String(mk).split("-");
+    var dd = new Date(Date.UTC(+p[0], +p[1] - 1, 1));
+    return dd.toLocaleDateString("en-GB",
+      { month: "long", year: "numeric", timeZone: "UTC" });
   }
 
-  /* Google reports its own failures through PanoramaStatus. Anything that is not OK means the
-     tile must not keep claiming a live view. */
-  function statusText(st) {
-    if (st === 'OK') return null;
-    if (st === 'ZERO_RESULTS') return 'No imagery here';
-    if (st === 'OVER_QUERY_LIMIT') return 'Street view unavailable (quota)';
-    if (st === 'REQUEST_DENIED') return 'Street view unavailable (key)';
-    if (st === 'UNKNOWN_ERROR') return 'Street view did not load';
-    return 'Street view unavailable';
-  }
+  if (mbody && months.length) {
+    mbody.innerHTML = months.map(function (m) {
+      return "<tr data-month=\"" + m.month + "\">" +
+        '<td class="fx-m">' +
+          '<button type="button" class="fx-mbtn" data-month-open="' + m.month + '"' +
+            ' aria-expanded="false" aria-controls="fx-day-wrap">' +
+            monthLabel(m.month) +
+            (m.partial ? ' <span class="fx-now">part month</span>' : "") +
+          "</button></td>" +
+        '<td class="num" data-label="Gallons">' + gallons(m.gallons) + "</td>" +
+        '<td class="num" data-label="Fuel revenue">' + cash(m.revenue) + "</td>" +
+        '<td class="num" data-label="Price / gal">' + ppg(m.ppg) + "</td>" +
+        '<td class="num" data-label="Days">' + m.days + "</td>" +
+        "</tr>";
+    }).join("");
 
-  function boot() {
-    var startHeading = 0;
-    panorama = new google.maps.StreetViewPanorama(panoEl, {
-      position: { lat: parseFloat(lat), lng: parseFloat(lon) },
-      pov: { heading: startHeading, pitch: 0 },
-      zoom: 1,
-      addressControl: false,
-      fullscreenControl: false,
-      motionTracking: false,
-      showRoadLabels: true,
-      imageDateControl: false,
-      panControl: true,
-      zoomControl: true,
-      linksControl: true
-    });
-    /* Aim at the store once the pano's own camera position is known. Done with a separate
-       getPanorama call because StreetViewPanorama does not expose the camera location of
-       the pano it settled on. Failure here is non-fatal: the view stays at heading 0. */
-    if (google.maps.StreetViewService) {
-      new google.maps.StreetViewService().getPanorama(
-        { location: { lat: parseFloat(lat), lng: parseFloat(lon) }, radius: 50 }, 
-        function (data, status) {
-          if (status !== 'OK' || !data || !data.location || !data.location.latLng) return;
-          var h = bearingToStore(data.location.latLng);
-          if (h === null) return;
-          try { panorama.setPov({ heading: h, pitch: 0 }); } catch (e) {}
-        });
-    }
-
-    /* Do NOT claim success before the API has said anything. This used to add sv-has-pano and
-       write "Live panorama" here, unconditionally, at construction time — so a script that
-       never loaded, a blocked key, an exhausted quota and a referrer-denied key all produced
-       the exact same tile as a working panorama: a hatch frame, a pin and a confident
-       "Live panorama" caption. Only the panorama's own status can promote the tile (audit M6). */
-    setNote('Loading street view…');
-
-    panicTimer = window.setTimeout(function () {
-      if (!sawReady) failOpen('Street view did not load');
-    }, 12000);
-
-    /* Google's panorama control stack is anchored to the pano's bottom-right and is taller
-       than the 132px strip, so its top controls (motion tracking, rotate, reset) sit ABOVE
-       the visible pano. Clipping the pano (CSS) stops them being clickable, but they stay in
-       the tab order: a keyboard user then lands on a control they cannot see (audit H3,
-       measured at 1280 — focus stops at y=203..265 while the pano starts at y=306).
-       Remove exactly those controls from the tab order, and restore them the moment the tile
-       is full screen, where the whole stack is visible. Re-run on resize and on the
-       fullscreen event because the stack is rebuilt by Google, not by us. */
-    function gatePanoControls() {
-      var full = ph.closest('.sv-tile') && ph.closest('.sv-tile').classList.contains('sv-fs-on');
-      var box = ph.getBoundingClientRect();
-      var nodes = panoEl.querySelectorAll('button, [role="button"], a[href]');
-      for (var i = 0; i < nodes.length; i++) {
-        var n = nodes[i];
-        var b = n.getBoundingClientRect();
-        var clipped = !full && b.height > 0 && (b.top < box.top - 1 || b.bottom > box.bottom + 1);
-        if (clipped) {
-          if (!n.hasAttribute('data-sv-tab')) n.setAttribute('data-sv-tab', n.getAttribute('tabindex') || '');
-          n.setAttribute('tabindex', '-1');
-        } else if (n.hasAttribute('data-sv-tab')) {
-          var prev = n.getAttribute('data-sv-tab');
-          if (prev) n.setAttribute('tabindex', prev); else n.removeAttribute('tabindex');
-          n.removeAttribute('data-sv-tab');
+    // Days render once, newest-first; selecting a month filters them.
+    function showDays(mk, opener) {
+      var sel = mk;
+      var all = Array.prototype.slice.call(body.querySelectorAll("tr"));
+      var n = 0;
+      all.forEach(function (tr) {
+        var keep = !sel || tr.getAttribute("data-month") === sel;
+        // `hidden` alone is not enough: the responsive [data-adaptive] rules set
+        // `display: grid` on these rows, which outranks the hidden attribute, so every
+        // month looked fully visible. Toggle the property the rule actually sets.
+        tr.hidden = !keep;
+        if (keep) {
+          tr.style.removeProperty("display");
+          n++;
+        } else {
+          tr.style.setProperty("display", "none", "important");
         }
+      });
+      if (dayWrap) dayWrap.hidden = false;
+      if (dayCap) {
+        dayCap.textContent = sel
+          ? "Fuel by measured day \u2014 " + monthLabel(sel) + " (" + n + " day" + (n === 1 ? "" : "s") + ")"
+          : "Fuel by measured day, most recent first";
+      }
+      Array.prototype.forEach.call(mbody.querySelectorAll("[data-month-open]"), function (b) {
+        b.setAttribute("aria-expanded", b.getAttribute("data-month-open") === sel ? "true" : "false");
+      });
+      // Bring the revealed days into view under the row the reader just pressed.
+      if (sel && dayWrap) {
+        try { dayWrap.scrollIntoView({ block: "nearest" }); } catch (e) {}
       }
     }
-    gatePanoControls();
-    if (window.ResizeObserver) new ResizeObserver(gatePanoControls).observe(panoEl);
-    /* Google REPLACES its control nodes after the panorama finishes initialising, so a
-       one-shot call at addListener time runs before the stack exists and gates nothing
-       (measured: every control still had tabindex=null). Watch the pano subtree so each
-       rebuild is re-gated, and run again on the full-screen event. */
-    if (window.MutationObserver) {
-      new MutationObserver(gatePanoControls)
-        .observe(panoEl, { childList: true, subtree: true });
-    }
-    window.addEventListener('sv-fullscreen-change', function () { setTimeout(gatePanoControls, 80); });
-    setTimeout(gatePanoControls, 400);
-    setTimeout(gatePanoControls, 1500);
 
-    panorama.addListener('status_changed', function () {
-      /* Every status Google reports goes through statusText(). Previously only ZERO_RESULTS
-         was handled, so a blocked script, an exhausted quota and a referrer-denied key all
-         failed silently and left "Live panorama" above an empty box (audit M6). */
-      var st = panorama.getStatus();
-      if (st === 'OK') {
-        sawReady = true;
-        if (panicTimer) { window.clearTimeout(panicTimer); panicTimer = null; }
-        ph.classList.add('sv-has-pano');
-        setNote('Live panorama');
+    mbody.addEventListener("click", function (ev) {
+      var btn = ev.target.closest("[data-month-open]");
+      if (!btn) return;
+      ev.preventDefault();
+      var mk = btn.getAttribute("data-month-open");
+      var already = btn.getAttribute("aria-expanded") === "true";
+      if (already) {                      // same month again: collapse the detail away
+        showDays(null, btn);
+        if (dayWrap) dayWrap.hidden = true;
+        btn.setAttribute("aria-expanded", "false");
         return;
       }
-      failOpen(statusText(st) || 'Street view unavailable');
+      showDays(mk, btn);
     });
-    /* The first status may already be settled before the listener attaches. */
-    if (typeof panorama.getStatus === 'function') {
-      var initial = panorama.getStatus();
-      if (initial && initial !== 'OK') failOpen(statusText(initial) || 'Street view unavailable');
-    }
-    /* The tile changes size when it enters full screen; the pano is a separate canvas and does
-       not inherit that automatically. */
-    if (window.ResizeObserver) new ResizeObserver(resize).observe(ph);
-    window.addEventListener('sv-fullscreen-change', function () { setTimeout(resize, 60); });
   }
 
-  function load() {
-    if (panorama || loading) return;
-    loading = true;
-    var s = document.createElement('script');
-    s.src = 'https://maps.googleapis.com/maps/api/js?key=' + encodeURIComponent(key) +
-            '&v=weekly&loading=async&callback=__atlasSvBoot';
-    s.async = true;
-    /* A blocked request (CSP, tracker blocker, corporate proxy, offline) fires here and used
-       to leave loading=false with no visible change at all: the tile kept its confident
-       caption over a decorative hatch frame (audit M6). Say what happened instead; the
-       Open in Maps / Directions links in the caption remain the working action. */
-    s.onerror = function () {
-      loading = false;
-      setNote('Street view did not load');
-      ph.classList.remove('sv-has-pano');
-    };
-    window.__atlasSvBoot = function () { loading = false; boot(); };
-    document.head.appendChild(s);
+  if (tot) {
+    tot.innerHTML =
+      '<div class="fx-stat"><span class="fx-k">Gallons measured</span>' +
+        '<span class="fx-v">' + gallons(d.total_gallons) + "</span></div>" +
+      '<div class="fx-stat"><span class="fx-k">Fuel revenue</span>' +
+        '<span class="fx-v">' + cash(d.total_revenue) + "</span></div>" +
+      '<div class="fx-stat"><span class="fx-k">Days measured</span>' +
+        '<span class="fx-v">' + d.measured_days + "</span></div>";
   }
-
-  /* Loaded on demand (owner decision 2026-11-28, audit C1). The Maps JS + Street View stack
-     is ~428 KB in ten requests, and the tile sits ABOVE the fold on 119 of 120 stores
-     measured, so a visibility gate would fire immediately and save nothing. Instead the
-     stack is fetched when the visitor actually engages with the panorama — pressing
-     "Full screen" or clicking the tile — so a passive reader pays 0 bytes. Everything
-     below the trigger is the unchanged, guarded load() path: a blocked or failed request
-     still leaves the placeholder intact and says so. */
-  var armed = false;
-  function requestLoad() {
-    if (armed || panorama || loading) return;
-    armed = true;
-    load();
+  if (cov) {
+    var span = d.first === d.last ? dateLabel(d.first)
+                                 : dateLabel(d.first) + " \u2013 " + dateLabel(d.last);
+    cov.textContent = "Covers " + span + "." + (rows.some(function (r) { return r.partial; })
+      ? " Today is a part day; its volume is not a full day's." : "");
   }
-  /* Trigger: the tile's own click handler lives in a different IIFE and cannot be reached
-     from here, so bind on this scope's elements instead. `ph` is the placeholder that
-     receives the click, and it is also where "Full screen" bubbles to. */
-  function fireOn(ev) {
-    if (!ev || !ev.target) return;
-    if (ev.target.closest && (ev.target.closest('[data-sv-fullscreen]') || ev.target.closest('.sv-ph') || ev.target.closest('#sv-ph'))) {
-      requestLoad();
-    }
+  if (note) {
+    note.textContent = "Totals are over the " + d.measured_days +
+      " days actually read, not an estimate of the full period. The pump feed is collected " +
+      "in batches, so days outside this window have no measurement \u2014 that is not a zero, " +
+      "and no figure here is extrapolated to stand in for them.";
   }
-  if (ph) {
-    ph.addEventListener('click', fireOn);
-    /* focusin only — NOT pointerenter. Hover is not intent: the tile sits above the fold on
-       119/120 stores, so merely moving the cursor toward the masthead crosses it and would
-       load the full ~428 KB Maps stack for a reader who never asked for a panorama. Click
-       and keyboard focus are deliberate; hover is not. Measured 2026-11-28: a plain
-       mouse-move across the tile fired all 13 requests. */
-    ph.addEventListener('focusin', requestLoad);
-  }
-  /* The Full screen button sits beside the placeholder, not inside it, so bind it directly.
-     Keyboard parity comes free: it is a real <button>, so Enter/Space fire click. */
-  var fsBtn = document.querySelector('[data-sv-fullscreen]');
-  if (fsBtn) fsBtn.addEventListener('click', requestLoad);
-
-})();
 })();
