@@ -7,23 +7,10 @@
   <div class="store-id">
     <p class="store-address">{{address_line}}</p>
     <p class="store-contact mono">{{contact_line}}</p>
-    <p class="lede">{{biz}} · {{city}}{{identity}}. Anchor: {{anchor}}.</p>
+    <p class="lede">{{LEDE_TEXT}}</p>
   </div>
-  <figure class="sv-tile" id="sv-tile" role="region" aria-label="Street view of {{name}}, {{city}}">
-    <div class="sv-bar">
-      <button type="button" class="sv-min" data-sv-minimise="1" aria-label="Close full screen street view">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
-        <span>Back</span>
-      </button>
-    </div>
-    <div class="sv-ph" id="sv-ph" aria-hidden="true"{{SV_MAP_ATTRS}}><span class="sv-pin"></span><div class="sv-pano" id="sv-pano"></div></div>
-    <button type="button" class="sv-fs" data-sv-fullscreen="1" aria-label="Show street view full screen">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
-      <span class="sv-fs-t">Full screen</span>
-    </button>
+  <figure class="sv-tile" id="map-links-tile" role="region" aria-label="{{name}}, {{city}} — map links">
     <figcaption class="sv-cap">
-      <span class="sv-k">Street view</span>
-      <span class="sv-n">{{sv_note}}</span>
       <span class="sv-links">
         <a href="{{maps_href}}" target="_blank" rel="noopener noreferrer">Open in Maps<span aria-hidden="true"> &#8599;</span></a>
         <a href="{{dir_href}}" target="_blank" rel="noopener noreferrer">Directions</a>
@@ -36,9 +23,11 @@
 
 <h2 id="calendar">Sales calendar</h2>
 <p class="lede">One cell per day. The figure is <strong>gross excluding lottery and
-scratch-off</strong>. Select a day for its full breakdown. Pump volumes are not shown here
-&mdash; they are measured separately and listed in the <a href="#forecourt">forecourt
-section</a> below, because the pump feed does not cover every day the till does.</p>
+scratch-off</strong>, with the pump volume below it on days the forecourt feed actually
+answered for. Select a day for its full breakdown. The pump feed does not cover every day the
+till does, so a day with a till figure and no gallon figure was not measured at the pumps
+&mdash; the complete list of measured days is in the <a href="#forecourt">forecourt
+section</a> below.</p>
 
 <div class="cal-shell">
   <div class="cal-head">
@@ -46,8 +35,15 @@ section</a> below, because the pump feed does not cover every day the till does.
     <div class="cal-title" id="cal-title">&mdash;</div>
     <button type="button" class="cal-nav" id="cal-next" aria-label="Next month">&#8594;</button>
   </div>
-  <div class="cal-dow" aria-hidden="true"><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span></div>
-  <div class="cal-grid" id="cal-grid"></div>
+  <div class="cal-month" id="cal-month" aria-live="polite">
+    <div class="cal-stat"><span class="cal-k">Sales, ex-lottery</span><span class="cal-v" id="cm-sales">&mdash;</span><span class="cal-s" id="cm-sales-sub"></span></div>
+    <div class="cal-stat"><span class="cal-k">Fuel revenue</span><span class="cal-v" id="cm-fuel">&mdash;</span><span class="cal-s" id="cm-fuel-sub"></span></div>
+    <div class="cal-stat"><span class="cal-k">Fuel volume</span><span class="cal-v" id="cm-gal">&mdash;</span><span class="cal-s" id="cm-gal-sub"></span></div>
+  </div>
+  <div class="cal-scroll">
+    <div class="cal-dow" aria-hidden="true"><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span></div>
+    <div class="cal-grid" id="cal-grid"></div>
+  </div>
   <p class="cal-legend note">Lottery and scratch-off takings are excluded from the daily figure and
   itemised in the day breakdown. A dash means no data was extracted for that day &mdash; it is not a
   zero. A part day (today) is marked as such rather than shown as a full day's volume.</p>
@@ -68,8 +64,23 @@ feed answered with a real zero are listed as <strong>0 gal</strong>.</p>
     <p class="fx-cov" id="fx-cov"></p>
   </div>
   <div class="tw">
-    <table class="fx-table">
-      <caption>Fuel by measured day, most recent first</caption>
+    <table class="fx-table fx-table-months" data-adaptive id="fx-month-table">
+      <caption>Fuel by month, most recent first</caption>
+      <thead>
+        <tr>
+          <th scope="col">Month</th>
+          <th scope="col" class="num">Gallons</th>
+          <th scope="col" class="num">Fuel revenue</th>
+          <th scope="col" class="num">Price / gal</th>
+          <th scope="col" class="num">Days</th>
+        </tr>
+      </thead>
+      <tbody id="fx-month-body"></tbody>
+    </table>
+  </div>
+  <div class="tw" id="fx-day-wrap" hidden>
+    <table class="fx-table" data-adaptive>
+      <caption id="fx-day-cap">Fuel by measured day</caption>
       <thead>
         <tr>
           <th scope="col">Date</th>
@@ -83,6 +94,7 @@ feed answered with a real zero are listed as <strong>0 gal</strong>.</p>
     </table>
   </div>
   <p class="fx-note note" id="fx-note"></p>
+  {{CAL_MORE}}
   <noscript><p class="note">The forecourt table needs JavaScript. The measured daily figures are
   also available from the day breakdown in the calendar above.</p></noscript>
 </div>
@@ -98,29 +110,36 @@ feed answered with a real zero are listed as <strong>0 gal</strong>.</p>
 </div>
 
 <script type="application/json" id="cal-data">{{calendar_json}}</script>
+<script type="application/json" id="cal-month-data">{{month_json}}</script>
 <script type="application/json" id="cal-key">{{store_key}}</script>
 <script type="application/json" id="fx-data">{{fuel_json}}</script>
 
 <h2>Periods</h2>
 <div class="tw">
-<table>
-  <caption>Sales by reported period</caption>
+<table data-adaptive>
+  <caption>Sales by reported period<span class="cap-note">Figures below are Modisoft's own reported period totals, not Atlas's daily ledger. They usually agree closely — but not always: across {{STORE_COUNT}} counters the usual gap is under 1%, while counters that sell mostly lottery can differ by far more, because lottery is booked in slightly different places on each side. Compare periods with periods, not with the calendar.</span></caption>
   <thead><tr><th scope="col">Period</th><th scope="col" class="num">Sales</th><th scope="col" class="num">Lottery</th><th scope="col" class="num">Net of lottery</th><th scope="col" class="num">Gross profit</th><th scope="col" class="num">GP %</th><th scope="col" class="num">Units</th><th scope="col">Window</th></tr></thead>
   <tbody>{{period_rows}}</tbody>
 </table>
 </div>
 
+{{YEARS_SECTION}}
 <h2>Department mix — year to date</h2>
+<div id="dept-filter" class="dept-filter"></div>
 <div class="tw">
-<table>
+<table id="dept-table" data-adaptive>
   <caption>Department sales and share, year to date</caption>
   <thead><tr><th scope="col">Department</th><th scope="col" class="num">Sales</th><th scope="col" class="num">Share</th></tr></thead>
   <tbody>{{dept_rows}}</tbody>
 </table>
 </div>
 
-<p class="note">Department lines are the operator's own naming, kept verbatim — {{DEPT_LINES_ANCHORED}} distinct lines exist across the {{DEPT_LINES_STORES}} counters this table aggregates (those carrying the {{DEPT_LINES_ANCHOR}} anchor). The ten largest are shown, then the remainder and the period total, so the listed lines can never be mistaken for the whole counter.</p>
+<p class="note">Department lines are the operator's own naming, kept verbatim — {{DEPT_LINES_ANCHORED}} distinct lines exist across the {{DEPT_LINES_STORES}} counters this table aggregates (those carrying the {{DEPT_LINES_ANCHOR}} anchor). The {{DEPT_LINES_SHOWN}} largest are shown, then the remainder and the period total, so the listed lines can never be mistaken for the whole counter.</p>
 
+
+<script type="application/json" id="dept-data">{{dept_json}}</script>
 
 <link rel="stylesheet" href="/assets/store-calendar.css?v={{cal_v}}">
 <script src="/assets/store-calendar.js?v={{cal_v}}" defer></script>
+<script src="/assets/minisearch.js?v={{ms_v}}" defer></script>
+<script src="/assets/store-dept-filter.js?v={{cal_v}}" defer></script>

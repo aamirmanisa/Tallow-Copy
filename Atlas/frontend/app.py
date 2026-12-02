@@ -3132,9 +3132,9 @@ def _store_page(self, key: str):
     _lede_bits = [x for x in _lede_bits if x]
     lede_text = (" · ".join(_lede_bits) + identity + ". Anchor: "
                  + esc(nice_date(rec.get("anchor_date"))) + ".")
-    # Street View: the panorama is only offered when (a) the server holds a Maps API key and
-    # (b) this store has coordinates. Otherwise the tile keeps its placeholder and its
-    # "Open in Maps" link-out, which needs no key and bills nothing.
+    # Street View was removed site-wide (owner 2026-12-01). The store tile now shows only the
+    # outbound Maps deep links, which need no key and bill nothing, so the server no longer
+    # asks for one and the panorama is never offered.
     # Fuel section data. Only days the pump feed actually answered for are included; the
     # collector writes nothing for a day it never read, so the distinction is structural
     # rather than a flag that has to be kept in sync.
@@ -3153,33 +3153,46 @@ def _store_page(self, key: str):
             "partial": bool(_d == time.strftime("%Y-%m-%d")),
         })
     _meas = [r for r in fuel_rows if r["gallons"] is not None]
+    # ── monthly digest ─────────────────────────────────────────────────────
+    # The daily list grows by one row every day forever; a monthly digest grows by one row
+    # every THIRTY days and is what the section leads with. Derived from fuel_rows itself
+    # (not re-read from the JSON) so a month's figures can never disagree with the days
+    # beneath it. `days` counts MEASURED days only — days the feed never answered for are
+    # absent, and calling that "31 days" would claim a month of readings nobody took.
+    _months = []
+    _by_month = {}
+    for _r in _meas:
+        _mk = _r["date"][:7]
+        _m = _by_month.get(_mk)
+        if _m is None:
+            _m = _by_month[_mk] = {"month": _mk, "gallons": 0.0, "revenue": 0.0,
+                                   "days": 0, "first": _r["date"], "last": _r["date"]}
+            _months.append(_m)
+        _m["gallons"] += _r["gallons"] or 0.0
+        if _r["revenue"] is not None:
+            _m["revenue"] += _r["revenue"]
+        _m["days"] += 1
+        # rows are newest-first, so the first row seen is the newest day of the month
+        if _r["date"] < _m["first"]:
+            _m["first"] = _r["date"]
+        if _r["date"] > _m["last"]:
+            _m["last"] = _r["date"]
+    for _m in _months:
+        _g, _rv = _m["gallons"], _m["revenue"]
+        _m["gallons"] = round(_g, 1)
+        _m["revenue"] = round(_rv, 2)
+        _m["ppg"] = round(_rv / _g, 3) if (_g and _rv) else None
+        _m["partial"] = (_m["month"] == time.strftime("%Y-%m"))
+    _months.sort(key=lambda m: m["month"], reverse=True)
     fuel_payload = {
         "rows": fuel_rows,
+        "months": _months,
         "total_gallons": round(sum(r["gallons"] for r in _meas if r["gallons"] is not None), 1),
         "total_revenue": round(sum(r["revenue"] for r in _meas if r["revenue"] is not None), 2),
         "measured_days": len(_meas),
         "first": _meas[-1]["date"] if _meas else None,
         "last": _meas[0]["date"] if _meas else None,
     }
-    _gkey = (os.environ.get("GMAPS_KEY") or "").strip()
-    _has_coords = rec.get("lat") is not None and rec.get("lon") is not None
-    sv_ready = bool(_gkey) and _has_coords
-    # Only the ready branch ever bound this, but it is passed to fill() unconditionally,
-    # so every store page without coords or a Maps key died with UnboundLocalError and
-    # fell through to the 404 handler. The empty string is the "no toggle" state the
-    # template already expects.
-    sv_map_attrs = ""
-    if sv_ready:
-        sv_map_attrs = (' data-sv-lat="%s" data-sv-lon="%s"' % (esc(rec.get("lat")), esc(rec.get("lon"))))
-        # Neutral until the Maps API answers. "Live panorama" was a claim made at
-        # render time, before anything had been asked, and it stayed on screen for
-        # stores Google has no imagery for. store-calendar.js sets the true state
-        # from the API's own status.
-        sv_note_text = "Street view"
-    elif not _has_coords:
-        sv_note_text = "No address on record"
-    else:
-        sv_note_text = "Imagery pending \u2014 opening in Google Maps"
     # ── calendar-year history ──────────────────────────────────────────────
     # Complete years (2024, 2025) and the current part-year, straight from
     # daily_ledger.db via build-dashboard. The current year is labelled with the date it
@@ -3304,8 +3317,6 @@ def _store_page(self, key: str):
                 fuel_json=json.dumps(fuel_payload).replace("</", "<\\/"),
                 maps_href=esc(_maps.maps_href(_street, _city, _zip)),
                 dir_href=esc(_maps.directions_href(_street, _city, _zip)),
-                sv_note=esc(sv_note_text),
-                SV_MAP_ATTRS=sv_map_attrs,
                 dept_rows=drows + rest_row, search_action=f"{PREFIX}/search",
                 # The filter payload is exactly the rows above, in the same order. `keywords`
                 # carries the canonical family so a reader can type "tobacco" and reach a
@@ -3319,13 +3330,10 @@ def _store_page(self, key: str):
                 # saves the first round trip; it is inserted here, after _cal is known,
                 # because the opening month is chosen from the days that carry money.
                 month_json=json.dumps(_month_head).replace("</", "<\\/"),
-                # The button only ever hides/shows rows the script has already measured,
-                # so it ships hidden: a store whose month fits the cap must not offer a
-                # control that expands nothing. store-calendar.js unhides it.
-                CAL_MORE=('<div class="cal-more-wrap" id="cal-more-wrap" hidden>'
-                          '<button type="button" class="cal-more" id="cal-more" '
-                          'aria-expanded="false" aria-controls="fx-body">More'
-                          '<span class="cal-more-count" id="cal-more-count"></span></button></div>'),
+                # The daily list is now reached by selecting a month in the digest, so the
+                # old standalone "More" toggle for it is gone. Empty keeps the template slot
+                # valid without shipping a control that expands nothing.
+                CAL_MORE="",
                 YEARS_SECTION=YEARS_SECTION,
                 store_key=json.dumps({"cc": _parts[0], "sid": _parts[-1]}),
                 cal_v=calendar_asset_v(),
@@ -4036,16 +4044,16 @@ class Handler(BaseHTTPRequestHandler):
                          # inherit script-src 'self', which blocks it, so the map renders an
                          # empty canvas and logs only "Worker failed to load". Workers only -
                          # script-src, connect-src and every other directive are unchanged.
-                         # Google Maps JS API (2026-11-04): the store tile now renders a real
-                         # Street View panorama. Permitted hosts are the narrowest set the API
-                         # needs: its loader + script bundles, its raster tiles/sprites, and its
-                         # XHR endpoints. No wildcard, no unsafe-inline, no unsafe-eval.
+                         # Google Maps JS API hosts were removed 2026-12-01 with Street View.
+                         # Nothing on the site loads them now: the basemap is self-hosted
+                         # PMTiles and every map affordance is a plain outbound deep link
+                         # (an <a href> is not governed by these directives). Workers only -
+                         # script-src, connect-src and every other directive are unchanged.
                          "default-src 'none'; "
-                         "script-src 'self' https://maps.googleapis.com https://maps.gstatic.com; "
+                         "script-src 'self'; "
                          "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; "
-                         "img-src 'self' data: https://maps.googleapis.com https://maps.gstatic.com "
-                         "https://*.googleapis.com https://*.ggpht.com; "
-                         "connect-src 'self' https://maps.googleapis.com https://*.googleapis.com; "
+                         "img-src 'self' data:; "
+                         "connect-src 'self'; "
                          "worker-src 'self' blob:; "
                          # manifest-src: WebKit refuses the manifest under default-src
                          # 'none' and logs a CSP error on every page; Chromium and
