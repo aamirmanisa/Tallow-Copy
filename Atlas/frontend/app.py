@@ -3182,7 +3182,15 @@ def _store_page(self, key: str):
         _m["gallons"] = round(_g, 1)
         _m["revenue"] = round(_rv, 2)
         _m["ppg"] = round(_rv / _g, 3) if (_g and _rv) else None
-        _m["partial"] = (_m["month"] == time.strftime("%Y-%m"))
+        # A month is PARTIAL when its readings stop before the month does — i.e. the
+        # feed has not answered for the rest of it. Previously this compared the month
+        # with the current calendar month, which labelled a closed month "part" if it
+        # happened to be this month, and left a month with one measured day unlabelled.
+        # Compare the last day actually read against the month's final day instead.
+        _y, _mo = int(_m["month"][:4]), int(_m["month"][5:7])
+        _m_end = dt.date(_y + (_mo == 12), (_mo % 12) + 1, 1) - dt.timedelta(days=1)
+        _m["partial"] = _m["last"][:10] < _m_end.isoformat()
+        _m["month_end"] = _m_end.isoformat()
     _months.sort(key=lambda m: m["month"], reverse=True)
     fuel_payload = {
         "rows": fuel_rows,
