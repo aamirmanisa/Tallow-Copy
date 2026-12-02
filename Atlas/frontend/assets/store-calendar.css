@@ -58,6 +58,47 @@
 .cal-d,.cal-v,.cal-g{max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
 
 .cal-legend{margin:12px 0 0}
+
+/* ---- Month head: the figures for the month the grid is showing -------------
+   Sits between the month title and the weekday row, so it reads as a headline for the
+   cells below it and changes with them. Same treatment as the forecourt's .fx-stat
+   (mono kicker over a display figure) rather than a new component: no new colour, type
+   size or radius. Wraps to one column per stat on a phone; the sub-line carries the
+   coverage ("24 of 31 days"), which is why a month total is never mistaken for a full
+   month's takings. */
+.cal-month{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:var(--gap);
+           padding:12px 0 14px; margin-bottom:6px; border-bottom:1px solid var(--line-2)}
+.cal-stat{display:flex; flex-direction:column; gap:2px; min-width:0}
+.cal-k{font:400 9.5px/1 var(--font-mono); letter-spacing:.14em; text-transform:uppercase;
+       color:var(--muted)}
+.cal-v{font:600 22px/1.1 var(--font-display); letter-spacing:-.02em; color:var(--ink);
+       overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.cal-s{font:500 11px/1.45 var(--font-ui); color:var(--ink-soft);
+       overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+/* An unreadable month is stated, not zeroed: the figure slot keeps its size so the row
+   does not jump when the fetch fails, and the value reads as "unavailable". */
+.cal-stat-off .cal-v{color:var(--muted); font-size:15px; letter-spacing:0}
+@media (max-width:640px){
+  .cal-month{grid-template-columns:1fr; gap:10px}
+  .cal-v{font-size:18px}
+}
+
+/* "More" control for the forecourt table. 21 measured days is ~684px of rows — the
+   tallest list-like block on the store page, and the only one worth collapsing. A
+   month grid is 7x6 cells and cannot usefully be truncated, so this control lives
+   with the forecourt table, not the calendar. Reuses existing tokens; no new colour,
+   type size or radius. */
+.cal-more-wrap{margin:12px 0 0; display:flex; justify-content:center}
+.cal-more{
+  display:inline-flex; align-items:center; gap:8px; min-height:45px; padding:0 18px;
+  border:1px solid var(--line); border-radius:999px; background:var(--paper);
+  color:var(--ink); cursor:pointer; font:600 13px/1 var(--font-ui);
+  transition:background .18s var(--ease), border-color .18s var(--ease);
+}
+.cal-more:hover{background:var(--paper-2); border-color:var(--ink)}
+.cal-more:focus-visible{outline:2px solid var(--clay); outline-offset:2px}
+.cal-more-count{font:400 9.5px/1 var(--font-mono); letter-spacing:.16em;
+  text-transform:uppercase; color:var(--muted)}
 .cal-empty{padding:18px 4px}
 /* Staleness notice: old figures are published, so the reader must be told. */
 .cal-stale{margin:0 0 10px; padding:8px 10px; border-radius:8px; background:rgba(217,164,65,.14); border:1px solid rgba(217,164,65,.45); color:var(--ink-soft); font-size:12px; line-height:1.45}
@@ -155,7 +196,23 @@
   .cal-grid,.cal-dow{gap:3px}
   .cal-cell{min-height:52px; padding:5px 3px}
   .cal-v{font-size:10px}
-  .cal-g{display:none}
+  /* Fuel stays visible at the narrowest widths. It used to be display:none here, which
+     made a measured figure present in the DOM but invisible to the reader. A 320px phone
+     leaves ~40px per cell, so the gallon number is drawn at 8px with no letter-spacing
+     and the unit rides on the cell's aria-label/title instead of 3 extra glyphs. */
+  .cal-g{display:block; font-size:8px; letter-spacing:0; line-height:1.1}
+  /* Below 360px the 7-column month no longer fits the shell: "$2,490" at 10px needs 34px
+     of text and the shell gives a cell 29px, so 20 of 21 day figures wrapped onto two
+     lines ("$2,81" / "8"). Neither smaller type nor less padding closed a 5px deficit
+     without shrinking legible type (measured: 9px+2px padding still left 4 of 21 wrapped).
+     So the month keeps a readable cell width and the GRID scrolls inside its own box.
+     46px is the measured minimum with zero wrapped dollars and zero clipped gallons;
+     48px leaves headroom.
+     The scroll lives on the grid's wrapper, never on the page: if documentElement
+     overflows, the entire store page pans sideways and the header goes with it. */
+  .cal-scroll{overflow-x:auto; overscroll-behavior-x:contain;
+    -webkit-overflow-scrolling:touch; scrollbar-width:thin}
+  #cal-grid,.cal-dow{grid-template-columns:repeat(7,minmax(48px,1fr))}
   .dm-stats{grid-template-columns:1fr}
   .dm-panel{padding:10px}
   .dm-panel h3{font-size:19px; padding-right:48px}
@@ -349,11 +406,16 @@ main table .note::before{content: 2014 ; color:inherit}
 }
 .sv-tile{position:relative}
 .sv-fs{
-  position:absolute; top:8px; right:8px; z-index:2;
+  /* Positioned at the BOTTOM of the panorama, not the top. Google's control cluster is
+     anchored to the pano's bottom-right and overflows upward out of a 132px strip: measured
+     at 1280, the pano is y=306..438 while Google's controls occupy y=203..373. At top:8px
+     this button (y=314..358) sat directly over Zoom-in (y=333..373) — elementFromPoint at
+     the zoom centre returned BUTTON.sv-fs, so the zoom click was refused (audit H4), and
+     Google's own motion/rotate/reset controls hung outside the pano (audit H3).
+     The bottom-left corner is the one region in that stack no Google control occupies.
+     44px tap target kept: this pill sits over a live panorama on a phone. */
+  position:absolute; bottom:8px; left:8px; z-index:2;
   display:inline-flex; align-items:center; gap:6px;
-  /* 44px tap target: this pill sits over a live panorama on a phone. It was
-     32px, the only control on the site below the standard. The svg below grows
-     to 16 to match the type. */
   min-height:44px; padding:0 16px;
   font:600 12px/1 var(--font-ui,"Bricolage Grotesque",system-ui,sans-serif);
   color:var(--on-night,#F6F0E6); background:rgba(23,19,16,0.62);
@@ -374,7 +436,7 @@ main table .note::before{content: 2014 ; color:inherit}
 .sv-tile.sv-fs-on .sv-ph{flex:1 1 auto; height:auto}
 .sv-tile.sv-fs-on .sv-cap{background:var(--card,#FBF7F1); padding:16px 18px}
 .sv-tile.sv-fs-on .sv-pin{width:26px; height:26px}
-.sv-tile.sv-fs-on .sv-fs{top:14px; right:14px; min-height:40px; padding:10px 14px; font-size:12px}
+.sv-tile.sv-fs-on .sv-fs{bottom:14px; left:14px; min-height:40px; padding:10px 14px; font-size:12px}
 body.sv-locked{overflow:hidden}
 
 /* Back control above the counter record heading. */
@@ -429,6 +491,15 @@ body.sv-locked .grain{display:none}
    laid over it. .sv-has-pano is only added once the API reports a usable panorama, so a
    ZERO_RESULTS store keeps the decorative tile rather than an empty dark rectangle. */
 .sv-pano{position:absolute; inset:0; z-index:1; opacity:0; transition:opacity .25s ease; pointer-events:none}
+/* Google builds its panorama control stack anchored to the pano's bottom-right corner. In a
+   132px strip that stack is taller than the strip, so its top controls (motion tracking,
+   rotate, reset) painted ABOVE the pano's top edge — visible nowhere, focusable and clickable
+   anyway (audit H3: 40x40 and 14x48 boxes computed at -54/-4px above the pano). Clipping the
+   pano to its own box means every control Google draws is inside the region the reader can
+   see, so nothing is invisible-but-clickable. The full-screen state resets this to visible
+   because there the strip is the whole viewport. */
+.sv-has-pano .sv-pano{overflow:hidden}
+.sv-tile.sv-fs-on .sv-pano{overflow:visible}
 .sv-has-pano .sv-pano{opacity:1; pointer-events:auto}
 .sv-tile.sv-fs-on .sv-pano{position:absolute; inset:0}
 
@@ -459,10 +530,126 @@ body.sv-locked .grain{display:none}
 .fx-table .fx-d{font-family:var(--font-mono); letter-spacing:.04em}
 .fx-table .fx-now{font-style:italic; color:var(--muted)}
 .fx-table .fx-zero{color:var(--muted)}
+/* Month rows and the "Show all" control are buttons carrying table rows, so they
+   take the row's own type rather than the browser's button chrome. No new colours
+   or sizes: everything here is inherited from the row it sits in. */
+.fx-table .fx-mbtn,.fx-table .fx-more{
+  appearance:none; -webkit-appearance:none; background:none; border:0; margin:0; padding:0;
+  font:inherit; color:inherit; text-align:inherit; cursor:pointer; width:100%;
+}
+.fx-table .fx-mbtn:focus-visible,.fx-table .fx-more:focus-visible{
+  outline:2px solid var(--ink); outline-offset:2px;
+}
+.fx-table .fx-more{font:600 11px/1 var(--font-ui); color:var(--ink-soft); padding:2px 0}
+.fx-table tfoot td{border-bottom:0; padding:9px 10px}
 .fx-note{margin:12px 0 0}
 .fx-empty{padding:16px 0; color:var(--muted)}
 @media (max-width:640px){
   .fx{padding:14px}
   .fx-v{font-size:18px}
   .fx-table th,.fx-table td{padding:6px 7px; font-size:12px}
+}
+
+/* The monthly digest's month name is a <button> (it reveals that month's days), and no
+   rule styled it: browsers default a button to inline-block, grey background and no
+   vertical padding, so at 390px it measured 21px tall x 178px wide over a 110-178px
+   label -- a real 44px violation on /store/<cc>_<sid>, caught by qa/site_health.py on
+   2026-12-01. Styled as the row's text link rather than a new component: it borrows the
+   row label's type and colour, is a block that fills the cell, and inherits the locked
+   design's control height (.hp-t a 13px 10px = 45px min-height) so it is a thumb target.
+   No new colour, type size or radius. */
+.fx-table .fx-mbtn{
+  display:block; box-sizing:border-box; width:100%; min-height:45px;
+  margin:0; padding:13px 10px; border:0; background:none; cursor:pointer;
+  font:inherit; color:inherit; text-align:left; border-radius:0;
+}
+.fx-table .fx-mbtn:hover{color:var(--clay)}
+.fx-table .fx-mbtn:focus-visible{outline:2px solid var(--clay); outline-offset:-2px}
+/* Below 1023px the row is a labelled block (see the device-adaptive rules above): the
+   button fills that block's heading line instead of sitting inside a table cell's padding,
+   so it keeps its 45px even though the cell's own 6px/7px padding is smaller. */
+@media (max-width:1023px){
+  .tw > table[data-adaptive] .fx-mbtn{padding:10px 0}
+}
+
+/* Department-mix filter on the store page (store-dept-filter.js + the vendored
+   MiniSearch bundle). No colour, type or spacing of its own: it borrows the shell's
+   `.note` and the site form-control rules, and only sets the layout the control needs
+   to sit above the table at full width. */
+.dept-filter{ margin:0 0 18px; }
+.dept-filter .dept-filter-q{ width:100%; max-width:420px; }
+.dept-filter .dept-filter-status:empty{ display:none; }
+.dept-filter .dept-filter-empty{ margin-top:8px; }
+
+/* Provenance gloss under the Periods caption. The caption is position:absolute and its height
+   is measured at runtime into --cap-h, so this is an inline run of smaller type on a new line,
+   not a block with its own box — a block would change the measured height mid-measure and the
+   table would slide under it. Tokens only; no new colour, type or radius. */
+main table > caption .cap-note{
+  display:block; font-family:var(--ui, var(--font-ui)); font-size:0.82em;
+  font-weight:400; line-height:1.35; color:var(--muted); letter-spacing:0;
+  margin-top:4px; max-width:100%; overflow-wrap:anywhere; white-space:normal;
+}
+
+/* ---------------------------------------------- Periods table, device-adaptive (owner 2026-11-28)
+   Measured before this rule: the table is 928px intrinsic; at 375px the wrapper is 339px, so
+   589px of it sat off-screen and only 4 of 8 columns were visible before scrolling. The data
+   was reachable but unreadable at a glance, and the row's own label ("last month") was the
+   first thing to scroll away.
+   Below 768px the table stops being a grid and each row becomes a labelled block: the period
+   label becomes the block's heading and every figure runs under its own column name. No
+   column is hidden and no value is dropped - measured widths were not the problem, the
+   eight-across shape was.
+   Tokens only: no new colour, type, radius or shadow. The wide-screen table is untouched,
+   so nothing above 768px changes by a pixel. */
+@media (max-width:1023px){
+  /* 1023px, measured, not guessed: at 960px the eight-across Periods table still overflowed
+     its wrapper by 8px, so the wide layout does not actually fit until above 1023px. */
+  /* Original breakpoint was 767; the table's intrinsic width is 928px, so at 768 the
+     eight-across layout returned and overflowed by 200px (measured). */
+  /* min-width:0 and border-collapse:separate are both load-bearing. A table keeps its
+     intrinsic min-content width (measured 752px) even once display:block, so the wrapper
+     still reported a 91px overflow at 320px; the collapse model re-applies the table's own
+     min-width to the block box. Both reset here so the block is free to be as narrow as
+     its container. */
+  .tw > table[data-adaptive]{
+    display:block; width:100%; max-width:100%; min-width:0;
+    border-collapse:separate; border-spacing:0; table-layout:auto
+  }
+  .tw > table[data-adaptive] > thead{
+    /* The column names are still needed: they are read back per cell from data-label. */
+    position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap
+  }
+  .tw > table[data-adaptive] > tbody{display:block}
+  .tw > table[data-adaptive] tr.fx-empty-row{display:block; padding:12px 0; border-top:0}
+  .tw > table[data-adaptive] tr.fx-empty-row > td{
+    display:block; border:0; padding:0; text-align:left
+  }
+  .tw > table[data-adaptive] tr[data-period],
+  .tw > table[data-adaptive] tr:not(.fx-empty-row):not([data-period]){
+    display:grid; grid-template-columns:minmax(0,1fr) auto; gap:2px 12px;
+    padding:12px 0; border-top:1px solid var(--line-2); min-width:0; width:100%
+  }
+  .tw > table[data-adaptive] tr[data-period]:first-child{border-top:0}
+  /* Period label, full width, above its figures. */
+  .tw > table[data-adaptive] td.p-lbl,
+  .tw > table[data-adaptive] tr:not([data-period]) > td:first-child{
+    grid-column:1 / -1; font-family:var(--ui, var(--font-ui)); font-weight:600;
+    color:var(--ink); padding:0 0 6px; min-width:0; white-space:normal; overflow-wrap:anywhere
+  }
+  /* Every figure: name on the left, value on the right, one line each. */
+  .tw > table[data-adaptive] td[data-label]{
+    /* grid-column:1/-1 is required: the row is a 2-column grid, and without it the cells
+       auto-placed two per line, so the seventh ("Units") was pushed into a second column
+       and its value clipped at the right edge (measured 375px). One figure per line. */
+    grid-column:1 / -1;
+    display:flex; justify-content:space-between; align-items:baseline;
+    gap:12px; padding:1px 0; border:0; text-align:right; min-width:0; width:100%
+  }
+  .tw > table[data-adaptive] td[data-label] > *{min-width:0}
+  .tw > table[data-adaptive] td[data-label]::before{
+    content:attr(data-label); font-family:var(--mono, monospace); font-size:0.72em;
+    letter-spacing:0.12em; text-transform:uppercase; color:var(--muted);
+    text-align:left; flex:0 1 auto
+  }
 }

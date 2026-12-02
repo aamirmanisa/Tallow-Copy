@@ -544,6 +544,8 @@
   var mbody = document.getElementById("fx-month-body");
   var dayWrap = document.getElementById("fx-day-wrap");
   var dayCap = document.getElementById("fx-day-cap");
+  var moreFoot = document.getElementById("fx-more-foot");
+  var moreBtn = document.getElementById("fx-more-btn");
 
   function monthLabel(mk) {
     // "2026-12" -> "December 2026". Built from parts: new Date("2026-12") is UTC and can
@@ -571,6 +573,11 @@
     }).join("");
 
     // Days render once, newest-first; selecting a month filters them.
+    // A month is capped at DAY_CAP rows so a 31-day month cannot push the rest of
+    // the page down the screen; the remainder stays one press away.
+    var DAY_CAP = 10;
+    var dayCapShown = 0;      // how many of the selected month's days are on screen
+
     function showDays(mk, opener) {
       var sel = mk;
       var all = Array.prototype.slice.call(body.querySelectorAll("tr"));
@@ -588,10 +595,20 @@
           tr.style.setProperty("display", "none", "important");
         }
       });
+      // Apply the cap on top of the month filter.
+      dayCapShown = 0;
+      if (sel) {
+        var kept = all.filter(function (tr) { return tr.getAttribute("data-month") === sel; });
+        kept.forEach(function (tr, i) {
+          if (i >= DAY_CAP) tr.style.setProperty("display", "none", "important");
+          else dayCapShown++;
+        });
+      }
+      updateMore(sel, n);
       if (dayWrap) dayWrap.hidden = false;
       if (dayCap) {
         dayCap.textContent = sel
-          ? "Fuel by measured day \u2014 " + monthLabel(sel) + " (" + n + " day" + (n === 1 ? "" : "s") + ")"
+          ? "Fuel by measured day — " + monthLabel(sel) + " (" + n + " day" + (n === 1 ? "" : "s") + ")"
           : "Fuel by measured day, most recent first";
       }
       Array.prototype.forEach.call(mbody.querySelectorAll("[data-month-open]"), function (b) {
@@ -601,6 +618,35 @@
       if (sel && dayWrap) {
         try { dayWrap.scrollIntoView({ block: "nearest" }); } catch (e) {}
       }
+    }
+
+    // The "Show all" control lives in the table's own tfoot, so it inherits the
+    // table styling rather than introducing a new visual element.
+    function updateMore(sel, total) {
+      if (!moreFoot || !moreBtn) return;
+      var hidden = sel ? total - dayCapShown : 0;
+      if (!sel || hidden <= 0) {
+        moreFoot.hidden = true;
+        moreBtn.textContent = "";
+        moreBtn.removeAttribute("data-month-all");
+        return;
+      }
+      moreFoot.hidden = false;
+      moreBtn.setAttribute("data-month-all", sel);
+      moreBtn.textContent = "Show all " + total + " days";
+    }
+
+    if (moreBtn) {
+      moreBtn.addEventListener("click", function (ev) {
+        ev.preventDefault();
+        var mk = moreBtn.getAttribute("data-month-all");
+        if (!mk) return;
+        Array.prototype.forEach.call(body.querySelectorAll("tr"), function (tr) {
+          if (tr.getAttribute("data-month") === mk) tr.style.removeProperty("display");
+        });
+        dayCapShown = body.querySelectorAll('tr[data-month="' + mk + '"]').length;
+        moreFoot.hidden = true;
+      });
     }
 
     mbody.addEventListener("click", function (ev) {
