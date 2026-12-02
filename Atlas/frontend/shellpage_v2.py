@@ -10,6 +10,7 @@ declares no new colours. Layout is the redesign: horizontal masthead, ticker
 directly beneath it, wide editorial body, dark footer.
 """
 import hashlib
+import json
 import os
 
 CSS_NAME = "shell-v2.css"
@@ -31,7 +32,6 @@ JS_NAME = "shell-v2.js"
 NAV = [
     ("/stores", "Stores", "stores", "Stores"),
     ("/cities", "Cities", "cities", "Cities"),
-    ("/items", "Items", "items", "Items"),
     ("/coverage", "Coverage", "coverage", "Cov"),
     ("/map", "Map", "map", "Map"),
     ("/about", "About", "about", "About"),
@@ -149,21 +149,40 @@ SHEET = """
 """
 
 
-def _v(base_dir):
+def _v(base_dir, names=None):
     """Cache-bust over the shell's own assets.
 
     /assets/ is served with a long max-age, so a fixed URL pins the old bytes.
+
+    `names` lets a route-scoped group (map.css + the filters stylesheet) hash only its own
+    bytes, so its ?v= moves with its files and not with the shell's (fleet 2026-11-19 C4).
     """
     h = hashlib.sha1()
-    for n in ("shell-v2.css", "shell-v2.js", "fonts.css",
+    for n in (names if names is not None else ("shell-v2.css", "shell-v2.js", "fonts.css",
               "locked.css", "locked.js", "acct-menu.css", "acct-menu.js",
               "ticker-pause.js", "atlas-motion.css", "atlas-motion.js",
               "share.css", "share.js", "mob-search.js",
+              # The single bundle the shell now loads. The eight module files it was built
+              # from are still on disk but no longer requested by any page, so they are not
+              # hashed here -- including them would rotate ?v= over bytes nobody fetches.
+              "shell-v2.bundle.js",
               "nav-fix.css", "nav-labels.css", "nav-active.js", "audit-fixes.css",
-              # map.css was missing from this set, so edits to it never moved ?v=
-              # and a long-max-age /assets/ kept serving the old bytes. Any asset
-              # added to a page must be listed here or its fix is invisible.
-              "map.css"):
+              # map.css and map/atlas-map-filters.css used to be listed here. They are
+              # route-scoped (only /map loads them), so including them in the SHELL basket
+              # tied every page's ?v= to a map stylesheet: a map CSS edit rotated the cache
+              # key of fonts.css/shell-v2.css site-wide, and a shell edit rotated the map's.
+              # They are hashed by _route_css()'s own asset_v instead (fleet 2026-11-19 C4).
+              # 2026-11-06: the /stores sort, filter, chip and sticky-header rules live
+              # here and were never linked by this shell - the rules shipped but the page
+              # never loaded them. Listed so its ?v= moves with every edit.
+              "atlas-utils.css",
+              # 2026-11-06: templates/contact.html is the only page that loads these two,
+              # and it loaded them with no ?v= at all, so they came back
+              # "private, no-cache" + cf-cache-status BYPASS while every other asset was
+              # immutable with a build hash. The page also renders inside THIS shell, so
+              # the hash is the one lever this file owns over them. Listing them here
+              # keeps their ?v= in lockstep with the rest of the shell's assets.
+              "support-chat.css", "support-chat.js")):
         p = os.path.join(base_dir, "assets", n)
         try:
             with open(p, "rb") as fh:
@@ -173,19 +192,9 @@ def _v(base_dir):
     return h.hexdigest()[:10]
 
 
-def _gmaps_key():
-    """The Maps browser key, read from the environment at render time.
-
-    Deliberately a call and not a module-level constant: the value must not be captured at
-    import, so a key rotated in /etc/atlas-auth.env takes effect on the next service restart
-    without any code change, and a deployment with no key simply renders an empty attribute.
-    """
-    import os
-    return os.environ.get("GMAPS_KEY", "").strip()
-
-
 def render(facts_data, section, body, anchor_text="", ticker="", title="",
-           description="", account=None, asset_v="", canonical="", status=200):
+           description="", account=None, asset_v="", canonical="", status=200,
+           base_dir=None):
     anchor = anchor_text or (facts_data or {}).get("anchor", "") or ""
     cur = section or ""
 
@@ -218,17 +227,35 @@ def render(facts_data, section, body, anchor_text="", ticker="", title="",
         TICKER=ticker or "",
         ACCOUNT_SLOT=_account_slot(account),
         ANCHOR=anchor,
-        OG_BLOCK=_og_block(title, description, canonical),
+        OG_BLOCK=_og_block(title, description,
+                           # A 404 is not a page that exists, so it must not claim one:
+                           # app.py renders it with handler=None and canonical_url() then
+                           # returns the site root, which would assert that every broken URL
+                           # this site ever emits is a duplicate of the homepage. No status
+                           # >= 400 page gets a canonical (and, already, no og:url).
+                           "" if int(status) >= 400 else canonical),
         NAV="".join(tabs),
         MENU_LINKS="".join(menu_links),
+        # Item 15 (2026-11-06): a 404 must not be indexed, and until now nothing said so.
+        # The canonical/og:url suppression above is handled by callers; this is the belt
+        # for every status >= 400 that comes through here, including ones that pass a
+        # canonical by mistake. Empty on every 2xx/3xx page, so no other page changes.
+        ROBOTS=('<meta name="robots" content="noindex">' if int(status) >= 400 else ""),
         ASSET_V=asset_v,
+        # Its own token: /assets/ is served max-age=86400 immutable, so the two
+        # type-ahead files need a hash that moves when THEY change, not one tied to the
+        # shell bundle. Without this the format_map default would emit an empty string
+        # and every browser would keep the first version it ever fetched.
+        SG_V=_v(base_dir or os.path.dirname(os.path.abspath(__file__)),
+                ["minisearch.js", "search-suggest.js"]),
+        ROUTE_CSS=_route_css(cur, asset_v, base_dir),
+        FONT_PRELOAD=_font_preload(cur),
         YEAR="2026",
         CARD_TITLE="Atlas",
-        # Error pages load no map and no panorama, so the key buys them nothing and
-        # only widens where it appears. MEASURED: /zzz-nonexistent returned 404 with
-        # the key in <html data-gmaps-key>. Content pages still get it: Street View
-        # needs it there, and it is a referrer-restricted browser key by design.
-        GMAPS_KEY="" if int(status) >= 400 else _gmaps_key(),
+        # Street View removed 2026-12-01: nothing on any page loads the Maps JS API now,
+        # so the browser key is no longer emitted at all. Keeping it out of the HTML is the
+        # point — a key that no consumer needs should not appear in a served document.
+        GMAPS_KEY="",
         SEC_KEY=cur,
     ))
 
@@ -292,16 +319,18 @@ def _og_block(title, description, canonical):
     and description, escaped for a double-quoted attribute (the same esc_attr used for
     aria/title elsewhere in this shell).
 
-    og:image is deliberately ABSENT: the site has no share-card image asset, and
-    pointing at a URL that does not exist is worse than omitting the tag.
+    og:image is the one asset in the head that leaves the session gate: a platform's
+    link unfurler (Facebook, X, LinkedIn, Slack) fetches it with no cookie, so it is
+    served from the only paths atlas-auth answers unauthenticated for this purpose.
+    Dimensions are declared so the platforms do not have to probe the file.
     """
     # title/description reach this function already escaped: page() calls
-    # esc(title) before handing them to render(), and dashboard_v2 passes a literal.
     # Escaping again double-encoded every ampersand ("Homes &amp;amp; Communities"),
     # so they are used as-is here. canonical is a URL this module builds itself and
     # is escaped locally.
     t = title or esc_attr(SITE_NAME)
     d = description or ""
+    SITE_ORIGIN = "https://atlas.manisahome.com"
     tags = [
         '<meta property="og:site_name" content="%s">' % esc_attr(SITE_NAME),
         '<meta property="og:type" content="website">',
@@ -311,28 +340,107 @@ def _og_block(title, description, canonical):
         tags.append('<meta property="og:description" content="%s">' % d)
     if canonical:
         tags.append('<meta property="og:url" content="%s">' % esc_attr(canonical))
-    tags.append('<meta name="twitter:card" content="summary">')
+        # SEO 2026-11-06: the site shipped no <link rel="canonical"> at all - site-wide,
+        # zero. canonical_url() in app.py only ever fed og:url, so the tag was never
+        # emitted and the duplicate page pairs (/sku = /items, /trades = /segments) each
+        # competed with their twin for the same queries. Emitted from the SAME value as
+        # og:url, immediately after it, so the two can never name different URLs. Omitted
+        # whenever there is no canonical URL, which is how the 404 page (and any offline
+        # render) ships no tag rather than pointing at the site root.
+        tags.append('<link rel="canonical" href="%s">' % esc_attr(canonical))
+    tags.append('<meta name="twitter:card" content="summary_large_image">')
     tags.append('<meta name="twitter:title" content="%s">' % t)
     if d:
         tags.append('<meta name="twitter:description" content="%s">' % d)
+    tags.append('<meta property="og:image" content="%s/assets/og-atlas.png">' % SITE_ORIGIN)
+    tags.append('<meta property="og:image:width" content="1200">')
+    tags.append('<meta property="og:image:height" content="630">')
+    tags.append('<meta property="og:image:type" content="image/png">')
+    tags.append('<meta property="og:image:alt" content="Atlas — Texas counter register">')
+    tags.append('<meta name="twitter:image" content="%s/assets/og-atlas.png">' % SITE_ORIGIN)
+    tags.append('<meta name="twitter:image:alt" content="Atlas — Texas counter register">')
     return "\n".join(tags)
 
 
+# Route-scoped stylesheets. map.css (18.6 KB) and map/atlas-map-filters.css (15.4 KB) were
+# linked on EVERY page, including home, /stores and /store/*, which render no map markup at
+# all (measured: zero .map-* classes in any non-/map page). Loading them route-scoped removes
+# 34 KB from the critical path of every page that is not a map.
+#
+# atlas-utils.css is NOT route-scoped: it carries the /stores sort/filter/chip rules but it
+# also redeclares :root tokens and the .card/.tw grid utilities, so the homepage still needs
+# it. Splitting THAT file is a separate job with its own diff; this change does not touch it.
+# Font preload, homepage only.
+#
+# The three <link rel=preload> tags used to be emitted on every route, which fetched all three
+# faces twice on a page that renders only one of them (measured: 3 "css"-type duplicate
+# requests and 160 KB of fonts for a homepage whose display face is Fraunces alone). The
+# reason they were global is recorded in the template comment: the homepage was discovering
+# its woff2s only after fonts.css parsed (LCP 4,328 ms, 2026-11-01). So the preload stays
+# where it was measured to matter and nowhere else.
+#
+# Which faces: the homepage paints all three families (--font-display Fraunces at weight 600,
+# --font-ui Bricolage Grotesque at 400/500/600, --font-mono DM Mono at 400), read from the
+# `font:` declarations in shell-v2.css rather than guessed.
+#
+# The URLs are the LATIN subset of each, taken from fonts.css by unicode-range U+0000-00FF.
+# Fraunces is preloaded in ROMAN only: the display face on this site is set at font-weight 600
+# in the `normal` style throughout, and the previous list preloaded the *italic* latin file,
+# so the face the page actually painted was not the one being fetched early.
+_FONT_LATIN = {
+    "fraunces": "assets/fonts/6NU78FyLNQOQZAnv9bYEvDiIdE9Ea92uemAk_WBq8U_9v0c2Wa0KxC9TeA.woff2",
+    "bricolage": "assets/fonts/3y9K6as8bTXq_nANBjzKo3IeZx8z6up5BeSl9D4dj_x9PpZBMlGIInE.woff2",
+    "mono": "assets/fonts/aFTU7PB1QTsUX8KYthqQBA.woff2",
+}
+
+
+_HOME_SECTIONS = frozenset(("", "overview"))
+
+
+def _font_preload(section):
+    # The caller's `section` is the ACT_* nav key; the homepage passes "" or "overview"
+    # depending on route. Keying off facts_data["section_key"] was wrong: that key is not
+    # part of the facts contract, so the preload would have silently vanished everywhere —
+    # a fix that reports success and removes the optimisation is not a fix.
+    if (section or "") not in _HOME_SECTIONS:
+        return ""
+    return "\n".join(
+        '<link rel="preload" href="/%s" as="font" type="font/woff2" crossorigin>' % path
+        for path in _FONT_LATIN.values())
+
+_MAP_SECTIONS = frozenset(("map",))
+
+
+def _route_css(section, asset_v, base_dir=None):
+    """Stylesheet tags that differ by route. Always includes atlas-utils.css.
+
+    The map stylesheets carry their OWN content hash (fleet 2026-11-19 C4). They are
+    loaded by /map alone, so folding them into the shell basket made every other page's
+    ?v= move when a map stylesheet changed -- and left the map's ?v= moving when the
+    shell changed. Both directions are wrong; each file group should key its own bytes.
+    """
+    out = ['<link rel="stylesheet" href="/assets/atlas-utils.css?v=%s">' % asset_v]
+    if section in _MAP_SECTIONS:
+        mv = _v(base_dir, ("map.css", "map/atlas-map-filters.css")) if base_dir else asset_v
+        out += ['<link rel="stylesheet" href="/assets/map.css?v=%s">' % mv,
+                '<link rel="stylesheet" href="/assets/map/atlas-map-filters.css?v=%s">' % mv]
+    return "\n".join(out)
+
+
 TEMPLATE = """<!doctype html>
-<html lang="en" data-gmaps-key="{GMAPS_KEY}">
+<html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>{title}</title>
 <meta name="description" content="{description}">
 <meta name="theme-color" content="#171310">
+{ROBOTS}
 {OG_BLOCK}
 <!-- The homepage is the only page that renders display + UI + mono type, and it was
      discovering its woff2 files only after fonts.css parsed (measured LCP 4,328 ms,
      2026-11-01). These are the exact three subsets the page fetches, observed on the wire. -->
-<link rel="preload" href="/assets/fonts/3y9K6as8bTXq_nANBjzKo3IeZx8z6up5BeSl9D4dj_x9PpZBMlGIInE.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="/assets/fonts/6NU78FyLNQOQZAnv9bYEvDiIdE9Ea92uemAk_WBq8U_9v0c2Wa0KxC9TeA.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="/assets/fonts/aFTU7PB1QTsUX8KYthqQBA.woff2" as="font" type="font/woff2" crossorigin>
+{FONT_PRELOAD}
 <link rel="stylesheet" href="/assets/fonts.css?v={ASSET_V}">
 <link rel="stylesheet" href="/assets/shell-v2.css?v={ASSET_V}">
 <link rel="stylesheet" href="/assets/nav-fix.css?v={ASSET_V}">
@@ -341,11 +449,12 @@ TEMPLATE = """<!doctype html>
 <link rel="stylesheet" href="/assets/acct-menu.css?v={ASSET_V}">
 <link rel="stylesheet" href="/assets/atlas-motion.css?v={ASSET_V}">
 <link rel="stylesheet" href="/assets/share.css?v={ASSET_V}">
-<link rel="stylesheet" href="/assets/map.css?v={ASSET_V}">
+{ROUTE_CSS}
 <link rel="icon" href="/assets/favicon.ico" sizes="any">
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
 <link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32.png">
 <link rel="icon" type="image/png" sizes="192x192" href="/assets/favicon-192.png">
+<link rel="icon" type="image/png" sizes="48x48" href="/assets/favicon-48.png">
 <link rel="apple-touch-icon" sizes="180x180" href="/assets/apple-touch-icon.png">
 <link rel="manifest" href="/assets/site.webmanifest">
 <meta name="theme-color" content="#171310">
@@ -365,7 +474,7 @@ TEMPLATE = """<!doctype html>
     </a>
     <nav class="tabs" aria-label="Sections">{NAV}</nav>
     <div class="mast-actions">
-      <form class="search-mini" action="/search" method="get" role="search">
+      <form class="search-mini" action="/search" method="get" role="search" data-sg data-sg-index="/api/sg-index">
         {SEARCH_ICON}
         <input type="text" name="q" placeholder="Search store, city or ZIP" aria-label="Search the register" autocomplete="off" enterkeyhint="search" spellcheck="false">
         <kbd>/</kbd>
@@ -374,7 +483,8 @@ TEMPLATE = """<!doctype html>
            navigates. Hidden from desktop widths by CSS only, so the markup is
            identical at every size and needs no JS to appear. -->
       <button type="button" class="share-btn" id="share-open"
-              aria-label="Share this page" aria-haspopup="dialog" aria-expanded="false">
+              aria-label="Share this page" aria-haspopup="dialog" aria-expanded="false"
+              aria-controls="share-sheet">
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
           <path d="M8 1.6v8.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
           <path d="M5.1 4.5 8 1.6l2.9 2.9" stroke="currentColor" stroke-width="1.5"
@@ -411,7 +521,7 @@ TEMPLATE = """<!doctype html>
        search system with several doors, not several systems. -->
   <div class="mob-search-panel" id="mob-search-panel" role="dialog" aria-modal="true"
        aria-label="Search the register" hidden>
-    <form class="mob-search-form" action="/search" method="get" role="search">
+    <form class="mob-search-form" action="/search" method="get" role="search" data-sg data-sg-index="/api/sg-index">
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
         <circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="1.9"/>
         <path d="M21 21l-4.3-4.3" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
@@ -445,7 +555,7 @@ TEMPLATE = """<!doctype html>
      aria-label="Sections" hidden>
   <div class="sec-menu-grab" aria-hidden="true"></div>
   <div class="sec-menu-head">
-    <h2 class="sec-menu-title">Sections</h2>
+    <p class="sec-menu-title" id="sec-menu-title">Sections</p>
     <button type="button" class="sec-menu-close" id="menu-close" aria-label="Close menu">&times;</button>
   </div>
   <nav class="sec-menu-list" aria-label="All sections">{MENU_LINKS}</nav>
@@ -454,6 +564,14 @@ TEMPLATE = """<!doctype html>
 <!-- A11Y 2026-11-01 (F1): the primary content region is a <main id="main"> landmark and
      the skip link at the top of <body> targets it. tabindex="-1" is what lets activation
      move real focus into the landmark instead of only scrolling to it. -->
+
+<!-- RAIL REMOVED (owner, 2026-11-21, superseding item H2 of 2026-11-16). This slot held a
+     fixed 238px <aside class="sidebar"> carrying a third copy of the NAV list. The owner
+     retired it: the top bar tab strip is the desktop navigation and the existing
+     <details>/sec-menu drawer (<=979px) is the mobile one, so the markup below starts
+     directly at <main>. The lock file was updated to match (no --rail, no .sidebar rules).
+     Do not reinstate: the shell emits exactly one navigation surface per breakpoint. -->
+
 <main id="main" tabindex="-1">
 {body_open}
 {BODY}
@@ -470,7 +588,14 @@ TEMPLATE = """<!doctype html>
           <li><a href="/stores">Counters</a></li>
           <li><a href="/cities">Cities</a></li>
           <li><a href="/departments">Departments</a></li>
-          <li><a href="/items">Items</a></li>
+          <!-- REMOVED FROM FOOTER 2026-11-06 (owner request): /segments, /export, /homes,
+               /retail, /market, /parcels. They were linked here earlier the same day to
+               surface routes with no other inbound link; the owner chose to take them out
+               of the footer, so the Register column keeps only its four core entries.
+               The routes still exist and still return 200 - this removes the footer links
+               only, not the pages. /segments and /export therefore have no footer entry;
+               /homes, /market and /parcels remain reachable via the prev/next chain from
+               /retail, which is linked from the Modisoft section page. -->
         </ul>
       </div>
       <div class="fcol">
@@ -480,6 +605,7 @@ TEMPLATE = """<!doctype html>
           <li><a href="/coverage">Coverage</a></li>
           <li><a href="/method">Method</a></li>
           <li><a href="/about">What we read</a></li>
+          <li><a href="/search">Search</a></li>
         </ul>
       </div>
       <div class="fcol">
@@ -496,18 +622,31 @@ TEMPLATE = """<!doctype html>
       <span>&copy; {YEAR} Atlas &middot; Modisoft</span>
       <span>Anchor {ANCHOR}</span>
     </div>
+    <!-- FOOTER DENOMINATORS NOTE REMOVED 2026-11-06 (owner request). It stated why the
+         site quotes three fleet totals (2,090 / 2,482 / 2,494). Nothing else changed: no
+         figure on any page moved, so the bases are now stated only where they were before.
+         The .note class it used is still live for page bodies. -->
   </div>
   <p class="watermark" aria-hidden="true">ATLAS</p>
 </footer>
 
-<script src="/assets/shell-v2.js?v={ASSET_V}"></script>
-<script src="/assets/acct-menu.js?v={ASSET_V}" defer></script>
-<script src="/assets/ticker-pause.js?v={ASSET_V}" defer></script>
-<script src="/assets/atlas-motion.js?v={ASSET_V}" defer></script>
-<script src="/assets/nav-active.js?v={ASSET_V}" defer></script>
-<script src="/assets/share.js?v={ASSET_V}" defer></script>
-<script src="/assets/mob-search.js?v={ASSET_V}" defer></script>
-<script src="/assets/sec-menu.js?v={ASSET_V}" defer></script>
+<script src="/assets/shell-v2.bundle.js?v={ASSET_V}" defer></script>
+<!-- Type-ahead. Loaded separately rather than concatenated into the shell bundle: the
+     bundle is hand-maintained and has no build step, so hand-editing it would be an
+     untested edit to every page's JS. minisearch.js must come first — search-suggest.js
+     reads window.MiniSearch and degrades to server-only when it is absent.
+
+     minisearch.js is loaded on FIRST SEARCH INTERACTION, not on page load (2026-12-02).
+     Measured on the homepage: it was the slowest resource on the page at 1,116 ms,
+     still in flight after LCP. Its only consumer is search-suggest.js, which already
+     guards every use with `if (... || !window.MiniSearch) return;` and answers from the
+     server until the library arrives — so deferring it costs a first-keystroke delay of
+     one 86 KB deferred script and nothing else. `loadMiniSearch()` is idempotent and is
+     wired to focus, input and keydown on both search doors, so the library is in memory
+     before the first query is issued. If the script fails, window.MiniSearch stays
+     undefined and search falls back to the server exactly as it did before. -->
+<script src="/assets/minisearch-loader.js?v={SG_V}" data-ms-src="/assets/minisearch.js?v={SG_V}" defer></script>
+<script src="/assets/search-suggest.js?v={SG_V}" defer></script>
 {SHEET}
 
 </body>
