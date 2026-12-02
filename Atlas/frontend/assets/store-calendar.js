@@ -546,6 +546,7 @@
   var dayCap = document.getElementById("fx-day-cap");
   var moreFoot = document.getElementById("fx-more-foot");
   var moreBtn = document.getElementById("fx-more-btn");
+  var live = document.getElementById("fx-live");
 
   function monthLabel(mk) {
     // "2026-12" -> "December 2026". Built from parts: new Date("2026-12") is UTC and can
@@ -558,10 +559,16 @@
 
   if (mbody && months.length) {
     mbody.innerHTML = months.map(function (m) {
+      // The month name alone does not say the control opens a list, so the accessible
+      // name carries both the action and the day count it will reveal.
+      var _lbl = monthLabel(m.month) +
+        (m.partial ? ", part month" : "") +
+        ". Show " + m.days + " measured day" + (m.days === 1 ? "" : "s") + ".";
       return "<tr data-month=\"" + m.month + "\">" +
         '<td class="fx-m">' +
           '<button type="button" class="fx-mbtn" data-month-open="' + m.month + '"' +
-            ' aria-expanded="false" aria-controls="fx-day-wrap">' +
+            ' aria-expanded="false" aria-controls="fx-day-wrap"' +
+            ' aria-label="' + _lbl.replace(/"/g, "&quot;") + '">' +
             monthLabel(m.month) +
             (m.partial ? ' <span class="fx-now">part month</span>' : "") +
           "</button></td>" +
@@ -617,6 +624,8 @@
       // Bring the revealed days into view under the row the reader just pressed.
       if (sel && dayWrap) {
         try { dayWrap.scrollIntoView({ block: "nearest" }); } catch (e) {}
+        announce("Showing " + dayCapShown + " of " + n + " measured day" + (n === 1 ? "" : "s") +
+                 " for " + monthLabel(sel) + ".");
       }
     }
 
@@ -629,11 +638,15 @@
         moreFoot.hidden = true;
         moreBtn.textContent = "";
         moreBtn.removeAttribute("data-month-all");
+        moreBtn.removeAttribute("aria-label");
         return;
       }
       moreFoot.hidden = false;
       moreBtn.setAttribute("data-month-all", sel);
       moreBtn.textContent = "Show all " + total + " days";
+      moreBtn.setAttribute("aria-label",
+        "Show all " + total + " measured days for " + monthLabel(sel) +
+        ", " + hidden + " more than the " + dayCapShown + " shown");
     }
 
     if (moreBtn) {
@@ -646,7 +659,22 @@
         });
         dayCapShown = body.querySelectorAll('tr[data-month="' + mk + '"]').length;
         moreFoot.hidden = true;
+        // The button just removed itself; without this, focus would sit on a hidden
+        // element and the next Tab would start from the top of the page. Hand focus
+        // back to the month that opened the list, which is still on screen.
+        var opener = mbody.querySelector('[data-month-open="' + mk + '"]');
+        if (opener) opener.focus();
+        announce("Showing all " + dayCapShown + " measured days for " + monthLabel(mk) + ".");
       });
+    }
+
+    // A polite live region: the day list changing is otherwise silent to a screen
+    // reader, which would leave "Show all" appearing to do nothing.
+    function announce(msg) {
+      if (!live) return;
+      live.textContent = "";
+      // A fresh node forces some readers to re-announce identical text.
+      setTimeout(function () { live.textContent = msg; }, 30);
     }
 
     mbody.addEventListener("click", function (ev) {
@@ -662,6 +690,17 @@
         return;
       }
       showDays(mk, btn);
+    });
+
+    // Escape closes the revealed days and returns focus to the month that opened
+    // them, so a keyboard user is never stranded inside the expanded list.
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key !== "Escape" || !dayWrap || dayWrap.hidden) return;
+      var open = mbody.querySelector('[data-month-open][aria-expanded="true"]');
+      showDays(null, open);
+      dayWrap.hidden = true;
+      if (open) { open.setAttribute("aria-expanded", "false"); open.focus(); }
+      announce("Day list collapsed.");
     });
   }
 
