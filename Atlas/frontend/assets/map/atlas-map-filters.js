@@ -221,11 +221,9 @@
        show the same set the map shows. Publish the visible indices and let that module sync.
        Without this the list kept offering stores the filtered map had removed. */
     if (window.__atlasKbdSync) { try { window.__atlasKbdSync(keep); } catch (e) {} }
-    /* Publish the visible set for overlays that must describe the same stores
-       the dots describe — the density heatmap is the first consumer. Exposed as
-       both a global (cheap read for a later module) and an event (so a module
-       that missed the first apply still hears the next one). */
-    window.__atlasVisibleIndices = keep;
+    /* The density overlay that consumed __atlasVisibleIndices was removed
+       2026-12-03. The atlas:filter event stays: it is a generic "the filters
+       changed" signal, not a density-specific one, and costs one dispatch. */
     try {
       window.dispatchEvent(new CustomEvent("atlas:filter", { detail: { shown: keep.length, total: TOTAL } }));
     } catch (e) {}

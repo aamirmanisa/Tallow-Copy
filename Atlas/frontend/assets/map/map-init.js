@@ -297,39 +297,15 @@
       data: { type: "FeatureCollection", features: features }
     });
 
-    // A soft bed under dense metros, below the dots and fenced to zoom < 9 so
-    // the city level stays clean. This is what replaces cluster chips: Houston
-    // still reads as a mass at state scale without 800 counters collapsing into
-    // one circle that hides them.
-    map.addLayer({
-      id: "store-density",
-      type: "heatmap",
-      source: "stores",
-      maxzoom: 9,
-      paint: {
-        // OWNER FEEDBACK (2026-11-04): "too much red". The bed was clay at up to 0.46
-        // opacity with a 26px radius, which washed 30-40% of the land in rust and
-        // fought the green/brown counters on top of it. Clay is the page's ACCENT -
-        // spending it on a large area destroys its meaning. The bed is now a
-        // desaturated sage-teal (the map's water tone), low and tight, so it reads as
-        // density shading rather than a heat warning, and the counters stay the
-        // loudest thing on the map.
-        "heatmap-weight": 0.5,
-        "heatmap-intensity": ["interpolate", ["linear"], ["zoom"], 4, 1.0, 9, 0.6],
-        "heatmap-radius": ["interpolate", ["linear"], ["zoom"], 4, 10, 9, 18],
-        "heatmap-opacity": ["interpolate", ["linear"], ["zoom"], 4, 0.30, 7, 0.16, 9, 0],
-        "heatmap-color": [
-          "interpolate", ["linear"], ["heatmap-density"],
-          // Clay Paper: a sage bed under clay counters read as two competing hues.
-          // The bed is now a warm neutral that sits between land and counters, kept
-          // faint (max 0.22) so it never becomes the "too much red" problem again.
-          0, "rgba(171,144,128,0)",
-          0.4, "rgba(171,144,128,0.09)",
-          0.75, "rgba(171,144,128,0.16)",
-          1, "rgba(171,144,128,0.22)"
-        ]
-      }
-    });
+    /* NO DENSITY BED (owner decision 2026-12-03: remove the density system).
+     *
+     * A heatmap layer "store-density" used to sit here, drawing a faint warm
+     * neutral bed under dense metros so Houston read as a mass at state scale
+     * without 800 counters collapsing into one circle. It is gone: the counters
+     * alone are the map's claim, and an aggregate tint under them implies a
+     * precision the register does not assert. The dot layer below is now the
+     * only mark. */
+
 
     // Individual dots. Radius interpolates with zoom so 2,473 marks read as
     // points at state scale and as discrete counters once you come in close.
@@ -705,8 +681,8 @@
   }
 
   window.__atlasMap = map;
-  // Overlays (atlas-heat.js) aggregate the same store records the map draws,
-  // keyed by index. Published here so they never re-parse the JSON block.
+  /* stores stays published: map-init's own consumers and the QA harnesses read
+   * it. The density overlay that also used it was removed 2026-12-03. */
   window.__atlasStores = stores;
   window.__atlasCloseCard = closeCard;
   window.__atlasOpenCard = openCard;

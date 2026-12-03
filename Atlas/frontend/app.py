@@ -635,8 +635,7 @@ def _asset_v(name: str) -> str:
 
 
 MAP_SCRIPTS = ("map/map-init.js", "map/atlas-map-filters.js",
-               "map/atlas-map.js", "map/map-viewctl.js",
-               "map/atlas-layers.js", "map/atlas-heat.js")
+               "map/atlas-map.js", "map/map-viewctl.js")
 
 
 def _map_asset_v() -> str:
