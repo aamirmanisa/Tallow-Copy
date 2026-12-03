@@ -1628,3 +1628,24 @@ ol.lead .who{ font-size: 15px; }
 div.chat-row label{ font-size: 13.5px; }
 p > button{ font-size: 13.5px; }
 .card label, .vh + label{ font-size: 10px; }
+
+/* Deferred rendering for long tables (2026-12-03).
+   Per GoogleChrome/modern-web-guidance-src guides/performance/defer-rendering-heavy-content:
+   off-screen, self-contained blocks skip layout and paint until they approach the viewport.
+
+   /stores/ renders 100 rows into a 7,100px tbody inside an 8,798px document, with roughly
+   eight rows above the fold, so 92% of the rows are laid out and painted for nobody.
+
+   The first eight rows are excluded on purpose. The guide makes this MANDATORY: applying
+   content-visibility to above-the-fold elements forces the browser to evaluate visibility
+   boundaries before the first paint and delays the very load it is meant to speed up.
+   The :nth-child bound is fixed markup order, so it stays correct without JS.
+
+   contain-intrinsic-size is MANDATORY alongside auto. Without it the browser collapses each
+   off-screen row to 0px and the scrollbar jumps as rows render in. 71px is the measured
+   row height (7,100px tbody / 100 rows); `auto` makes the browser remember each row's real
+   height once rendered and reuse it instead of the estimate. */
+tbody tr:nth-child(n+9){
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 71px;
+}
