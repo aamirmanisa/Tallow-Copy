@@ -1,0 +1,104 @@
+/* Atlas — motion layer B + A count-ups + C parallax (owner-approved 2026-11-01).
+   The owner asked for all three directions layered on the shipped B baseline.
+
+   SCOPE: transforms, opacity and shadow only. No colour, type, spacing, radius or layout
+   change. The locked composition is unchanged once everything settles.
+
+   Merge policy — the three directions overlap, so precedence is explicit:
+     · entrance  : B (rise 14px + scale) WINS. C's slide-left is not applied; stacking two
+                   entrance transforms on one element makes both look broken.
+     · hover     : B (lift 2px, warm shadow). C's header nudge is added as an accent only,
+                   since it moves a different element (.blk-hd) and cannot collide.
+     · page      : B soft fade. A is fully covered by this, so A adds nothing here.
+     · count-up  : A's, unchanged — the only one of the three that had it.
+     · parallax  : C's, unchanged — the only one that had it.
+   ========================================================================== */
+
+/* ---------- entrance reveal (B) ---------- */
+.reveal {
+  opacity: 0;
+  transform: translateY(14px) scale(.985);
+  transition: opacity .5s cubic-bezier(.2, .7, .3, 1),
+              transform .5s cubic-bezier(.2, .7, .3, 1);
+}
+.reveal.in { opacity: 1; transform: none; }
+
+/* ---------- tactile hover (B) ---------- */
+.blk, .dept-card, .prod {
+  transition: transform .18s cubic-bezier(.2, .7, .3, 1),
+              box-shadow .18s cubic-bezier(.2, .7, .3, 1);
+}
+/* Hover lift requires hover intent. On touch, :hover sticks to the last tapped element, so
+   .blk / .dept-card / .prod keep a full drop shadow indefinitely (measured on tablet in
+   Firefox and WebKit). Scope to precision pointers; touch never enters the state. */
+@media (hover:hover) and (pointer:fine){
+  .blk:hover, .dept-card:hover, .prod:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 10px 24px -12px rgba(60, 40, 20, .28);
+  }
+}
+
+/* ---------- signal accent (C): the section head drifts with its card ---------- */
+.blk-hd { transition: transform .3s cubic-bezier(.16, 1, .3, 1); }
+@media (hover:hover) and (pointer:fine){
+  .blk:hover .blk-hd { transform: translateX(3px); }
+}
+
+/* ---------- soft page fade (B) ---------- */
+.page { animation: atlasPageFade .26s ease-out both; }
+@keyframes atlasPageFade { from { opacity: 0 } to { opacity: 1 } }
+
+/* ---------- C: the watermark gets its own compositor layer ----------
+   Parallax is driven by a scroll listener that writes transform. Promoting the element
+   once is cheaper than the browser re-deciding on every frame. */
+.watermark { will-change: transform; }
+
+/* ---------- smooth anchor scrolling ---------- */
+html { scroll-behavior: smooth; }
+
+/* ---------- the 43px fix: .sh is align-items:baseline, which clamps a flex child to the
+   line box and ignores min-height. align-self is what frees it. ---------- */
+.sh > a {
+  display: flex !important;
+  align-items: center !important;
+  align-self: stretch !important;
+  /* 45px, not 44: align-self:stretch + baseline rounding rendered 43.3px at 11px/1,
+     under the 44px minimum. This !important rule is the one that actually wins, so
+     changing shell-v2.css alone had no effect. */
+  min-height: 45px !important;
+}
+
+/* ---------- motion must never be required to read the page ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .reveal { opacity: 1 !important; transform: none !important; }
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .blk:hover, .dept-card:hover, .prod:hover { transform: none; }
+  .blk:hover .blk-hd { transform: none; }
+  .watermark { transform: none !important; will-change: auto; }
+}
+
+/* Filter-navigation progress bar (2026-12-03).
+   Purely feedback for an in-flight page load; see assets/stores-nav-feedback.js.
+   Colour is the existing --clay token (resolved in atlas-utils.css). */
+.atlas-navbar{
+  position: fixed; top: 0; left: 0; height: 2px; width: 100%;
+  background: var(--clay);
+  transform: scaleX(0); transform-origin: 0 50%;
+  opacity: 0; pointer-events: none; z-index: 9999;
+  transition: transform .45s cubic-bezier(.22,.61,.36,1), opacity .2s linear;
+}
+.atlas-navbar.is-on{
+  opacity: 1;
+  transform: scaleX(.82);           /* eases toward the end, never fakes completion */
+}
+
+/* Reduced motion: no travel, but the bar must still say "something is happening". */
+@media (prefers-reduced-motion: reduce) {
+  .atlas-navbar { transition: opacity .2s linear; transform: none; }
+  .atlas-navbar.is-on { transform: none; opacity: 1; background: var(--clay); }
+}

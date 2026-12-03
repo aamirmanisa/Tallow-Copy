@@ -1960,6 +1960,7 @@ def stores_page(self, q: str = "", page_no: int = 1, sort: str = "", state: str 
                 page=page_no, pages=pages_total, action=f"{PREFIX}/stores",
                 prev=prev_link, next=next_link, anchor=esc(nice_date(f["anchor"])),
                 head=head, chips=chip_html, sort=sort,
+                stores_nav_v=_asset_v("stores-nav-feedback.js"),
                 BIZ_OPTIONS=_biz_options_html(biz),
                 COUNTY_OPTIONS=_county_options_html(county, f["stores"]),
                 v_q=esc(q), v_state=esc(state), v_biz=esc(biz), v_minv=esc(minv),

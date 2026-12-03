@@ -1,0 +1,65 @@
+<p class="eyebrow">Counter register</p>
+<h1>All counters, <em>one row each.</em></h1>
+<p class="lede">{{matchline}} Sorted by year-to-date sales unless you choose otherwise. Anchor: {{anchor}}.</p>
+
+<form class="search stores-filter" action="{{action}}" method="get" role="search">
+  <label class="vh" for="q">Search the register</label>
+  <input id="q" name="q" type="search" value="{{v_q}}" placeholder="Store, street, city, county, ZIP or type" autocomplete="off" enterkeyhint="search" spellcheck="false">
+
+  <label class="vh" for="state">Data state</label>
+  <select id="state" name="state">
+    <option value="" {{st_any}}>All counters</option>
+    <option value="reporting" {{st_reporting}}>With a figure</option>
+    <option value="silent" {{st_silent}}>No figure yet</option>
+  </select>
+
+  <label class="vh" for="biz">Declared type</label>
+  <select id="biz" name="biz">
+    <option value="">Any type</option>
+    {{BIZ_OPTIONS}}
+  </select>
+
+  <label class="vh" for="county">County</label>
+  <select id="county" name="county">
+    <option value="">Any county</option>
+    {{COUNTY_OPTIONS}}
+  </select>
+
+  <label class="vh" for="minv">Minimum year-to-date sales</label>
+  <input id="minv" name="minv" type="text" inputmode="numeric" value="{{v_minv}}" placeholder="Min YTD, e.g. 1m" autocomplete="off" spellcheck="false"{{minv_invalid}} aria-describedby="minv-msg">
+  <!-- Always in the DOM so it is a stable live region; empty when the value parsed.
+       No stylesheet is edited for this: the tokens are already loaded on every route,
+       and flex-basis forces the line break so the message sits under its own field. -->
+  <p class="field-msg" id="minv-msg" role="status" aria-live="polite">{{minv_msg}}</p>
+
+  <label class="vh" for="per">Rows per page</label>
+  <select id="per" name="per">
+    <option value="25" {{opt25}}>25 rows</option>
+    <option value="50" {{opt50}}>50 rows</option>
+    <option value="100" {{opt100}}>100 rows</option>
+  </select>
+
+  <label class="vh" for="sort">Order</label>
+  <select id="sort" name="sort">
+    <option value="">Year to date, high to low</option>
+    <option value="sales_asc" {{sort_sales_asc}}>Year to date, low to high</option>
+    <option value="name" {{sort_name}}>Counter name</option>
+    <option value="city" {{sort_city}}>City</option>
+    <option value="zip" {{sort_zip}}>ZIP</option>
+    <option value="type" {{sort_type}}>Declared type</option>
+  </select>
+
+  <input type="hidden" name="city" value="{{v_city}}">
+  <button type="submit">Apply</button>
+</form>
+
+{{chips}}
+
+<h2>{{counter_head}}</h2>
+{{table}}
+{{nav_note}}
+
+<!-- Feedback for the in-flight filter navigation (2026-12-03). External file, not inline:
+     the CSP is script-src 'self' with no 'unsafe-inline'. Scoped to this route by living
+     here rather than in the shared shell, since only this page has a filter form. -->
+<script src="/assets/stores-nav-feedback.js?v={{stores_nav_v}}" defer></script>
