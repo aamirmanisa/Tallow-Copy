@@ -470,6 +470,10 @@ form.search{display:flex; gap:8px; align-items:stretch}
 h1{
   font:600 clamp(32px,4.2vw,58px)/1.02 var(--font-display);
   letter-spacing:-.03em; margin:0 0 16px; text-wrap:balance;
+  /* A heading can echo user input (the search page prints the raw query).
+     Without this, one unbroken 200-char token cannot wrap and the document
+     grows to 3,576px wide on a 390px viewport. Measured on /search. */
+  overflow-wrap:anywhere;
 }
 h1 em{font-style:normal; color:var(--clay)}
 h2{
