@@ -1,0 +1,441 @@
+/* ── /map filters ────────────────────────────────────────────────────────────────
+   Namespaced atlas-mf-* because map.css is linked from the shared shell and generic
+   names (.btn, .panel, .card, .chip, .row) already belong to other pages.
+
+   The dialog rule is load-bearing. An author `display` on <dialog> beats the UA
+   `dialog:not([open]){display:none}`, so a closed sheet renders as a 380px block in
+   the middle of the page (measured 200x492 in a 2,424px document). display is
+   therefore set ONLY in the [open] state.
+   ─────────────────────────────────────────────────────────────────────────────── */
+
+.atlas-mf-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--line, #E4DACB);
+  background: var(--card, var(--card));
+}
+
+.atlas-mf-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--ink, var(--ink));
+  border-radius: 999px;
+  background: var(--card, var(--card));
+  color: var(--ink, var(--ink));
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.atlas-mf-open:hover { background: var(--paper-2, var(--paper-2)); }
+.atlas-mf-open:focus-visible {
+  outline: 3px solid var(--clay, #C64B2C);
+  outline-offset: 2px;
+}
+
+.atlas-mf-open-badge {
+  display: none;
+  min-width: 20px;
+  height: 20px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--clay, #C64B2C);
+  color: #fff;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+.atlas-mf-open-badge:not([hidden]) { display: inline-flex; }
+.atlas-mf-open-n { color: var(--ink-soft, var(--ink-soft)); font-weight: 500; }
+.atlas-mf-open-n[hidden] { display: none; }
+
+.atlas-mf-count {
+  margin: 0;
+  font-family: "DM Mono", ui-monospace, monospace;
+  font-size: 0.8rem;
+  letter-spacing: 0.04em;
+  /* ink-soft, not muted: muted measured 3.83 on paper, under the 4.5 bar for text */
+  color: var(--ink-soft, var(--ink-soft));
+}
+
+.atlas-mf-clear {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--line, #E4DACB);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink, var(--ink));
+  font: inherit;
+  cursor: pointer;
+}
+.atlas-mf-clear:hover { background: var(--paper-2, var(--paper-2)); }
+.atlas-mf-clear[hidden] { display: none; }
+.atlas-mf-clear:focus-visible {
+  outline: 3px solid var(--clay, #C64B2C);
+  outline-offset: 2px;
+}
+
+.atlas-mf-live {
+  position: absolute;
+  width: 1px; height: 1px;
+  margin: -1px; padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ── legend as the second filter surface ─────────────────────────────────────── */
+.atlas-mf-legend-label {
+  margin: 0 0 6px;
+  font-family: "DM Mono", ui-monospace, monospace;
+  font-size: 0.72rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-soft, var(--ink-soft));
+}
+.atlas-mf-legend-hint {
+  text-transform: none;
+  letter-spacing: 0;
+  font-family: inherit;
+  color: var(--ink-soft, var(--ink-soft));
+}
+
+.atlas-mf-legend { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.atlas-mf-legend li { margin: 0; }
+
+.atlas-mf-legend-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 0 12px 0 9px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink, var(--ink));
+  font: inherit;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+.atlas-mf-legend-btn:hover { background: var(--paper-2, var(--paper-2)); }
+.atlas-mf-legend-btn:focus-visible {
+  outline: 3px solid var(--clay, #C64B2C);
+  outline-offset: 2px;
+}
+/* Selected state is a bar + weight, never a colour inversion: inverting would hide
+   the group colour the reader is using to name the dots. */
+.atlas-mf-legend-btn[aria-pressed="true"] {
+  border-color: var(--ink, var(--ink));
+  background: var(--paper-2, var(--paper-2));
+  box-shadow: inset 3px 0 0 var(--ink, var(--ink));
+  font-weight: 700;
+}
+
+/* ── the sheet ──────────────────────────────────────────────────────────────── */
+.atlas-mf-sheet {
+  width: min(380px, 100vw - 32px);
+  max-height: min(640px, 100dvh - 96px);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--line, #E4DACB);
+  border-radius: 20px;
+  background: var(--card, var(--card));
+  color: var(--ink, var(--ink));
+  overflow: hidden;
+  /* The middle row must be allowed to shrink BELOW its content, else the body paints
+     under the footer instead of scrolling (measured: 724px of rows in a 724px box). */
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  /* NO display here - see the header comment. */
+}
+.atlas-mf-sheet::backdrop { background: rgba(23, 19, 16, 0.42); }
+dialog[open].atlas-mf-sheet { display: grid; }
+
+.atlas-mf-grab { display: none; }
+
+.atlas-mf-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line, #E4DACB);
+}
+.atlas-mf-sheet-title {
+  margin: 0;
+  font-family: Fraunces, Georgia, serif;
+  font-size: 1.05rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.atlas-mf-close {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--line, #E4DACB);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink, var(--ink));
+  font: inherit;
+  cursor: pointer;
+}
+.atlas-mf-close:focus-visible,
+.atlas-mf-apply:focus-visible,
+.atlas-mf-reset:focus-visible,
+.atlas-mf-escape:focus-visible {
+  outline: 3px solid var(--clay, #C64B2C);
+  outline-offset: 2px;
+}
+
+/* min-height:0 is load-bearing: a grid/flex child defaults to min-height:auto, which
+   refuses to shrink below its content and defeats overflow-y entirely. */
+/* The body is the scroll container. min-height:0 lets it shrink inside the grid;
+   max-height is a second, grid-independent bound: the middle row sized to content
+   (measured 724px) whenever the grid template was overridden, which silently
+   disabled overflow-y and painted rows under the sticky footer. */
+.atlas-mf-body {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  min-height: 0;
+  max-height: 100%;
+  padding: 4px 0 8px;
+}
+
+.atlas-mf-footnote {
+  margin: 10px 16px 4px;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--ink-soft, var(--ink-soft));
+}
+
+.atlas-mf-group { border-bottom: 1px solid var(--line, #E4DACB); }
+.atlas-mf-group > summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 16px;
+  font-family: "DM Mono", ui-monospace, monospace;
+  font-size: 0.74rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-soft, var(--ink-soft));
+  cursor: pointer;
+  list-style: none;
+}
+.atlas-mf-group > summary::-webkit-details-marker { display: none; }
+.atlas-mf-group > summary::after {
+  content: "+";
+  margin-left: auto;
+  font-size: 1rem;
+  color: var(--ink-soft, var(--ink-soft));
+}
+.atlas-mf-group[open] > summary::after { content: "−"; }
+.atlas-mf-group > summary:focus-visible {
+  outline: 3px solid var(--clay, #C64B2C);
+  outline-offset: -3px;
+}
+
+.atlas-mf-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 16px;
+  cursor: pointer;
+}
+/* MEASURED DEFECT (Chrome 156, 1440x900): a closed <details> group reported
+   `content-visibility: hidden` on ::details-content, which suppresses PAINT but
+   not layout. Each row inside still measured 44px tall and reported geometry
+   (rowTop 661 vs group 617, i.e. outside its own collapsed group), so any
+   hit-test, scroll calculation or automation that walks .atlas-mf-row saw 188
+   "visible" rows when only 8 were on screen. Worse for assistive tech that
+   navigates by geometry rather than the a11y tree. The fix makes a closed group
+   genuinely not lay out its rows; display is toggled on the group state, which is
+   well-defined in every browser (no reliance on the still-new ::details-content). */
+.atlas-mf-group:not([open]) > .atlas-mf-rows { display: none; }
+
+.atlas-mf-row:hover { background: var(--paper-2, var(--paper-2)); }
+.atlas-mf-row input { width: 20px; height: 20px; margin: 0; accent-color: var(--sage, var(--sage)); flex: none; }
+.atlas-mf-row-text { flex: 1; font-size: 0.9rem; }
+.atlas-mf-row-n {
+  font-family: "DM Mono", ui-monospace, monospace;
+  font-size: 0.76rem;
+  color: var(--ink-soft, var(--ink-soft));
+  font-variant-numeric: tabular-nums;
+}
+/* A zero-yield option stays visible and honest rather than vanishing, so the reader
+   can see WHY it yields nothing. */
+.atlas-mf-row.is-empty { opacity: 0.45; }
+.atlas-mf-row.is-empty .atlas-mf-row-n::after { content: " — 0"; opacity: 0; }
+
+.atlas-mf-mk {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  flex: none;
+}
+.atlas-mf-mk--convenience-store { background: #2563EB; }
+.atlas-mf-mk--smoke-shop        { background: #DB2777; }
+.atlas-mf-mk--liquor-store      { background: #B54708; }
+.atlas-mf-mk--grocery-store     { background: #1A7F37; }
+.atlas-mf-mk--fuel              { background: #7C3AED; }
+.atlas-mf-mk--restaurant        { background: #0F6B84; }
+.atlas-mf-mk--other-unknown     { background: #6B7280; }
+
+.atlas-mf-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 16px;
+  font-size: 0.8rem;
+  color: var(--ink-soft, var(--ink-soft));
+}
+.atlas-mf-field input {
+  flex: 1;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line, #E4DACB);
+  border-radius: 8px;
+  background: var(--paper, var(--paper));
+  color: var(--ink, var(--ink));
+  font: inherit;
+}
+
+.atlas-mf-empty { padding: 14px 16px 18px; }
+.atlas-mf-empty[hidden] { display: none; }
+.atlas-mf-empty-msg { margin: 0 0 10px; font-size: 0.86rem; line-height: 1.45; }
+.atlas-mf-escape {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--ink, var(--ink));
+  border-radius: 999px;
+  background: var(--card, var(--card));
+  color: var(--ink, var(--ink));
+  font: inherit;
+  cursor: pointer;
+}
+.atlas-mf-escape[hidden] { display: none; }
+
+.atlas-mf-foot {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line, #E4DACB);
+}
+.atlas-mf-reset, .atlas-mf-apply {
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 999px;
+  font: inherit;
+  cursor: pointer;
+}
+.atlas-mf-reset {
+  border: 1px solid var(--line, #E4DACB);
+  background: transparent;
+  color: var(--ink, var(--ink));
+}
+.atlas-mf-apply {
+  border: 1px solid var(--ink, var(--ink));
+  background: var(--ink, var(--ink));
+  color: var(--on-night, var(--on-night));
+  font-weight: 600;
+}
+
+/* ── one DOM, three presentations ───────────────────────────────────────────────
+   Breakpoints: bottom sheet <=599, centred 600-899, docked >=900. The docked panel
+   needs body padding so the map's right edge is not hidden behind it. */
+@media (max-width: 620px) {
+  /* Bring the map's top edge into the first screen. Measured at 375x667 before this:
+     hero 239px landed the canvas at y=521 with 146px (22%) of the map visible.
+     Trimming the hero's lede and its vertical padding recovers ~120px without
+     removing any content - the lede stays, it just stops being a wall of text above
+     a map nobody can see. Scoped to .map-page-hero, which exists only in
+     map.html, so no other page is affected. */
+  .map-page-hero { padding-top: 14px; padding-bottom: 10px; }
+  /* Measured at 375x667 after the first pass (canvas top had moved 521 -> 437):
+     masthead 65 + ticker 35 + hero 189 + map-head 54 + filter bar 65 = 408px of
+     chrome before the canvas. The hero's remaining bulk is the eyebrow line and the
+     gap above the h1 - 44px of pure spacing above a 65px heading. Pulling those in
+     is spacing only: no text, control or contrast changes. */
+  .map-page-hero .eyebrow { margin-bottom: 4px; }
+  .map-page-hero h1 { margin-top: 0; margin-bottom: 6px; }
+  .map-page-hero .lede { line-height: 1.45; }
+  .map-page-hero .lede {
+    margin-bottom: 4px;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .map-head { padding: 10px 16px 8px; }
+  /* 54vh of a 667px phone is 360px, which pushed the card's bottom past the fold.
+     44vh keeps a usable drawing area while leaving the next block teasing below. */
+  .map-canvas { height: clamp(260px, 44vh, 420px); }
+
+  .atlas-mf-sheet {
+    width: 100vw;
+    max-width: 100vw;
+    max-height: 88dvh;
+    margin: 12dvh 0 0;
+    border-radius: 28px 28px 0 0;
+    border-bottom: 0;
+    /* 4 tracks on phones: handle, header, scrolling body, footer. Declaring them
+       explicitly stops the handle stealing the header's `auto` track. */
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+  }
+  /* MEASURED CRITICAL DEFECT this fixes: the grab handle is a 4th child of the
+     dialog, but grid-template-rows declares only 3 tracks (auto / 1fr / auto). With
+     the handle `display:block` it took the first `auto` track, so the grid became
+     13px / 0px / 503px / 69px on a 375px phone. The sheet header was squeezed to
+     13px while holding a 44px Close button, which then sat UNDER .atlas-mf-footnote:
+     elementFromPoint at 5 points across the button returned the footnote every time,
+     and Playwright's click timed out. The Close button was visible but not clickable
+     at 375x667 and 393x852; 412px and up were fine (header 64/73px).
+     Pinning the handle to its own fixed track restores the 3 named tracks. */
+  .atlas-mf-grab {
+    display: block;
+    grid-row: 1;
+    width: 44px;
+    height: 5px;
+    margin: 8px auto 0;
+    border-radius: 999px;
+    background: var(--line, #E4DACB);
+  }
+  .atlas-mf-bar { padding: 10px 14px; }
+  .atlas-mf-legend { display: none; }
+  .atlas-mf-legend-label { display: none; }
+}
+
+@media (min-width: 900px) {
+  .atlas-mf-sheet {
+    /* Height must account for the margins, not ignore them: 16 top + H + 16 bottom
+       must stay <= 100dvh. calc(100dvh - 32px) did exactly that on paper but the
+       padding-box plus margins landed at 900px in a 900px viewport. 24px of slack
+       keeps the sheet clear of both edges at every height. */
+    max-height: calc(100dvh - 56px);
+    height: calc(100dvh - 56px);
+    margin: 28px 16px 28px auto;
+    border-radius: 0;
+  }
+  body.atlas-mf-sheet-open .map-stage { padding-right: 412px; }
+}
+
+/* The bar's count line and legend hint are text, so they take the 4.5 bar, not 3:1. */
+@media (prefers-contrast: more) {
+  .atlas-mf-count, .atlas-mf-legend-hint, .atlas-mf-footnote, .atlas-mf-row-n { color: var(--ink, var(--ink)); }
+  .atlas-mf-row.is-empty { opacity: 0.75; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .atlas-mf-open, .atlas-mf-row, .atlas-mf-legend-btn { transition: none; }
+}

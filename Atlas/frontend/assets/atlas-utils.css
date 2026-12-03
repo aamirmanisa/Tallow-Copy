@@ -23,12 +23,12 @@
 .ud6f2af6{margin-top:14px}
 .u5a8941c{padding-bottom:0}
 .u443875c{font-family:var(--font-mono);font-size:12px;background:var(--paper-2);padding:2px 7px;border-radius:6px}
-.u7c35c71{background:#F2EBE1;color:#171310}
-.u1e39c59{background:#171310;color:#F6F0E6}
-.u4e95b38{background:var(--clay);color:#FBF7F1}
-.u43005c1{background:#2E5E4E;color:#E6F1EB}
-.uc37cfe4{background:#D9F45C;color:#171310}
-.u6f8fad4{background:#D9A441;color:#2B1F0D}
+.u7c35c71{background:var(--paper);color:var(--ink)}
+.u1e39c59{background:var(--ink);color:var(--on-night)}
+.u4e95b38{background:var(--clay);color:var(--card)}
+.u43005c1{background:var(--sage);color:#E6F1EB}
+.uc37cfe4{background:var(--lime);color:var(--ink)}
+.u6f8fad4{background:var(--gold);color:#2B1F0D}
 .u81abfec{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
 .u758619b{font-family:var(--font-display);font-size:34px;font-weight:600}
 .u3a6bd8c{font-family:var(--font-display);font-size:24px;font-weight:600}
@@ -48,19 +48,19 @@
 /* Enumerated visual tokens the builder emits (department bars, city swatches,
    department card shapes). Fixed classes rather than inline styles because the
    site sets style-src 'self' with no 'unsafe-inline'. */
-.ufill-0{background:linear-gradient(90deg,#C64B2C,#E9A88F)}
-.ufill-1{background:linear-gradient(90deg,#2E5E4E,#7FA894)}
-.ufill-2{background:linear-gradient(90deg,#D9A441,#EFD28C)}
-.ufill-3{background:linear-gradient(90deg,#4C4139,#A99883)}
+.ufill-0{background:linear-gradient(90deg,#C64B2C,var(--clay-soft))}
+.ufill-1{background:linear-gradient(90deg,var(--sage),#7FA894)}
+.ufill-2{background:linear-gradient(90deg,var(--gold),#EFD28C)}
+.ufill-3{background:linear-gradient(90deg,var(--ink-soft),var(--on-night-m))}
 .ufill-4{background:linear-gradient(90deg,var(--muted),#D8C9B4)}
-.ucity-0{background:#D9F45C}
-.ucity-1{background:#E9A88F}
+.ucity-0{background:var(--lime)}
+.ucity-1{background:var(--clay-soft)}
 .ucity-2{background:#7FA894}
 .ucity-3{background:rgba(246,240,230,.25)}
 .ushape-0{background:radial-gradient(ellipse at 30% 20%,var(--clay) 0%,var(--clay-soft) 70%)}
-.ushape-1{background:radial-gradient(ellipse at 30% 20%,#2E5E4E 0%,#7FA894 70%)}
-.ushape-2{background:radial-gradient(ellipse at 30% 20%,#D9A441 0%,#EFD28C 70%)}
-.ushape-3{background:radial-gradient(ellipse at 30% 20%,#4C4139 0%,#A99883 70%)}
+.ushape-1{background:radial-gradient(ellipse at 30% 20%,var(--sage) 0%,#7FA894 70%)}
+.ushape-2{background:radial-gradient(ellipse at 30% 20%,var(--gold) 0%,#EFD28C 70%)}
+.ushape-3{background:radial-gradient(ellipse at 30% 20%,var(--ink-soft) 0%,var(--on-night-m) 70%)}
 .ushape-4{background:radial-gradient(ellipse at 30% 20%,var(--muted) 0%,#D8C9B4 70%)}
 
 /* .tw table wrapper: referenced by 20 templates but never styled, so wide tables
@@ -148,8 +148,8 @@ form.search button[type=submit]:hover{background:var(--clay)}
      --clay  #C64B2C : 3.58 on --paper-2, 3.99 on --paper, 4.43 on --card
 
    Darkened one step each, hue held constant:
-     --muted #6E6151 : 4.56 / 5.08 / 5.64  -> passes all three surfaces
-     --clay  #AA3C21 : 4.72 / 5.25 / 5.83  -> passes all three, and white-on-clay = 6.22
+     --muted var(--muted) : 4.56 / 5.08 / 5.64  -> passes all three surfaces
+     --clay  var(--clay) : 4.72 / 5.25 / 5.83  -> passes all three, and white-on-clay = 6.22
 
    These are overrides, not edits: locked.css keeps its exact md5. Overriding here means the
    change is reversible by deleting this block, and the locked reference stays authoritative.
@@ -160,7 +160,7 @@ form.search button[type=submit]:hover{background:var(--clay)}
 }
 
 /* .k-num small is hardcoded to color:var(--muted) at locked.css:262 regardless of the
-   card's surface. On the dark KPI tile (.card.dark, background --night #171310) that
+   card's surface. On the dark KPI tile (.card.dark, background --night var(--ink)) that
    renders --muted on near-black = 3.07:1, below AA. Inside a dark card the currency
    glyph must use an on-night token instead. Scoped to .dark so light cards keep --muted. */
 .card.dark .k-num small{color:var(--on-night-m)}
@@ -168,10 +168,10 @@ form.search button[type=submit]:hover{background:var(--clay)}
 /* FIX-2026-10-31-A11Y — additive, token-neutral. :root and locked.css untouched.
    Three measured defects on the live site:
 
-   1. INVISIBLE TEXT. .card.dark repaints the tile to --night (#171310) but .rlist keeps the
-      light-surface ink tokens (locked.css:325 .rlist div = --ink-soft #4C4139, :327 .rlist b =
-      --ink #171310). Measured on the live City-concentration card: the label renders 1.87:1 and
-      the percentage renders #171310 on #171310 = 1.00:1, i.e. invisible. This is the same bug
+   1. INVISIBLE TEXT. .card.dark repaints the tile to --night (var(--ink)) but .rlist keeps the
+      light-surface ink tokens (locked.css:325 .rlist div = --ink-soft var(--ink-soft), :327 .rlist b =
+      --ink var(--ink)). Measured on the live City-concentration card: the label renders 1.87:1 and
+      the percentage renders var(--ink) on var(--ink) = 1.00:1, i.e. invisible. This is the same bug
       already patched for .k-num small; that fix was scoped to one selector and missed the list.
       Re-point dark-card descendants at the on-night tokens. Scoped to .card.dark so light cards
       keep their ink tokens unchanged. */
@@ -184,10 +184,10 @@ form.search button[type=submit]:hover{background:var(--clay)}
 a.icon-btn{color:var(--ink)}
 a.icon-btn svg{color:var(--ink);stroke:currentColor}
 
-/* 3. Gold avatar. locked.css:154 sets color:#fff on .avatar, which on the --gold (#D9A441)
-   variant measures 2.25:1. --on-night (#F6F0E6) is the on-surface token used by every other
+/* 3. Gold avatar. locked.css:154 sets color:#fff on .avatar, which on the --gold (var(--gold))
+   variant measures 2.25:1. --on-night (var(--on-night)) is the on-surface token used by every other
    on-dark surface, and keeps the clay/sage variants passing. */
-/* .avatar reverted 2026-10-31 15:59. --on-night (#F6F0E6) on --gold #D9A441 measures
+/* .avatar reverted 2026-10-31 15:59. --on-night (var(--on-night)) on --gold var(--gold) measures
    1.98:1, WORSE than the #fff (2.25:1) it replaced, so the patch was a regression and was
    removed rather than shipped. Both still fail 4.5:1; any fix needs a design decision about
    the gold avatar variant. Logged as UPGRADE-PLAN W4. */
@@ -198,6 +198,14 @@ a.icon-btn svg{color:var(--ink);stroke:currentColor}
    Standard visually-hidden clip pattern; it affects no visible element and no token. */
 .vh{position:absolute!important;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;
     clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}
+
+/* FIX-FIELDMSG (2026-11-16) — additive, token-neutral. /stores marks a junk Min-YTD
+   value invalid and announces it; the message paragraph needs to sit under its own field
+   instead of sharing the filter row. Inline style= was used first and is dropped by the
+   CSP (style-src 'self'), leaving the text unstyled and inline — measured in review.
+   .field-msg is a new class; it sets no token and changes no existing selector. */
+.field-msg{flex-basis:100%;margin:4px 0 0;font-size:13px;line-height:1.35;color:var(--clay)}
+.field-msg:empty{display:none}
 
 /* FIX-LAYOUT (2026-10-31) — additive, token-neutral. No :root, no type, no colour change.
    L1: .bar-row (locked.css:312) pins the label column to a hard 96px. Its .name is 10px
@@ -383,7 +391,7 @@ a.icon-btn svg{color:var(--ink);stroke:currentColor}
    declared; nothing outside max-width:1080px; reversible by deleting this block. */
 @media (max-width:1080px){
   .sidebar{flex-wrap:wrap;row-gap:0;column-gap:0;max-width:100%}
-  .brand{margin-left:auto;order:2}
+  .sidebar .brand{margin-left:auto;order:2}
   .nav{order:1;flex:1 0 100%;min-width:0;overflow-x:auto}
   /* supersede the fade experiments */
   .sidebar::after{content:none;display:none}
@@ -418,8 +426,14 @@ a.icon-btn svg{color:var(--ink);stroke:currentColor}
    the locked rule it completes). */
 @media (max-width:1080px){
   .sidebar{flex-wrap:wrap;row-gap:0;column-gap:0;max-width:100%;overflow-x:visible}
-  .brand{order:1;margin-left:auto}
-  .nav{order:2;flex:1 0 100%;min-width:0;flex-wrap:wrap;
+  /* These two rules were written for a `.sidebar` rail that no longer exists in the
+     shell (verified: 0 elements with class="sidebar" on any route). Their selectors
+     still MATCH `.brand` inside `.mast-in`, so `margin-left:auto` leaked into the
+     masthead and pushed the logo right at every width <=1080px -- measured brand x=751
+     at 861px against a 20px padding edge. Scoping them under .sidebar keeps the rail
+     behaviour wherever a rail exists and removes them from the header entirely. */
+  .sidebar .brand{order:1;margin-left:auto}
+  .sidebar .nav{order:2;flex:1 0 100%;min-width:0;flex-wrap:wrap;
        overflow-x:visible;overflow-y:visible;row-gap:2px}
   .nav a{flex:0 1 auto;min-width:0}
 }
@@ -483,4 +497,32 @@ main a:not([class]){
 main a:not([class]):hover{
   color:var(--clay);
   border-bottom-color:var(--clay);
+}
+
+
+/* FIX-SCROLLCUE-2026-11-14 — owner-approved Option A: a bottom fade on the wide-table frame.
+   DEFECT (measured): on /stores at 390x844 the .tw frame's table ran 1,378px past a clean
+   bottom edge with zero affordance — no shadow, no fade, and scrollbar_px:0 (touch hides it),
+   so nothing on screen said the list continued. .hint-mobile says "scrolls sideways", which
+   does not describe 1,378px of vertical table.
+
+   A mask is pure transparency: no new colour, no shadow value, no radius. The paper shows
+   through, so it cannot drift from the token set, and it disappears on its own where the
+   frame does not scroll.
+
+   GATED, not permanent furniture. The mask is present only on an element stamped
+   data-tbl-cue="bottom" (scrollable, not yet scrolled) or "more" (scrolled, still more below).
+   "top" (scrolled to the end) carries no mask, so the last row is never faded. shell-v2.js
+   stamps the attribute from scrollHeight/clientHeight and clears it on the tail. No JS ->
+   no attribute -> no mask: the frame degrades to exactly what shipped before this block.
+
+   The fade is at the BOTTOM because the page scroller is vertical: on /stores the frame is
+   as wide as the column, so the scroll this cue answers is vertical. */
+.tw[data-tbl-cue="bottom"],
+.tw[data-tbl-cue="more"]{
+  -webkit-mask-image:linear-gradient(to bottom, #000 calc(100% - 28px), transparent 100%);
+          mask-image:linear-gradient(to bottom, #000 calc(100% - 28px), transparent 100%);
+}
+@media (prefers-reduced-motion:no-preference){
+  .tw{transition:-webkit-mask-image .18s linear, mask-image .18s linear}
 }

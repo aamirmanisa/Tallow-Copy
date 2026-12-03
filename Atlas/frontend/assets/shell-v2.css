@@ -5,10 +5,10 @@
    SAME values the locked design ships, so this file can stand alone; it never
    changes a token, only the layout that uses them.
 
-   paper #F2EBE1 · paper-2 #E9DFD0 · card #FBF7F1 · night #171310 · night-2 #221B15
-   ink #171310 · ink-soft #4C4139 · muted #6E6254 · on-night #F6F0E6
-   on-night-m #A99883 · clay #AC4126 · clay-soft #E9A88F · sage #2E5E4E
-   lime #D9F45C · gold #D9A441
+   paper var(--paper) · paper-2 var(--paper-2) · card var(--card) · night var(--ink) · night-2 var(--night-2)
+   ink var(--ink) · ink-soft var(--ink-soft) · muted #6E6254 · on-night var(--on-night)
+   on-night-m var(--on-night-m) · clay #AC4126 · clay-soft var(--clay-soft) · sage var(--sage)
+   lime var(--lime) · gold var(--gold)
    Fraunces 600 · Bricolage Grotesque · DM Mono .18em
    r 12/20/28/999 · gap 18
    ========================================================================== */
@@ -1053,7 +1053,7 @@ a[href="/stores"],
   border:1px solid var(--line, rgba(23,19,16,.14));
   border-radius:999px;
   background:transparent;
-  color:var(--ink, #171310);
+  color:var(--ink, var(--ink));
   cursor:pointer;
   z-index:3;
 }
@@ -1076,7 +1076,7 @@ a[href="/stores"],
 .mob-search-panel.is-open{display:block}
 .mob-search-form{
   position:absolute; left:0; right:0; top:0;
-  background:var(--card,#FBF7F1);
+  background:var(--card,var(--card));
   border-bottom:1px solid var(--line, rgba(23,19,16,.14));
   padding:14px 16px;
   display:flex; align-items:center; gap:10px;
@@ -1092,13 +1092,13 @@ a[href="/stores"],
   border-radius:999px;
   padding:0 16px;
   font:400 16px/1.2 var(--font-ui, system-ui);   /* 16px stops iOS zoom-on-focus */
-  background:var(--paper,#F2EBE1);
-  color:var(--ink,#171310);
+  background:var(--paper,var(--paper));
+  color:var(--ink,var(--ink));
 }
 .mob-search-form input:focus{outline:2px solid var(--clay,#C64B2C); outline-offset:1px}
 .mob-search-close{
   flex:none; min-height:44px; min-width:44px;
-  border:0; background:transparent; color:var(--ink,#171310);
+  border:0; background:transparent; color:var(--ink,var(--ink));
   font:400 13px/1 var(--font-mono, monospace); cursor:pointer; border-radius:999px;
 }
 .mob-search-close:hover{background:rgba(23,19,16,.06)}
@@ -1267,17 +1267,17 @@ a[href="/stores"],
   padding:0;
   border:1px solid var(--line, rgba(23,19,16,.14));
   border-radius:999px;
-  background:var(--card, #FBF7F1);
-  color:var(--ink-soft, #4C4139);
+  background:var(--card, var(--card));
+  color:var(--ink-soft, var(--ink-soft));
   cursor:pointer;
   -webkit-tap-highlight-color:transparent;
   transition:background .18s var(--ease, ease), color .18s var(--ease, ease),
              border-color .18s var(--ease, ease), transform .12s var(--ease, ease);
 }
-.menu-btn:hover{background:var(--night, #171310); border-color:var(--night, #171310); color:var(--on-night, #F6F0E6)}
+.menu-btn:hover{background:var(--night, var(--ink)); border-color:var(--night, var(--ink)); color:var(--on-night, var(--on-night))}
 .menu-btn:active{transform:scale(.94)}
 .menu-btn[aria-expanded="true"]{
-  background:var(--night, #171310); border-color:var(--night, #171310); color:var(--on-night, #F6F0E6);
+  background:var(--night, var(--ink)); border-color:var(--night, var(--ink)); color:var(--on-night, var(--on-night));
 }
 .menu-btn:focus-visible{outline:2px solid var(--clay,#C64B2C); outline-offset:2px}
 
@@ -1348,8 +1348,8 @@ a[href="/stores"],
   position:fixed;
   left:0; right:0; bottom:0;
   z-index:126;
-  background:var(--card, #FBF7F1);
-  color:var(--ink, #171310);
+  background:var(--card, var(--card));
+  color:var(--ink, var(--ink));
   border-radius:20px 20px 0 0;
   padding:0 0 calc(10px + env(safe-area-inset-bottom, 0px));
   box-shadow:0 -18px 46px -14px rgba(23,19,16,.45);
@@ -1396,7 +1396,7 @@ a[href="/stores"],
   font-size:20px; line-height:1; cursor:pointer; padding:0;
   -webkit-tap-highlight-color:transparent;
 }
-.sec-menu-close:hover{background:var(--paper-2, #E9DFD0); color:var(--ink, #171310)}
+.sec-menu-close:hover{background:var(--paper-2, var(--paper-2)); color:var(--ink, var(--ink))}
 .sec-menu-close:focus-visible{outline:2px solid var(--clay,#C64B2C); outline-offset:2px}
 
 .sec-menu-list{display:flex; flex-direction:column; padding:0 6px}
@@ -1406,13 +1406,13 @@ a[href="/stores"],
   padding:0 14px;
   border-radius:12px;
   text-decoration:none;
-  color:var(--ink, #171310);
+  color:var(--ink, var(--ink));
   font:500 14.5px/1 var(--font-ui, system-ui, sans-serif);
   -webkit-tap-highlight-color:transparent;
 }
-.sec-menu-list a:hover{background:var(--paper-2, #E9DFD0)}
+.sec-menu-list a:hover{background:var(--paper-2, var(--paper-2))}
 .sec-menu-list a:focus-visible{outline:2px solid var(--clay,#C64B2C); outline-offset:-2px}
-.sec-menu-list a[aria-current="page"]{background:var(--paper-2, #E9DFD0); font-weight:600}
+.sec-menu-list a[aria-current="page"]{background:var(--paper-2, var(--paper-2)); font-weight:600}
 .sec-menu-dot{
   width:7px; height:7px; flex:none; border-radius:50%;
   background:rgba(23,19,16,.35);
@@ -1505,7 +1505,7 @@ body.sec-menu-open{scrollbar-gutter:stable}
     margin-right: 8px;
     font: 600 13px/1 var(--font-ui, system-ui, sans-serif);
     letter-spacing: -0.01em;
-    color: var(--ink, #171310);
+    color: var(--ink, var(--ink));
     order: -1;
   }
   .masthead[data-sec="overview"] .mast-actions::before { content: "Overview"; }
