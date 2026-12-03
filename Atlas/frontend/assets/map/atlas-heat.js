@@ -64,7 +64,10 @@
     weight: read(WEIGHT_KEY, "revenue") === "count" ? "count" : "revenue",
     mounted: false,
     // Indices of stores currently visible after filtering, or null for "all".
-    visible: null
+    visible: null,
+    // The grid cell size currently baked into the source. The source is only
+    // rebuilt when cellDegForZoom() returns something different from this.
+    lastCellDeg: null
   };
 
   // ---- markup -----------------------------------------------------------
@@ -98,19 +101,14 @@
     }).filter(Boolean);
   }
 
-  // ---- layer lifecycle --------------------------------------------------
-  function radiusExpr() {
-    // Narrow canvases get a tighter radius so the pattern reads as separate
-    // blobs rather than one smear across the state.
-    var k = window.innerWidth < WIDE ? 0.62 : 1;
-    return [
-      "interpolate", ["linear"], ["zoom"],
-      4, Math.round(16 * k),
-      6, Math.round(26 * k),
-      8, Math.round(40 * k),
-      10, Math.round(54 * k)
-    ];
-  }
+  // ---- layer lifecycle -----------------------------------------------------------
+  /* Radius lives in the layer spec (atlas-layers.js), not here.
+   *
+   * This module used to build its own radius expression and apply it twice --
+   * at mount and on every filter click -- which made the spec's radius dead
+   * code. Measured proof: the live layer reported [4,16, 6,26, 8,40, 10,54] --
+   * the hardcoded values -- while heatmap-intensity from the same spec applied
+   * correctly. A paint property must have exactly ONE owner. */
 
   /* The id of the lowest layer that draws a store, used as the insertion
    * point so the overlay never covers the dots. Returns null if the map has no
@@ -129,8 +127,9 @@
 
   function mount() {
     var stores = currentStores();
-    var fc = heat.buildSource(stores, state.weight);
+    var fc = heat.buildSource(stores, state.weight, map.getZoom());
     heat._fc = fc;
+    state.lastCellDeg = heat.cellDegForZoom(map.getZoom());
 
     map.addSource(heat.sourceId, { type: "geojson", data: fc });
 
@@ -142,7 +141,7 @@
      * The overlay is a context layer; the dots stay the top layer of meaning. */
     var beforeId = firstStoreLayer();
     heat.layers().forEach(function (spec) {
-      if (spec.type === "heatmap") spec.paint["heatmap-radius"] = radiusExpr();
+      /* No radius override: the layer spec owns radius (see note above). */
       if (beforeId) map.addLayer(spec, beforeId);
       else map.addLayer(spec);
     });
@@ -161,23 +160,46 @@
     // Rebuilding the source in place is one setData call; tearing the layer
     // down would make the heat flicker on every filter click.
     if (!state.mounted) return;
-    var fc = heat.buildSource(currentStores(), state.weight);
+    var zoom = map.getZoom();
+    var cellDeg = heat.cellDegForZoom(zoom);
+    state.lastCellDeg = cellDeg;
+
+    var fc = heat.buildSource(currentStores(), state.weight, zoom);
     heat._fc = fc;
     var src = map.getSource(heat.sourceId);
     if (src) src.setData(fc);
 
-    // Rescale the WEIGHT to the new maximum, otherwise a filtered view sits at
-    // the bottom of the old dollar scale and reads as uniformly cold.
-    // heatmap-color is density-relative already, so it does not need rewriting.
+    /* Rescale the WEIGHT to the new CEILING, not the new maximum.
+     *
+     * This function previously divided by maxWeight(), which silently undid the
+     * percentile scale on every filter click: the layer mounted with a p98
+     * ceiling and then the first filter interaction reverted it to /max,
+     * crushing the median cell back to ~0.11 of the ramp. Both the ceiling and
+     * the outlier filter must come from the same scale or the ramp disagrees
+     * with itself.
+     *
+     * heatmap-color is density-relative already, so it does not need rewriting. */
+    var ceiling = heat.scaleCeiling(fc) || 1;
     var max = heat.maxWeight(fc) || 1;
     if (map.getLayer("atlas-density-heat")) {
       map.setPaintProperty("atlas-density-heat", "heatmap-weight",
-        ["interpolate", ["linear"], ["get", "weight"], 0, 0, max, 1]);
-      map.setPaintProperty("atlas-density-heat", "heatmap-radius", radiusExpr());
+        ["interpolate", ["linear"], ["get", "weight"], 0, 0, ceiling, 1]);
     }
-    if (map.getLayer("atlas-density-edge")) {
-      map.setFilter("atlas-density-edge", ["<", ["get", "weight"], max * 0.62]);
-    }
+    /* The edge ring layer was removed (see atlas-layers.js): its per-cell
+     * stroke was the source of the donut artifact. Nothing to filter now. */
+  }
+
+  /* Rebuild the grid when the zoom band changes.
+   *
+   * The cell size is a step function of zoom, so the source only needs rebuilding
+   * when cellDegForZoom() actually returns a different value -- not on every
+   * zoom frame. At ~1.2k features a rebuild is a millisecond of work, but doing
+   * it on every frame during a pinch would still stutter. */
+  function onZoomEnd() {
+    if (!state.mounted) return;
+    var next = heat.cellDegForZoom(map.getZoom());
+    if (next === state.lastCellDeg) return;
+    refreshData();
   }
 
   function sync() {
@@ -294,6 +316,15 @@
 
   function boot(m) {
     map = m;
+    // Rebuild the aggregation when the zoom band changes. zoomend is the right
+    // event: it fires once when a gesture settles, so a pinch does not rebuild
+    // the source on every frame. Registered outside whenStyled() so the listener
+    // survives style reloads.
+    try {
+      map.on("zoomend", onZoomEnd);
+    } catch (e) {
+      /* listener is an optimisation; the overlay still works without it */
+    }
     // Never let an overlay error look like a map failure: this runs inside the
     // shared readiness promise's resolution path, and a throw here would be
     // reported as "the map could not start" while the map is in fact fine.

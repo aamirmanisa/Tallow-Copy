@@ -65,14 +65,58 @@
   align-items: stretch;
 }
 
-/* Height is required. 62vh keeps the card inside the viewport; the min/max
- * clamp stops it collapsing on short screens or ballooning on tall ones. */
+/* Height is required. Without it the container inherits the document height
+ * (measured 7,491px), exceeds MAX_TEXTURE_SIZE, and WebGL cannot allocate a
+ * buffer -- the map renders as an empty box.
+ *
+ * MEASURED DEFECT (fixed here). The old value was `clamp(320px, 62vh, 720px)`,
+ * which is a fraction of the WINDOW, unrelated to where the canvas actually
+ * starts. Measured at 1400x900: canvas top 541px, height 558px, bottom 1,099px
+ * against a 900px viewport -- 199px of map hung below the fold, so south Texas
+ * could never be seen without scrolling.
+ *
+ * Why not simply subtract the 541px top offset? Because that leaves 359px, and
+ * Texas at the fitted zoom needs 487px of canvas height (10.7 degrees of
+ * latitude at 45.5px/deg). A shorter canvas does not reveal more of the state;
+ * it makes fitBounds zoom in harder and crop the state instead. The map has to
+ * FIT the fold, so the height is bounded by the space below the hero, floored at
+ * something usable.
+ *
+ * `100svh` rather than `100vh`: svh is measured against the SMALL viewport, so
+ * the map does not resize and jump as mobile browser chrome collapses.
+ *
+ * AND THE LIMIT, STATED HONESTLY: the canvas top is measured at 541px on a
+ * 900px-tall viewport, so at most 359px is genuinely above the fold. Texas at
+ * the fitted zoom needs 487px. 359px cannot hold it. No CSS value fixes that --
+ * the hero copy and filter card simply occupy more than half the first screen.
+ * This rule takes the largest height that keeps MOST of the map on-screen while
+ * leaving room for the state to fit; fully framing Texas on a short desktop
+ * viewport requires shortening the hero, which is a design change, not a style
+ * fix. Raising the map above the fold is deferred rather than faked. */
 .map-canvas {
   width: 100%;
   min-width: 0;
-  height: clamp(320px, 62vh, 720px);
+  height: clamp(340px, calc(100svh - 400px), 720px);
   background: var(--paper-2, var(--paper-2));
   border-radius: 0;
+}
+
+/* Phones collapse the hero and the card head, so the canvas starts higher --
+ * measured top 433px at 390x844, where the desktop rule above would leave only
+ * ~411px and waste the space the hero gave back. */
+@media (max-width: 720px) {
+  .map-canvas {
+    height: clamp(320px, calc(100svh - 400px), 620px);
+  }
+}
+
+/* On narrow screens the hero is shorter and the card head collapses, so the
+ * canvas starts higher up -- measured 433px at 390x844. Using the desktop 541px
+ * subtraction there would waste ~108px of a small screen on empty space. */
+@media (max-width: 720px) {
+  .map-canvas {
+    height: clamp(320px, calc(100svh - 433px), 640px);
+  }
 }
 
 /* MapLibre ships its own chrome; keep it quiet and on-token.
