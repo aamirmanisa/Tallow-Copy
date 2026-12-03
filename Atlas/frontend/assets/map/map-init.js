@@ -111,6 +111,15 @@
   var style = {
     version: 8,
     glyphs: "/assets/map/glyphs/{fontstack}/{range}.pbf",
+    // The style referenced icon-image for town dots, capitals, stations, the
+    // minor-road arrow and road shields, but declared no sprite, so every one of
+    // those lookups failed and MapLibre logged 'Image "townspot" could not be
+    // loaded' on load. Town labels therefore rendered with no leading dot.
+    // The sheet is generated in the locked palette (qa/hexproof/make_sprite.py):
+    // 20 icons, one 24x24 cell each, 1x and @2x pairs.
+    // MapLibre rejects a relative sprite path ("Invalid sprite URL ... must be
+    // absolute"), so build it from the current origin.
+    sprite: window.location.origin + "/assets/map/sprite",
     sources: {
       protomaps: {
         type: "vector",
@@ -461,91 +470,10 @@
   try { index = JSON.parse((idxNode && idxNode.textContent) || "{}"); } catch (e) { index = {}; }
 
 
-  // ---- street view -------------------------------------------------------
-  // Lazy on first open: the map is browsed far more than any one store, so loading the
-  // Maps API with the page would bill a panorama for a card that may never be opened.
-  var svPano = null, svKey = "", svLoading = false;
-
-  function svAimAt(pano, plat, plng, slat, slng) {
-    // Bearing from the pano camera to the store, so the view faces the building rather than
-    // true north. Coincident points (store geocoded from the pano itself) leave heading 0.
-    if (Math.abs(plat - slat) < 1e-6 && Math.abs(plng - slng) < 1e-6) return;
-    var rad = Math.PI / 180;
-    var dLng = (slng - plng) * rad;
-    var y = Math.sin(dLng) * Math.cos(slat * rad);
-    var x = Math.cos(plat * rad) * Math.sin(slat * rad) -
-            Math.sin(plat * rad) * Math.cos(slat * rad) * Math.cos(dLng);
-    var deg = (Math.atan2(y, x) / rad + 360) % 360;
-    try { pano.setPov({ heading: deg, pitch: 0 }); } catch (e) {}
-  }
-
-  function svShow(coords) {
-    if (!coords || coords.length < 2) return;
-    var slng = coords[0], slat = coords[1];
-    var host = document.getElementById("map-card-sv-pano");
-    var box = host && host.parentNode;
-    var key = document.documentElement.getAttribute("data-gmaps-key") || "";
-    if (!host || !box || !key) return;          // no key: placeholder stands
-
-    var k = slat + "," + slng;
-    if (k === svKey && svPano) {                // same store re-opened: just re-show
-      try { svPano.setVisible(true); } catch (e) {}
-      return;
-    }
-
-    function place() {
-      if (!svPano) {
-        svPano = new google.maps.StreetViewPanorama(host, {
-          position: { lat: slat, lng: slng },
-          pov: { heading: 0, pitch: 0 },
-          zoom: 1,
-          addressControl: false,
-          fullscreenControl: false,
-          motionTracking: false,
-          imageDateControl: false,
-          panControl: true,
-          zoomControl: false,       // 104px tall: zoom buttons would cover the scene
-          linksControl: true
-        });
-        svPano.addListener("status_changed", function () {
-          // ZERO_RESULTS = no published imagery here. Keep the placeholder rather than an
-          // empty dark box that reads as a failure.
-          if (svPano.getStatus() === "ZERO_RESULTS") box.classList.remove("has-pano");
-        });
-      } else {
-        svPano.setPosition({ lat: slat, lng: slng });
-        svPano.setVisible(true);
-      }
-      box.classList.add("has-pano");
-      svKey = k;
-
-      // Aim once the settled pano's own camera position is known. Non-fatal if it fails.
-      if (google.maps.StreetViewService) {
-        new google.maps.StreetViewService().getPanorama(
-          { location: { lat: slat, lng: slng }, radius: 50 },
-          function (data, status) {
-            if (status !== "OK" || !data || !data.location || !data.location.latLng) return;
-            svAimAt(svPano, data.location.latLng.lat(), data.location.latLng.lng(), slat, slng);
-          });
-      }
-      // The card slides in; the pano is a canvas sized at construction.
-      setTimeout(function () {
-        if (svPano && google.maps.event) google.maps.event.trigger(svPano, "resize");
-      }, 340);
-    }
-
-    if (window.google && google.maps && google.maps.StreetViewPanorama) { place(); return; }
-    if (svLoading) return;
-    svLoading = true;
-    var s = document.createElement("script");
-    s.src = "https://maps.googleapis.com/maps/api/js?key=" + encodeURIComponent(key) +
-            "&v=weekly&loading=async&callback=__atlasMapSvBoot";
-    s.async = true;
-    s.onerror = function () { svLoading = false; };
-    window.__atlasMapSvBoot = function () { svLoading = false; place(); };
-    document.head.appendChild(s);
-  }
-
+  // ---- outbound map links ------------------------------------------------
+  // Street View was removed site-wide (owner 2026-12-01). The Maps deep links below are
+  // plain address-based URLs: no API key, no billing, no third-party script. They are the
+  // only map affordance the detail card offers now.
 
   var card = document.getElementById("map-card");
 
@@ -570,59 +498,16 @@
     card.removeAttribute("aria-labelledby");
   }
 
-  // ---- card street view: full screen ------------------------------------
-  // One pano instance, two sizes. Growing the same element keeps a single canvas and a single
-  // imagery fetch; building a second panorama for the full screen view would fetch twice.
-  function setCardFull(on) {
-    if (!card) return;
-    var sv = card.querySelector(".map-card-sv");
-    if (!sv) return;
-    sv.classList.toggle("is-full", on);
-    document.body.classList.toggle("sv-card-locked", on && sv.classList.contains("has-pano"));
-    var btn = sv.querySelector("[data-sv-card-fullscreen]");
-    if (btn) {
-      btn.setAttribute("aria-label", on ? "Exit full screen street view" : "Show street view full screen");
-      btn.textContent = on ? "Close" : "Full screen";
-    }
-    // The pano is a canvas sized at construction; it has to be told to re-measure after
-    // the container changes size, or it keeps rendering at the old 104px scale.
-    setTimeout(function () {
-      if (svPano && google && google.maps && google.maps.event) {
-        google.maps.event.trigger(svPano, "resize");
-      }
-    }, 60);
-  }
-
+  // ---- card: escape handling ---------------------------------------------
+  // Street View's full-screen sub-state no longer exists, so Escape has one job: close the
+  // card. The innermost-first ordering is kept for <dialog>, which owns its own Escape.
   if (card) {
-    card.addEventListener("click", function (ev) {
-      if (ev.target.closest("[data-sv-card-fullscreen]")) {
-        ev.preventDefault();
-        ev.stopPropagation();
-        setCardFull(true);
-        return;
-      }
-      if (ev.target.closest("[data-sv-card-minimise]")) {
-        ev.preventDefault();
-        ev.stopPropagation();
-        setCardFull(false);
-        return;
-      }
-    });
     /* FLEET 2026-11-19 R-1: Escape closed the Street View sub-state but never the card
      * itself -- measured 8/8 presses across 6 widths left is-open=true, so a keyboard user
-     * had to Tab to a 26px close button. One listener, ordered innermost-first: an open
-     * <dialog> keeps its own Escape (do nothing here), then Street View fullscreen, and
-     * only then the card. Consuming the event stops a single press collapsing both the
-     * panorama and the panel underneath it. */
+     * had to Tab to a 26px close button. */
     document.addEventListener("keydown", function (ev) {
       if (ev.key !== "Escape" && ev.key !== "Esc") return;
       if (document.querySelector("dialog[open]")) return;
-      var sv = card.querySelector(".map-card-sv");
-      if (sv && sv.classList.contains("is-full")) {
-        setCardFull(false);
-        ev.preventDefault();
-        return;
-      }
       if (card.classList.contains("is-open")) {
         var back = card.querySelector(".map-card-close") || lastTrigger;
         closeCard();
@@ -724,40 +609,10 @@
 
     var addr = [street, [city, zip].filter(Boolean).join(", ")].filter(Boolean).join(", ");
 
-    // Street View slot. A placeholder frame until Google imagery is wired: it
-    // holds the exact footprint the real panorama will occupy, so swapping it
-    // in changes no layout. The links are address-based (city + ZIP, which the
-    // card already prints) - never the clicked point's coordinates, because a
-    // visitor is not entitled to them.
+    // Outbound map links. Address-based (street + city + ZIP, which the card already
+    // prints) - never the clicked point's coordinates, because a visitor is not entitled
+    // to them. Plain deep links: no API key, no billing, no third-party script.
     if (addr) {
-      var sv = elNew("div", "map-card-sv");
-      // The placeholder art stays as the fallback layer underneath; the panorama is drawn
-      // over it and only revealed once Google attaches a scene at these coordinates.
-      var svPh = elNew("div", "map-card-sv-ph");
-      var svPano = elNew("div", "map-card-sv-pano");
-      svPano.id = "map-card-sv-pano";
-      sv.appendChild(svPh);
-      sv.appendChild(svPano);
-      sv.appendChild(elNew("span", "map-card-sv-k", "Street view"));
-
-      // Expand control. Hidden until a panorama actually attaches (CSS keys off .has-pano),
-      // so it is never a button that does nothing.
-      var svFs = elNew("button", "map-card-sv-fs", "Full screen");
-      svFs.type = "button";
-      svFs.setAttribute("data-sv-card-fullscreen", "1");
-      svFs.setAttribute("aria-label", "Show street view full screen");
-      sv.appendChild(svFs);
-
-      // Back control, only shown while expanded. Minimises, does not navigate - leaving the
-      // map from a full screen view would lose the card the visitor was reading.
-      var svBack = elNew("button", "map-card-sv-back", "\u2190 Back");
-      svBack.type = "button";
-      svBack.setAttribute("data-sv-card-minimise", "1");
-      svBack.setAttribute("aria-label", "Close full screen street view");
-      sv.appendChild(svBack);
-
-      card.appendChild(sv);
-
       var links = elNew("div", "map-card-links");
       var q = encodeURIComponent(addr);
       var gm = elNew("a", "map-card-link is-primary",
@@ -808,7 +663,6 @@
     card.classList.add("is-open");
     cardShow();
     activeKey = key;
-    svShow(coords);
     if (map.getLayer("store-selected")) {
       map.setFilter("store-selected", ["==", ["get", "key"], key]);
     }
