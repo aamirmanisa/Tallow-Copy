@@ -139,7 +139,7 @@
 }
 
 .map-canvas .maplibregl-ctrl-group button:focus-visible {
-  outline: 3px solid #33427A;
+  outline: 3px solid var(--clay);
   outline-offset: -3px;
 }
 
@@ -228,6 +228,15 @@
   display: block;
 }
 
+/* The panel carries the `hidden` attribute in the template, so it is out of the
+   accessibility tree and out of the tab order until a counter is clicked. The UA
+   rule for [hidden] is display:none, but a later author rule (.map-card-panel, or
+   this file's own media queries) can out-rank it, so state it explicitly - the
+   panel's visibility must be decided by ONE class and nothing else. */
+.map-card-panel[hidden] {
+  display: none;
+}
+
 .map-card-head {
   display: flex;
   align-items: flex-start;
@@ -269,8 +278,15 @@
 
 .map-card-close {
   flex: 0 0 auto;
-  width: 26px;
-  height: 26px;
+  /* FLEET 2026-11-19 R-3: 26x26, measured at all 6 widths. The visual glyph is unchanged;
+     the hit box is raised to the 44px floor by growing the box and re-centring the mark,
+     so nothing moves but the target. */
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: -9px -9px -9px 0;
   padding: 0;
   border: 0;
   border-radius: 999px;
@@ -336,6 +352,8 @@
 
 .map-card-more {
   width: 100%;
+  /* R-3: measured 36px tall. min-height lifts the target; padding is untouched. */
+  min-height: 44px;
   padding: 9px 16px;
   border: 1px solid rgba(23, 19, 16, 0.16);
   border-radius: 999px;
@@ -456,7 +474,11 @@
 }
 
 .map-card-link {
-  display: block;
+  /* R-3: measured 36.8px tall. min-height only -- inline-centred, so the label stays put. */
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   padding: 8px 14px;
   border: 1px solid rgba(23, 19, 16, 0.16);
   border-radius: 999px;
@@ -511,8 +533,19 @@
  * site-wide.
  */
 
-.map-page-hero h1 em{color:#33427A}
-.map-page-hero .eyebrow::before{background:#33427A}
+.map-page-hero h1 em{color:var(--clay)}
+.map-page-hero .eyebrow::before{background:var(--clay)}
+
+/* CLS GUARD (measured 2026-11-10, /map at 412x915).
+   The hero measured 127px before the webfont settled and 160px after it did: the
+   display face is wider than the Georgia fallback, so the H1 and lede re-wrapped and
+   every element below them — including the 644px map card — dropped 32px. That single
+   reflow is CLS 0.1828 of a 0.2191 page total, i.e. the whole CLS budget for the page.
+   Reserving the settled height means the box is already the size the font needs, so the
+   swap re-wraps text INSIDE a fixed box and nothing moves.
+   min-height is the measured 160px plus 1px of rounding headroom; it is a floor, not a
+   cap, so a longer lede still grows the hero rather than clipping it. */
+.map-page-hero{min-height:161px}
 
 /* Street View inside the map detail card. The placeholder art is the fallback layer; the pano
    is drawn over it and only revealed once Google attaches a scene at these coordinates. */
@@ -540,8 +573,10 @@
   z-index: 3;
   display: none;
   align-items: center;
+  justify-content: center;
   gap: 6px;
-  min-height: 32px;
+  /* R-3 (fleet 2026-11-19): measured 82x32. Raised to the 44px floor; only the box grows. */
+  min-height: 44px;
   padding: 6px 11px;
   border-radius: 999px;
   border: 1px solid rgba(246, 240, 230, 0.28);
@@ -585,3 +620,302 @@ body.sv-card-locked { overflow: hidden; }
    Same fix as the store page tile: hide the chrome rather than rely on layering. */
 body.sv-card-locked .masthead{visibility:hidden}
 body.sv-card-locked .grain{display:none}
+
+/* =========================================================================
+   Map display-size controls - Full screen / Minimise
+   -------------------------------------------------------------------------
+   Two states, toggled by classes on .map-card (and on <html>/<body> for the
+   scroll lock). Classes only, no inline styles, every colour a token.
+
+   Measured facts these rules are built on:
+   - .map-stage is the positioned ancestor; .map-canvas is not positioned, so
+     the control group anchors to .map-stage and sits over the tiles.
+   - The top-RIGHT corner is occupied by MapLibre's 44x88 zoom group and the
+     bottom-right by the attribution widget, so the controls go top-LEFT,
+     which is the only free corner and needs no collision maths.
+   - .map-canvas height clamp(320px, 62vh, 720px) is load-bearing: removing the
+     height makes MapLibre buffer ~7,491px and render an empty map.
+   - The page footer paints ABOVE a position:fixed card (it is position:relative
+     and later in DOM order, inside a static ancestor chain), so z-index on the
+     card cannot win; the footer is stood down while full screen is active.
+
+   COLLISION (fixed 2026-11-21): this group is top-LEFT, which is also where
+   .map-canvas's own error paragraph starts. Measured at 390px before the fix:
+   .map-viewctl [27,441,45,45] and .map-err [19,448,352,163] - the button was
+   painted over the first line of the failure message, so a reader whose map
+   failed could not read why. At 1440px: viewctl [283,591,108,45], err x=273.
+   The group is 45px tall + 8px inset, so the error text is now reserved below
+   it (see .map-err). There was no .map-err rule at all before this: the class
+   was only ever emitted by map-init.js, so the paragraph inherited whatever the
+   canvas gave it.
+   ========================================================================= */
+
+.map-viewctl {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 5;
+  display: flex;
+  gap: 8px;
+  pointer-events: none;          /* the group must not eat map drags */
+}
+
+.map-viewctl-btn {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  /* 45px, not 44: a declared 44 renders 43.3-43.5px at 11px/1 text. */
+  min-height: 45px;
+  min-width: 45px;
+  padding: 0 13px;
+  margin: 0;
+  border: 1px solid var(--line, rgba(23,19,16,.14));
+  border-radius: var(--r-s, 12px);
+  background: var(--card, #FBF7F1);
+  color: var(--ink, #171310);
+  font: 600 11px/1 var(--font-ui, "Bricolage Grotesque", system-ui, sans-serif);
+  letter-spacing: .02em;
+  cursor: pointer;
+  box-shadow: var(--shadow-m, 0 2px 10px rgba(23,19,16,.14));
+  transition: background-color .16s var(--ease, ease), color .16s var(--ease, ease);
+}
+
+.map-viewctl-btn:hover { background: var(--paper-2, #E9DFD0); }
+
+.map-viewctl-btn:focus-visible {
+  outline: 2px solid var(--ink, #171310);
+  outline-offset: 2px;
+}
+
+/* Pressed state carries the design's own emphasis token, so the active state
+   is legible without introducing a colour. */
+.map-viewctl-btn[aria-pressed="true"] {
+  background: var(--ink, #171310);
+  color: var(--on-night, #F6F0E6);
+  border-color: var(--ink, #171310);
+}
+.map-viewctl-btn[aria-pressed="true"]:hover { background: var(--night-2, #221B15); }
+
+/* Icons are drawn from borders, not glyphs, so no font or asset is involved.
+   MEASURED FAULT, fixed here: the first version drew a plain square (full) and
+   a square with a rule (minimise). Read cold off a phone screenshot, a reviewer
+   called them "folder" and "list/collection" toggles - i.e. the two buttons
+   were indistinguishable from unrelated map-layer controls. They are now
+   diagonal expand / collapse arrows, which are unambiguous at 13px. */
+.map-viewctl-ico {
+  position: relative;
+  display: block;
+  width: 13px;
+  height: 13px;
+  flex: 0 0 13px;
+}
+
+/* Expand: a corner bracket plus a diagonal arrow pointing OUT to the corner.
+   MEASURED FAULT: the first two versions drew bare corner brackets, whether
+   mirrored or not, and read cold off a phone screenshot as one repeated
+   "crop/frame" glyph. The diagonal stroke is what makes the direction legible
+   at 13px. Only one control remains, so there is no second glyph to confuse
+   this one with. */
+.map-viewctl-btn .map-viewctl-ico::before {
+  content: "";
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  border: 1.5px solid currentColor;
+  top: 0; left: 0; border-right: 0; border-bottom: 0;
+}
+/* Arrowhead on the outward end, and the diagonal that joins it to the bracket. */
+.map-viewctl-btn .map-viewctl-ico::after {
+  content: "";
+  position: absolute;
+  width: 6px; height: 6px;
+  border-top: 1.5px solid currentColor;
+  border-right: 1.5px solid currentColor;
+  top: auto; bottom: 0; left: auto; right: 0;
+}
+
+/* --- Full screen ------------------------------------------------------- */
+/* Fills the viewport BELOW the sticky masthead, which stays visible so the nav
+   remains reachable. The offset comes from --mast-h, published by
+   map-viewctl.js from the measured masthead height (65px narrow, 71px wide),
+   so no per-breakpoint magic number is needed. */
+.map-card.map-card--full {
+  position: fixed;
+  top: var(--mast-h, 65px);
+  left: 0;
+  right: 0;
+  bottom: 0;
+  margin: 0;
+  border-radius: 0;
+  border: 0;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--card, #FBF7F1);
+}
+
+/* --- Full screen: no rail to clear ------------------------------------- */
+/* WAS: a 238px inset so the fixed left nav rail did not sit over the card and
+   swallow the Full screen / Minimise controls (elementFromPoint over
+   .map-viewctl returned the rail, not the button). The rail was REMOVED on
+   2026-11-21, so that inset is now wrong: `var(--rail, 238px)` fell back to its
+   literal 238px once the token was deleted, opening a dead gutter down the left
+   of the full-screen map. With no rail painted, the card correctly starts at 0.
+   Do not reintroduce an inset unless a fixed left rail returns. */
+
+/* --- Full screen: IMMERSIVE ------------------------------------------- */
+/* The reader asked for the map to fill the view like a dedicated map page, so
+   in full screen the editorial chrome stands down and the map owns the
+   viewport. Measured before this: at 390x844 the canvas was 630px with 184px
+   of chrome above it (coverage block, Filters row, repeated counter count).
+   Filters is deliberately KEPT - it is the one control a map needs - and the
+   count is hidden only beside it because the same figure was already shown
+   twice on screen. */
+.map-card--full .map-head { display: none; }
+.map-card--full .atlas-mf-bar {
+  flex: 0 0 auto;
+  /* The bar's own counters repeat the coverage block that is now hidden; the
+     Filters button is what stays. */
+}
+.map-card--full .atlas-mf-count,
+.map-card--full .map-note { display: none; }
+.map-card--full .atlas-mf-clear { display: none; }
+
+.map-card--full .map-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* The canvas must negotiate, not assert, its height here: 100% of a flex child
+   that has min-height:0 resolves to the space actually left over. */
+.map-card--full .map-canvas {
+  height: 100%;
+  min-height: 220px;
+}
+
+/* --- Scroll lock while full screen ------------------------------------- */
+/* Locking the document is what keeps the footer (and everything else below the
+   fold) from being scrolled into view over the fixed card. */
+html.map-view-full,
+body.map-view-full {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+/* The footer is position:relative and later in DOM order than the card, so it
+   paints above the fixed card however high the card's z-index is; raising a
+   z-index cannot fix an ordering problem inside the same stacking context.
+   Measured: elementFromPoint(960,480) returned FOOTER.site-foot over the card.
+   Stand it down while full screen is active, mirroring sv-card-locked. */
+.map-card--full ~ .site-foot,
+.map-card--full ~ * .site-foot,
+body.map-view-full .site-foot { visibility: hidden; }
+
+/* --- Responsive: keep the controls clear of the map's own chrome -------- */
+/* Narrow: the label goes, the icon and the 45px target stay, so two controls
+   plus the zoom group still fit inside a 320px canvas without overlapping. */
+@media (max-width: 480px) {
+  .map-viewctl { top: 8px; left: 8px; gap: 6px; }
+  .map-viewctl-txt {
+    position: absolute;
+    width: 1px; height: 1px;
+    padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0 0 0 0);
+    white-space: nowrap; border: 0;
+  }
+  .map-viewctl-btn { padding: 0; justify-content: center; }
+}
+
+/* Short landscape phones: the masthead alone is 65px of 375, so the filters
+   row is the only chrome left and it must not push the map off screen. */
+@media (max-height: 480px) {
+  .map-card--full .atlas-mf-bar { padding-top: 4px; padding-bottom: 4px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .map-viewctl-btn { transition: none; }
+}
+
+/* --- Map failure message ------------------------------------------------ */
+/* Emitted ONLY by map-init.js mapFailure() / the map "error" handler: a <p class="map-err">
+   appended inside .map-canvas when WebGL is unavailable or the style fails. No rule existed
+   for it, and the one control row that shares the canvas's top-left corner sat ON TOP of it
+   (see the COLLISION note above the .map-viewctl block).
+
+   The box is reserved, not nudged: top padding clears the control row at BOTH breakpoints
+   (10px top + 45px button wide, 8px + 45px narrow), and the text is held to the centre
+   column so it never runs under the top-RIGHT zoom group either. Sized in em so a longer
+   error string wraps instead of spilling past the canvas.
+
+   Colours are existing tokens only: ink on the same --card surface as the controls, with
+   the accent rule marking it as a state message rather than page prose. */
+.map-err {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  margin: 0;
+  padding: 71px 18px 18px;
+  border-left: 3px solid var(--clay, #C64B2C);
+  background: var(--card, #FBF7F1);
+  color: var(--ink, #171310);
+  font-family: var(--font-ui, "Bricolage Grotesque", system-ui, sans-serif);
+  font-size: 0.86rem;
+  line-height: 1.45;
+  border-radius: 0 0 var(--r-s, 12px) 0;
+  /* Above the tiles, below the control row (z-index 5) so a control is never covered. */
+  z-index: 3;
+}
+
+@media (max-width: 480px) {
+  .map-err { padding-top: 69px; }
+}
+
+@media (min-width: 481px) {
+  /* The top-RIGHT zoom group is 44px wide at top:0/right:0, so the message keeps clear of
+     it on wide screens. On phones it drops clear of that group vertically instead. */
+  .map-err { padding-right: 62px; }
+}
+
+/* NOTE 2026-11-19 — the attribution reads as a pale box on phones (owner circled it).
+   Measured, as served at 390px: widget 113x88 = 7.6% of the 352x371 canvas, and it is
+   OPEN at every width (390/768/1280 all `maplibregl-compact-show`) because the 44px A11Y
+   rules below grew the compact trigger taller than MapLibre's collapse threshold, so it
+   never collapses. Collapsing it by removing `open` was tried and rejected: it renders a
+   BLANK 44x44 white square with the text gone, which is worse and weakens the licence
+   notice. The background is rgba(251,247,241,.88) — a design token (--card), not a bug.
+   Do not hide or shrink the text; if it should stop painting a box, that is a design
+   decision for the owner. */
+
+/* A11Y 2026-11-11 — MapLibre attribution controls were below the 44px target.
+   Measured on the live /map at 390px: summary.maplibregl-ctrl-attrib-button
+   was 16.4px and the "OpenStreetMap" link 14px, both under the gate.
+   The attribution ITSELF is a licence obligation and is not removed or hidden —
+   only its interactive area is enlarged, then the panel is re-anchored so the
+   expanded padding does not push it off the canvas edge.
+   Matches the existing pattern in this file: scope every rule to .map-canvas so
+   no other MapLibre instance on the site is affected. */
+.map-canvas .maplibregl-ctrl-attrib-button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  cursor: pointer;
+}
+.map-canvas .maplibregl-ctrl-attrib a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 4px;
+}
+/* The opened panel must stay reachable once the trigger is 44px tall. */
+.map-canvas .maplibregl-ctrl-attrib.maplibregl-compact {
+  min-height: 44px;
+}
+.map-canvas .maplibregl-ctrl-attrib.maplibregl-compact .maplibregl-ctrl-attrib-inner {
+  line-height: 1.35;
+}
