@@ -28,6 +28,10 @@
 
   // Texas bounds: west, south, east, north. Same bbox the archive was cut to.
   var TX = [[-106.65, 25.84], [-93.51, 36.50]];
+  /* Published so the display-size controls can re-fit after the canvas changes
+   * size (map-viewctl.js). Without a shared reference they would have to
+   * duplicate the Texas bbox, and the two copies would drift. */
+  try { window.__atlasTxBounds = TX; } catch (e) { /* non-fatal */ }
 
   // NOTE: the pmtiles protocol is registered once, by atlas-map.js (entry.js).
   // Registering it again here makes addProtocol throw and abort the whole
