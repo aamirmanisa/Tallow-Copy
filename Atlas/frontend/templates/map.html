@@ -54,7 +54,7 @@
     <div id="atlas-map" class="map-canvas" role="application" aria-label="Map of Texas convenience stores" aria-describedby="map-kbd-help"></div>
     <!-- KEYBOARD EQUIVALENT (audit C3, 2026-11-28). The markers are canvas hit-tests, so
          before this a keyboard or screen-reader user could reach no store record at all:
-         the JSON was a <script> block, not markup. The list below is a real, focusable list
+         the JSON was a script block, not markup. The list below is a real, focusable list
          of links built from the map-stores JSON the page already carries — no extra request.
          Note there is deliberately NO tabindex on #atlas-map: the MapLibre canvas inside it
          already owns tabindex="0" and MapLibre binds pan/zoom to that element, and an earlier
