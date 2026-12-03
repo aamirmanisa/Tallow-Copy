@@ -630,7 +630,15 @@ TEMPLATE = """<!doctype html>
   <p class="watermark" aria-hidden="true">ATLAS</p>
 </footer>
 
-<script src="/assets/shell-v2.bundle.js?v={ASSET_V}" defer></script>
+<!-- Script priority (GoogleChrome/modern-web-guidance-src: optimize-script-priority).
+     shell-v2.bundle.js is the one script the first paint depends on — nav, tabs, theme,
+     the interactive shell. Measured 1,238 ms on the homepage, the second-longest
+     resource. fetchpriority="high" lifts it during discovery.
+     search-suggest.js is deliberately NOT raised: nothing visible depends on it before
+     the first keystroke, so the single high slot is not diluted. The guide caps
+     fetchpriority="high" at 1-2 scripts per page; this is one. Browsers without
+     fetch-priority ignore the attribute. -->
+<script src="/assets/shell-v2.bundle.js?v={ASSET_V}" defer fetchpriority="high"></script>
 <!-- Type-ahead. Loaded separately rather than concatenated into the shell bundle: the
      bundle is hand-maintained and has no build step, so hand-editing it would be an
      untested edit to every page's JS. minisearch.js must come first — search-suggest.js
