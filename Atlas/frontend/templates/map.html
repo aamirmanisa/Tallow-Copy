@@ -26,6 +26,11 @@
       <span class="atlas-mf-open-badge" aria-hidden="true" hidden></span>
     </button>
     <p class="atlas-mf-count" data-total="{{STORE_COUNT}}">{{STORE_COUNT}} counters</p>
+    <!-- Density overlay controls. The toggle renders on every viewport; the
+         weighting switch is added by atlas-heat.js only when the viewport is
+         wide enough to hold it without wrapping the bar (>=620px), because on
+         a phone the useful default is revenue and a second control is clutter. -->
+    <div class="atlas-heat" data-heat-controls></div>
     <button type="button" class="atlas-mf-clear" hidden>Clear all</button>
     <p class="atlas-mf-live" role="status" aria-live="polite"></p>
   </div>
@@ -152,3 +157,5 @@
 <script src="/assets/map/map-init.js?v={{MAP_ASSET_V}}" defer></script>
 <script src="/assets/map/atlas-map-filters.js?v={{MAP_ASSET_V}}" defer></script>
 <script src="/assets/map/map-viewctl.js?v={{MAP_ASSET_V}}" defer></script>
+<script src="/assets/map/atlas-layers.js?v={{MAP_ASSET_V}}" defer></script>
+<script src="/assets/map/atlas-heat.js?v={{MAP_ASSET_V}}" defer></script>

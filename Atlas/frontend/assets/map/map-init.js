@@ -701,6 +701,9 @@
   }
 
   window.__atlasMap = map;
+  // Overlays (atlas-heat.js) aggregate the same store records the map draws,
+  // keyed by index. Published here so they never re-parse the JSON block.
+  window.__atlasStores = stores;
   window.__atlasCloseCard = closeCard;
   window.__atlasOpenCard = openCard;
   window.__atlasActiveKey = function () { return activeKey; };

@@ -421,9 +421,11 @@ def _route_css(section, asset_v, base_dir=None):
     """
     out = ['<link rel="stylesheet" href="/assets/atlas-utils.css?v=%s">' % asset_v]
     if section in _MAP_SECTIONS:
-        mv = _v(base_dir, ("map.css", "map/atlas-map-filters.css")) if base_dir else asset_v
+        mv = _v(base_dir, ("map.css", "map/atlas-map-filters.css",
+                           "map/atlas-heat.css")) if base_dir else asset_v
         out += ['<link rel="stylesheet" href="/assets/map.css?v=%s">' % mv,
-                '<link rel="stylesheet" href="/assets/map/atlas-map-filters.css?v=%s">' % mv]
+                '<link rel="stylesheet" href="/assets/map/atlas-map-filters.css?v=%s">' % mv,
+                '<link rel="stylesheet" href="/assets/map/atlas-heat.css?v=%s">' % mv]
     return "\n".join(out)
 
 

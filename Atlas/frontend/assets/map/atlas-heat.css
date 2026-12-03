@@ -1,0 +1,188 @@
+/* Atlas map — density overlay controls.
+ *
+ * Adaptivity is deliberate, not shrink-to-fit:
+ *
+ *   - Pointer type decides target size (44px coarse, 34px fine), via
+ *     @media (pointer: coarse) rather than a width guess, because a tablet is
+ *     wide and still needs a large target.
+ *   - Width decides whether the weighting switch is shown (see atlas-heat.js,
+ *     620px). Below that the toggle stays a single pill.
+ *   - Reduced motion removes the transitions entirely.
+ *
+ * Colours come from the locked palette only: --clay, --gold, --lime, --ink,
+ * --paper, --line. The overlay is legible over the basemap because it is drawn
+ * semi-transparent on the canvas, not because the controls are opaque.
+ */
+
+.atlas-heat {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+/* ---- toggle ------------------------------------------------------------ */
+.atlas-heat-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--line, #E4DACB);
+  border-radius: 999px;
+  background: var(--paper, #F2EBE1);
+  color: var(--ink-soft, #4C4139);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color .18s var(--ease, ease), background-color .18s var(--ease, ease),
+              border-color .18s var(--ease, ease);
+}
+
+.atlas-heat-toggle:hover {
+  border-color: var(--clay, #AC4126);
+  color: var(--ink, #171310);
+}
+
+.atlas-heat-toggle:focus-visible {
+  outline: 3px solid var(--clay, #AC4126);
+  outline-offset: 2px;
+}
+
+.atlas-heat-toggle.is-on {
+  background: var(--ink, #171310);
+  border-color: var(--ink, #171310);
+  color: var(--on-night, #F6F0E6);
+}
+
+/* The dot is the whole visual state difference at a glance: hollow when off,
+   filled clay when on. It is decorative — aria-pressed carries the meaning. */
+.atlas-heat-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  border: 1.5px solid currentColor;
+  opacity: .55;
+  transition: background-color .18s var(--ease, ease), opacity .18s var(--ease, ease);
+}
+
+.atlas-heat-toggle.is-on .atlas-heat-dot {
+  background: var(--clay, #AC4126);
+  border-color: var(--clay, #AC4126);
+  opacity: 1;
+}
+
+.atlas-heat-toggle:active {
+  transform: translateY(1px);
+}
+
+/* ---- weighting switch -------------------------------------------------- */
+.atlas-heat-weight {
+  display: inline-flex;
+  border: 1px solid var(--line, #E4DACB);
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--paper, #F2EBE1);
+}
+
+.atlas-heat-weight[hidden] {
+  display: none;
+}
+
+.atlas-heat-weight button {
+  min-height: 32px;
+  padding: 0 11px;
+  border: 0;
+  background: transparent;
+  color: var(--muted, #6E6254);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color .18s var(--ease, ease), background-color .18s var(--ease, ease);
+}
+
+.atlas-heat-weight button + button {
+  border-left: 1px solid var(--line, #E4DACB);
+}
+
+.atlas-heat-weight button:hover {
+  color: var(--ink, #171310);
+}
+
+.atlas-heat-weight button[aria-pressed="true"] {
+  background: var(--ink, #171310);
+  color: var(--on-night, #F6F0E6);
+}
+
+.atlas-heat-weight button:focus-visible {
+  outline: 3px solid var(--clay, #AC4126);
+  outline-offset: -3px;
+}
+
+/* ---- touch ---------------------------------------------------------------
+   Coarse pointers get the 44px target regardless of viewport width: a tablet
+   is wide, and width is the wrong signal for target size. */
+@media (pointer: coarse) {
+  .atlas-heat-toggle {
+    min-height: 44px;
+    padding: 0 15px;
+    font-size: 14px;
+  }
+  .atlas-heat-weight button {
+    min-height: 42px;
+    padding: 0 14px;
+    font-size: 13px;
+  }
+}
+
+/* ---- narrow --------------------------------------------------------------
+   The weighting switch is already not rendered below 620px by atlas-heat.js;
+   these rules handle the toggle losing the margin-left:auto so the bar does
+   not leave a ragged gap when the count line wraps. */
+@media (max-width: 620px) {
+  .atlas-heat {
+    margin-left: 0;
+  }
+  .atlas-heat-toggle {
+    font-size: 13px;
+  }
+}
+
+/* ---- preferences -------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  .atlas-heat-toggle,
+  .atlas-heat-toggle .atlas-heat-dot,
+  .atlas-heat-weight button {
+    transition: none;
+  }
+  .atlas-heat-toggle:active {
+    transform: none;
+  }
+}
+
+/* The toggle's label is text, so it takes the 4.5:1 bar, not 3:1. */
+@media (prefers-contrast: more) {
+  .atlas-heat-toggle {
+    color: var(--ink, #171310);
+    border-color: var(--ink, #171310);
+  }
+  .atlas-heat-weight button {
+    color: var(--ink, #171310);
+  }
+  .atlas-heat-toggle.is-on .atlas-heat-dot,
+  .atlas-heat-toggle.is-on {
+    background: var(--ink, #171310);
+  }
+}
+
+/* ---- print ---------------------------------------------------------------
+   The overlay is a screen affordance; a printed map should not advertise a
+   control that cannot be pressed. */
+@media print {
+  .atlas-heat {
+    display: none;
+  }
+}
