@@ -143,6 +143,54 @@
   }
 
   // ── apply ─────────────────────────────────────────────────────────────────────
+  /* ---- URL state -----------------------------------------------------------
+     A filtered map view had no address: no replaceState/pushState anywhere, so a
+     link to "Liquor store in Harris county" could not be shared, bookmarked, or
+     survive a reload. Every filter change funnels through apply(), and state is
+     already mutated by the time we get here, so this is the one seam needed.
+     Keys are short and only written when non-default, so the plain /map URL stays
+     clean. ?biz= may repeat; rev/state are single values; county is a name. */
+  var PARAM = { biz: "biz", rev: "rev", state: "state", county: "county" };
+
+  function urlFor() {
+    var q = [];
+    var add = function (k, v) { q.push(encodeURIComponent(k) + "=" + encodeURIComponent(v)); };
+    for (var i = 0; i < state.biz.length; i++) add(PARAM.biz, state.biz[i]);
+    if (state.rev !== "all") add(PARAM.rev, state.rev);
+    if (state.state !== "all") add(PARAM.state, state.state);
+    if (state.county) add(PARAM.county, state.county);
+    return location.pathname + (q.length ? "?" + q.join("&") : "") + location.hash;
+  }
+
+  function syncUrl() {
+    if (!window.history || !history.replaceState) return;
+    var next = urlFor();
+    if (next !== location.pathname + location.search + location.hash) {
+      try { history.replaceState(null, "", next); } catch (e) { /* file:// or sandboxed */ }
+    }
+  }
+
+  /* Restore from the URL once, before the first apply(). Values are validated
+     against the real option sets so a hand-edited or stale link cannot wedge the
+     map into a state showing nothing with no way back. */
+  function readUrl() {
+    var sp;
+    try { sp = new URLSearchParams(location.search); } catch (e) { return; }
+    if (!sp.toString()) return;
+    var biz = sp.getAll(PARAM.biz).filter(function (v) { return TYP.indexOf(v) !== -1; });
+    if (biz.length) state.biz = biz;
+    var rev = sp.get(PARAM.rev);
+    if (rev && BAND.indexOf(rev) !== -1) state.rev = rev;
+    var st = sp.get(PARAM.state);
+    if (st === "tx" || st === "other") state.state = st;
+    var cty = sp.get(PARAM.county);
+    // Validate against the counties that actually exist. countyOK() alone would
+    // accept any string and filter everything out, leaving an empty map and a
+    // "0 of 2,550" count with no explanation of why.
+    if (cty && CTY.indexOf(cty) !== -1) state.county = cty;
+    syncControls();
+  }
+
   function apply(opts) {
     opts = opts || {};
     if (!layerReady()) {
@@ -173,6 +221,7 @@
        show the same set the map shows. Publish the visible indices and let that module sync.
        Without this the list kept offering stores the filtered map had removed. */
     if (window.__atlasKbdSync) { try { window.__atlasKbdSync(keep); } catch (e) {} }
+    syncUrl();
     return { shown: keep.length, total: TOTAL };
   }
 
@@ -558,6 +607,10 @@
 
   // Expose for verification; no other globals.
   window.__atlasFilter = { state: state, apply: apply, total: TOTAL, bandOf: bandOf };
+
+  // Adopt any state carried in the URL before the first paint, so a shared link
+  // opens on the same view it was copied from.
+  readUrl();
 
   // First paint: everything shown, counts as served. Filtering is deferred until the
   // map has actually built its layers; the controls are populated either way.
