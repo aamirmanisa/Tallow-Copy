@@ -1,0 +1,23 @@
+<p class="eyebrow">Door {{n}}</p>
+<h1>{{h1}}</h1>
+<p class="lede">{{covers}}</p>
+
+<div class="banner-state">
+  <!-- A11Y 2026-11-21: this was &lt;h3&gt; directly under the page &lt;h1&gt;, skipping a level (axe/critical).
+       It must stay an &lt;h3&gt;: the served stylesheet paints &lt;h3&gt; at 17px Fraunces via `h3`, and
+       changing the tag to &lt;h2&gt; would silently restyle the banner, which the design lock forbids.
+       role="heading" + aria-level="2" repairs the OUTLINE for assistive tech while the tag — and
+       therefore the rendering — stays byte-identical. Do not "simplify" this to an h2. -->
+  <h3 role="heading" aria-level="2">Nothing published on this door</h3>
+  <p>This door needs <code>{{needs}}</code>. Until that is attached, no figure is published here — a stale number presented as current is worse than an empty column.</p>
+</div>
+
+<h2>What this door will show</h2>
+<ul class="plain">{{will}}</ul>
+
+<!-- REMOVED 2026-11-21: this paragraph asserted, from a page that publishes nothing itself, that
+     /retail "carries figures", and "What is live today" headed a claim rather than content. The
+     replacement drafted by the audit pass used an unbound placeholder, which section_page() does not and
+     cannot supply (there is no facts() read on this route), so it would have shipped as literal
+     text. Rather than invent a figure or emit a placeholder, the claim is simply gone. If a live
+     figure is wanted here later, section_page must read facts() and supply it. -->

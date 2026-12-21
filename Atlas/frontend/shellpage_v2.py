@@ -539,13 +539,13 @@ TEMPLATE = """<!doctype html>
   <div class="strip-track">{TICKER}</div>
 </div>
 
-<!-- Section menu drawer. DELIBERATELY OUTSIDE <header>.
+<!-- Section menu drawer. DELIBERATELY OUTSIDE &lt;header&gt;.
 
      .masthead carries backdrop-filter: blur(14px). A backdrop-filter makes an
      element a containing block for its fixed-position descendants, so a
      position:fixed drawer placed inside the header is confined to the HEADER's
      box, not the viewport (measured: drawer rendered at top:-431px, 495px tall,
-     bottom:64px — i.e. entirely above the screen). Moving it to <body> is the
+     bottom:64px — i.e. entirely above the screen). Moving it to &lt;body&gt; is the
      fix; the alternative, dropping the header's blur, would be a design change.
 
      Rows are built from {MENU_LINKS} in render(), from the same NAV list as the
@@ -561,15 +561,15 @@ TEMPLATE = """<!doctype html>
   <nav class="sec-menu-list" aria-label="All sections">{MENU_LINKS}</nav>
 </div>
 
-<!-- A11Y 2026-11-01 (F1): the primary content region is a <main id="main"> landmark and
-     the skip link at the top of <body> targets it. tabindex="-1" is what lets activation
+<!-- A11Y 2026-11-01 (F1): the primary content region is a &lt;main id="main"&gt; landmark and
+     the skip link at the top of &lt;body&gt; targets it. tabindex="-1" is what lets activation
      move real focus into the landmark instead of only scrolling to it. -->
 
 <!-- RAIL REMOVED (owner, 2026-11-21, superseding item H2 of 2026-11-16). This slot held a
-     fixed 238px <aside class="sidebar"> carrying a third copy of the NAV list. The owner
+     fixed 238px &lt;aside class="sidebar"&gt; carrying a third copy of the NAV list. The owner
      retired it: the top bar tab strip is the desktop navigation and the existing
-     <details>/sec-menu drawer (<=979px) is the mobile one, so the markup below starts
-     directly at <main>. The lock file was updated to match (no --rail, no .sidebar rules).
+     &lt;details&gt;/sec-menu drawer (<=979px) is the mobile one, so the markup below starts
+     directly at &lt;main&gt;. The lock file was updated to match (no --rail, no .sidebar rules).
      Do not reinstate: the shell emits exactly one navigation surface per breakpoint. -->
 
 <main id="main" tabindex="-1">
