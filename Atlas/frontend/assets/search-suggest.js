@@ -38,7 +38,7 @@
     if (typeof LIB !== 'function') return null;
     try {
       return new LIB({
-        fields: ['name', 'city', 'street', 'zip', 'county'],
+        fields: ['name'],
         storeFields: ['name', 'kind', 'count'],
         idField: 'id'
       });
@@ -65,7 +65,7 @@
            escapedValue.slice(i + t.length);
   }
 
-  var LABEL_TEXT = { city: 'City', county: 'County', zip: 'ZIP', name: 'Store', street: 'Street' };
+  var LABEL_TEXT = { city: 'City', county: 'County', zip: 'ZIP', name: 'Store', street: 'Street', biz: 'Type' };
 
   /* One row shape, whichever producer it came from.
      The server's /api/suggest emits {type, text, sub, county, q} because it is also read by
@@ -171,10 +171,11 @@
     }
 
     /* Local completion. The register index holds one row per DISTINCT VALUE per kind
-       (name / city / county / zip), each row carrying its own kind, so a hit can be
-       labelled "City" or "County" rather than guessed. `search()` is used rather than
-       `autoSuggest()` because autoSuggest returns only the completed TERM (verified:
-       `{suggestion, terms, score}`) — it cannot carry a label or a count. */
+       (name / city / county / biz), each row carrying its own kind and the number of
+       counters it covers, so a hit can be labelled "City" or "County" and still show
+       the badge. `search()` is used rather than `autoSuggest()` because autoSuggest
+       returns only the completed TERM (verified: `{suggestion, terms, score}`) — it
+       cannot carry a label or a count. */
     function queryLocal(term) {
       if (!localMs) return null;
       var t0 = (window.performance && performance.now) ? performance.now() : 0;
@@ -187,8 +188,13 @@
         }) || [];
         for (var i = 0; i < hits.length && out.length < MAX_ITEMS; i++) {
           var h = hits[i];
-          if (!h.value) continue;
-          var nr = normalise({ value: h.value, label: h.kind || 'name', count: h.n || 0 });
+          // The index is built from rows that carry name/kind/count; `value` and `n`
+          // are the older shape and are kept as a fallback so an older /api/sg-index
+          // (cached response, stale release) still renders rather than dropping rows.
+          var val = h.name != null ? h.name : h.value;
+          if (!val) continue;
+          var nr = normalise({ value: val, label: h.kind || 'name',
+                               count: (typeof h.count === 'number') ? h.count : (h.n || 0) });
           if (nr) out.push(nr);
         }
       } catch (e) { out = []; }
