@@ -116,7 +116,7 @@ usage exits 2.
 Nothing is asserted from reading the code. Every check is a command with an
 exit status.
 
-`bench/bench.py` produces `bench/results.json` and re-checks integrity after
+`bench/bench.rs` produces `bench/results.json` and re-checks integrity after
 each tool (`sha256` for the single file, `diff -r` for the tree), so a fast
 number from a broken copy cannot enter the table.
 

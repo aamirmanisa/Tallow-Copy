@@ -244,7 +244,7 @@ script exists to make exactly that distinction visible instead of failing.
 
 Two datasets, two planes, one machine. Median of 3 runs per tool, destination removed between runs,
 every output checked byte-identical to the source. Raw numbers in
-[`bench/results.json`](bench/results.json); reproduce with `python3 bench/bench.py`.
+[`bench/results.json`](bench/results.json); reproduce with `rustc -O bench/bench.rs -o /tmp/tallowx-bench && /tmp/tallowx-bench`.
 
 Host: 8-core ARM64, ext4, 16 GB RAM, page cache warm, load average 3.0–6.7 during the runs (the box
 was compiling), so treat these as an upper bound on wall time rather than a lab figure.
@@ -385,7 +385,7 @@ tallowx                   launcher: native build if fresh and engine-matched, el
 scripts/build-native.sh   builds into build/ and records the engine that built it
 tests/smoke.sh            end-to-end checks against SRC/DST fixtures
 tests/native.sh           the same fixture suite against a compiled binary
-bench/bench.py            benchmark harness → bench/results.json
+bench/bench.rs            benchmark harness → bench/results.json
 packaging/arch/           PKGBUILD, and a verifier for boxes without makepkg
 docs/DESIGN.md            architecture and decisions
 docs/ENGINE-FINDINGS.md   engine defects and gaps found while building this

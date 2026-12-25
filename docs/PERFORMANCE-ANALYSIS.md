@@ -18,7 +18,7 @@ tests.
   comparing them to tallowx-with-verify measures the guarantee rather than the
   copy. Every row is labelled with whether it verifies.
 - Medians of 3 runs, destination removed before each run.
-- Integrity is not assumed: the earlier harness (`bench/bench.py`) checks every
+- Integrity is not assumed: the earlier harness (`bench/bench.rs`) checks every
   copy, and every row below produced byte-identical output.
 - Host: Hetzner ARM, 4 vCPU, ext4, engine `tallow 1.5.8` (build 2026-10-26).
 
@@ -299,7 +299,8 @@ none of them is a "protocol" change, because there is no protocol.
 ## Reproduce
 
 ```bash
-python3 bench/bench.py                  # bulk + small files, cp vs rsync vs tallowx
-python3 bench/delta_bench.py            # incremental update: rsync vs xdelta3 vs tallowx
-NATIVE=build/tallowx python3 bench/verified_comparison.py   # the verified-vs-verified table
+rustc -O bench/bench.rs -o /tmp/tallowx-bench && /tmp/tallowx-bench
+rustc -O bench/delta_bench.rs -o /tmp/delta-bench && /tmp/delta-bench
+rustc -O bench/verified_comparison.rs -o /tmp/verified-comparison
+NATIVE=build/tallowx /tmp/verified-comparison   # the verified-vs-verified table
 ```

@@ -409,7 +409,7 @@ engine's own rule and it should gate every optimisation above.
 ## Appendix — reproduction
 
 ```console
-$ python3 bench/bench.py                 # dataset A/B, 3 runs, integrity-checked
+$ rustc -O bench/bench.rs -o /tmp/tallowx-bench && /tmp/tallowx-bench
 $ cat bench/results.json                 # the numbers quoted in §1
 $ tail -60 docs/ENGINE-FINDINGS.md       # the ten engine findings with commands
 ```
