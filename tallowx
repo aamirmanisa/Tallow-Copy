@@ -13,9 +13,41 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export TALLOWX_HOME="$HERE"
+
 TL="$HERE/tallowx.tl"
 NATIVE="$HERE/build/tallowx"
 ENGINE="${TALLOW:-tallow}"
+# Probe fs.chmod + FileInfo.mode once per engine version; tallowx uses
+# them when present and falls back to copy_metadata seeding when not.
+probe_chmod() {
+    local stamp="$HERE/build/chmod-capable" want have
+    want="$("$ENGINE" --version 2>/dev/null | head -1)"
+    if [ -f "$stamp" ]; then
+        have="$(head -1 "$stamp")"
+        if [ "$have" = "$want" ]; then
+            tail -1 "$stamp"
+            return
+        fi
+    fi
+    local tmp result=0
+    tmp="$(mktemp -d)"
+    printf 'x' > "$tmp/f"
+    cat > "$tmp/p.tl" <<'TL'
+fn main() {
+    let info = fs.stat(env.args()[0])?
+    fs.chmod(env.args()[0], info.mode)?
+    print("ok")
+}
+TL
+    if "$ENGINE" run "$tmp/p.tl" --interpret -- "$tmp/f" >/dev/null 2>&1; then
+        result=1
+    fi
+    rm -rf "$tmp"
+    mkdir -p "$HERE/build"
+    printf '%s\n%s\n' "$want" "$result" > "$stamp"
+    echo "$result"
+}
+export TALLOWX_CHMOD="$(probe_chmod)"
 PLANE="${TALLOWX_PLANE:-auto}"
 
 # send/receive live in a separate program: process.spawn has no native

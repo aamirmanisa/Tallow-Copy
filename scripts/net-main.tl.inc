@@ -1,7 +1,7 @@
 fn main() {
     let argv = env.args()
     let parsed = parse_args(argv)
-    var opts = Options { command: "", src: "", dst: "", verify: true, json: false, resume: false, checksum: false, mirror: false, allow_empty: false, excludes: [], fast_small: false, delta: false }
+    var opts = Options { command: "", src: "", dst: "", verify: true, json: false, resume: false, checksum: false, mirror: false, allow_empty: false, excludes: [], fast_small: false, delta: false, chmod_ok: false }
     match parsed {
         Ok(o) -> {
             let named: Options = o

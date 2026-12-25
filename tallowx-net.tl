@@ -61,6 +61,9 @@ struct Options {
     // explicitly the interpreter takes the safe path.
     fast_small: bool,
     delta: bool,
+    // fs.chmod + FileInfo.mode, merged upstream 2026-12-25 but not in
+    // every released engine; the launcher probes and exports this.
+    chmod_ok: bool,
 }
 
 /// One strict pass over argv. Anything unrecognised is a usage error naming
@@ -156,6 +159,7 @@ fn parse_args(argv: []String) -> Result<Options> {
         excludes: excludes,
         fast_small: env.get_or("TALLOWX_PLANE", "") == "interpret",
         delta: delta,
+        chmod_ok: env.get_or("TALLOWX_CHMOD", "") == "1",
     })
 }
 
@@ -513,7 +517,7 @@ const CHUNK_SIZE: i64 = 1048576
 /// Copy one file, then verify by reading both sides back.
 /// `src_size`/`src_mtime` come from the caller's single stat; `need_parent`
 /// is true only for single-file jobs, since tree jobs pre-create every dir.
-fn copy_one(src: String, dst: String, opts: Options, src_size: i64, src_mtime: i64, need_parent: bool) -> Result<CopyOutcome> {
+fn copy_one(src: String, dst: String, opts: Options, src_size: i64, src_mtime: i64, src_mode: i64, need_parent: bool) -> Result<CopyOutcome> {
     if need_parent {
         mkdir_p(dirname(dst))?
     }
@@ -527,13 +531,19 @@ fn copy_one(src: String, dst: String, opts: Options, src_size: i64, src_mtime: i
         // extents; an existing destination keeps its inode and mode through
         // the overwrite. mtime is restored explicitly either way.
         let data = fs.read_bytes(src)?
-        if !fs.exists(dst) {
+        if opts.chmod_ok {
+            fs.write_bytes(dst, data)?
+            fs.chmod(dst, src_mode)?
+            kept_meta = true
+        } else if !fs.exists(dst) {
+            // Older engines: seed mode via copy_metadata, then overwrite.
             let r: CopyResult = FileCopy.copy_metadata(src, dst)
             kept_meta = r.metadata_preserved
+            fs.write_bytes(dst, data)?
         } else {
             kept_meta = true
+            fs.write_bytes(dst, data)?
         }
-        fs.write_bytes(dst, data)?
         fs.set_mtime(dst, src_mtime)?
         if opts.verify {
             if Transfer.hash(src) != Transfer.hash(dst) {
@@ -577,9 +587,14 @@ fn copy_one(src: String, dst: String, opts: Options, src_size: i64, src_mtime: i
             }
             // Inherit the destination's mode: copy_metadata creates the
             // temp with mode+mtime, write_file truncates it keeping the
-            // inode, then chunk appends rebuild the content.
-            let seeded: CopyResult = FileCopy.copy_metadata(dst, part)
-            fs.write_file(part, "")?
+            // inode, then chunk appends rebuild the content. With
+            // fs.chmod the mode is restored directly after the rename.
+            var seeded_meta = true
+            if !opts.chmod_ok {
+                let seeded: CopyResult = FileCopy.copy_metadata(dst, part)
+                seeded_meta = seeded.metadata_preserved
+                fs.write_file(part, "")?
+            }
             var j = 0
             while j < src_chunks.len() {
                 let c: ChunkInfo = src_chunks[j]
@@ -599,13 +614,16 @@ fn copy_one(src: String, dst: String, opts: Options, src_size: i64, src_mtime: i
             }
             fs.delete(dst)
             fs.rename(part, dst)?
+            if opts.chmod_ok {
+                fs.chmod(dst, src_mode)?
+            }
             fs.set_mtime(dst, src_mtime)?
             if opts.verify {
                 if Transfer.hash(src) != Transfer.hash(dst) {
                     bail "blake3 mismatch after delta copy: " + dst
                 }
             }
-            return Ok(CopyOutcome { meta_restored: seeded.metadata_preserved, resumed_from: 0, reused_chunks: reused })
+            return Ok(CopyOutcome { meta_restored: seeded_meta, resumed_from: 0, reused_chunks: reused })
         }
         // Nothing reusable: fall through to a whole-file copy.
     }
@@ -700,6 +718,9 @@ fn process_file(from: String, to: String, opts: Options, dry: bool, single: bool
     let info = fs.stat(from)?
     let info_size = info.size
     let info_mtime = info.modified_at
+    // FileInfo.mode exists only on engines with fs.chmod; reading a
+    // missing field is a runtime error, so gate on the probed capability.
+    let info_mode = if opts.chmod_ok { info.mode } else { 0 }
     if already_there(from, to, opts, info_size, info_mtime)? {
         s.skipped = s.skipped + 1
         s.skipped_bytes = s.skipped_bytes + info_size
@@ -715,7 +736,7 @@ fn process_file(from: String, to: String, opts: Options, dry: bool, single: bool
         }
         return Ok(s)
     }
-    let outcome = copy_one(from, to, opts, info_size, info_mtime, single)
+    let outcome = copy_one(from, to, opts, info_size, info_mtime, info_mode, single)
     match outcome {
         Ok(done) -> {
             // The native plane cannot infer a match payload's struct layout
@@ -1299,7 +1320,7 @@ fn receive_tree(opts: Options) -> Result<i64> {
     let tmp_manifest = opts.src + ".tallowx-manifest"
     let tmp_pack = opts.src + ".tallowx-recv.pack"
     if fs.is_dir(opts.src) {
-        let m = Options { command: "manifest", src: opts.src, dst: tmp_manifest, verify: true, json: false, resume: false, checksum: false, mirror: false, allow_empty: false, excludes: [], fast_small: false, delta: false }
+        let m = Options { command: "manifest", src: opts.src, dst: tmp_manifest, verify: true, json: false, resume: false, checksum: false, mirror: false, allow_empty: false, excludes: [], fast_small: false, delta: false, chmod_ok: false }
         let written: i64 = write_manifest(m)?
         print("advertising " + written.to_string() + " existing file(s)")
     } else {
@@ -1311,7 +1332,7 @@ fn receive_tree(opts: Options) -> Result<i64> {
     if out.exit_code != 0 {
         bail "transport failed: " + out.stderr
     }
-    let u = Options { command: "unpack", src: tmp_pack, dst: opts.src, verify: true, json: false, resume: false, checksum: false, mirror: false, allow_empty: false, excludes: [], fast_small: false, delta: false }
+    let u = Options { command: "unpack", src: tmp_pack, dst: opts.src, verify: true, json: false, resume: false, checksum: false, mirror: false, allow_empty: false, excludes: [], fast_small: false, delta: false, chmod_ok: false }
     let n: i64 = unpack_tree(u)?
     fs.delete(tmp_manifest)
     fs.delete(tmp_pack)
@@ -1322,7 +1343,7 @@ fn receive_tree(opts: Options) -> Result<i64> {
 fn main() {
     let argv = env.args()
     let parsed = parse_args(argv)
-    var opts = Options { command: "", src: "", dst: "", verify: true, json: false, resume: false, checksum: false, mirror: false, allow_empty: false, excludes: [], fast_small: false, delta: false }
+    var opts = Options { command: "", src: "", dst: "", verify: true, json: false, resume: false, checksum: false, mirror: false, allow_empty: false, excludes: [], fast_small: false, delta: false, chmod_ok: false }
     match parsed {
         Ok(o) -> {
             let named: Options = o

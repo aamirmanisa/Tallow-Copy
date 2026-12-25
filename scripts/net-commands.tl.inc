@@ -90,7 +90,7 @@ fn receive_tree(opts: Options) -> Result<i64> {
     let tmp_manifest = opts.src + ".tallowx-manifest"
     let tmp_pack = opts.src + ".tallowx-recv.pack"
     if fs.is_dir(opts.src) {
-        let m = Options { command: "manifest", src: opts.src, dst: tmp_manifest, verify: true, json: false, resume: false, checksum: false, mirror: false, allow_empty: false, excludes: [], fast_small: false, delta: false }
+        let m = Options { command: "manifest", src: opts.src, dst: tmp_manifest, verify: true, json: false, resume: false, checksum: false, mirror: false, allow_empty: false, excludes: [], fast_small: false, delta: false, chmod_ok: false }
         let written: i64 = write_manifest(m)?
         print("advertising " + written.to_string() + " existing file(s)")
     } else {
@@ -102,7 +102,7 @@ fn receive_tree(opts: Options) -> Result<i64> {
     if out.exit_code != 0 {
         bail "transport failed: " + out.stderr
     }
-    let u = Options { command: "unpack", src: tmp_pack, dst: opts.src, verify: true, json: false, resume: false, checksum: false, mirror: false, allow_empty: false, excludes: [], fast_small: false, delta: false }
+    let u = Options { command: "unpack", src: tmp_pack, dst: opts.src, verify: true, json: false, resume: false, checksum: false, mirror: false, allow_empty: false, excludes: [], fast_small: false, delta: false, chmod_ok: false }
     let n: i64 = unpack_tree(u)?
     fs.delete(tmp_manifest)
     fs.delete(tmp_pack)
