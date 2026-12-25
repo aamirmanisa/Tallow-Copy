@@ -166,37 +166,16 @@ jobs:
           REPO: ${{ env.TALLOW_ENGINE_REPO }}
         run: |
           set -euo pipefail
-          python3 - <<'PY'
-          import hashlib, os, tarfile, urllib.request, zipfile
-
-          asset = os.environ["ASSET"]
-          version = os.environ["VERSION"]
-          repo = os.environ["REPO"]
-          base = f"https://github.com/{repo}/releases/download/v{version}"
-
-          def fetch(url, dest):
-              with urllib.request.urlopen(url, timeout=120) as r, open(dest, "wb") as f:
-                  while chunk := r.read(1 << 20):
-                      f.write(chunk)
-
-          fetch(f"{base}/{asset}", asset)
-          fetch(f"{base}/{asset}.sha256", asset + ".sha256")
-
-          want = open(asset + ".sha256").read().split()[0].lower()
-          got = hashlib.sha256(open(asset, "rb").read()).hexdigest()
-          if want != got:
-              raise SystemExit(f"checksum mismatch: sidecar {want}, downloaded {got}")
-          print(f"sha256 ok  {asset}  {got}")
-
-          os.makedirs("engine", exist_ok=True)
-          if asset.endswith(".zip"):
-              with zipfile.ZipFile(asset) as z:
-                  z.extractall("engine")
-          else:
-              with tarfile.open(asset) as t:
-                  t.extractall("engine")
-          print("extracted:", sorted(os.listdir("engine")))
-          PY
+          base="https://github.com/$REPO/releases/download/v$VERSION"
+          curl -fsSL -o "$ASSET" "$base/$ASSET"
+          curl -fsSL -o "$ASSET.sha256" "$base/$ASSET.sha256"
+          want=$(awk '{print tolower($1)}' "$ASSET.sha256")
+          if command -v sha256sum >/dev/null; then got=$(sha256sum "$ASSET" | awk '{print $1}'); else got=$(shasum -a 256 "$ASSET" | awk '{print $1}'); fi
+          [ "$want" = "$got" ] || { echo "checksum mismatch: sidecar $want, downloaded $got"; exit 1; }
+          echo "sha256 ok  $ASSET  $got"
+          mkdir -p engine
+          case "$ASSET" in *.zip) unzip -q "$ASSET" -d engine ;; *) tar -xf "$ASSET" -C engine ;; esac
+          ls engine
       - name: Interpreter plane (smoke) against the published engine
         shell: bash
         env:
