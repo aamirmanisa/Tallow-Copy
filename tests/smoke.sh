@@ -275,6 +275,56 @@ else
   fail "--delta rc=$rc"
 fi
 
+# 16 · verify reports extra destination files
+printf 'extra' > "$ROOT/dst/extra.txt"
+run verify "$SRC" "$DST"; rc=$?
+rm "$ROOT/dst/extra.txt"
+if [ $rc -eq 1 ] && grep -q 'extra' "$ROOT/out.log"; then
+  pass "verify names extra destination files"
+else
+  fail "verify missed extra file rc=$rc"
+fi
+
+# 17 · destination inside source refused; single file into a directory
+run copy "$SRC" "$SRC/nested"; rc=$?
+if [ $rc -eq 1 ] && grep -q 'inside the source' "$ROOT/out.log"; then
+  pass "copy into own subtree refused"
+else
+  fail "nested copy not refused rc=$rc"
+fi
+mkdir -p "$ROOT/into"
+run copy "$SRC/a/small.txt" "$ROOT/into"; rc=$?
+if [ $rc -eq 0 ] && [ -f "$ROOT/into/small.txt" ]; then
+  pass "single file copied into existing directory"
+else
+  fail "single-file-into-dir rc=$rc"
+fi
+
+# 18 · empty source tree still creates the destination
+mkdir -p "$ROOT/empty-src"
+run copy "$ROOT/empty-src" "$ROOT/empty-dst"; rc=$?
+if [ $rc -eq 0 ] && [ -d "$ROOT/empty-dst" ]; then
+  pass "empty tree creates destination"
+else
+  fail "empty tree rc=$rc"
+fi
+
+# 19 · pack/unpack round-trip, byte-identical, tamper caught
+run pack "$ROOT/msrc" "$ROOT/tree.pack"; rc=$?
+run unpack "$ROOT/tree.pack" "$ROOT/unpacked"; rc2=$?
+if [ $rc -eq 0 ] && [ $rc2 -eq 0 ] && cmp -s "$ROOT/msrc/big.bin" "$ROOT/unpacked/big.bin" && cmp -s "$ROOT/msrc/sub/name with spaces.txt" "$ROOT/unpacked/sub/name with spaces.txt"; then
+  pass "pack/unpack round-trips byte-identical"
+else
+  fail "pack/unpack rc=$rc/$rc2"
+fi
+python3 -c "import sys; f=open(sys.argv[1],'r+b'); f.seek(-10,2); f.write(b'Z'); f.close()" "$ROOT/tree.pack"
+run unpack "$ROOT/tree.pack" "$ROOT/unpacked2"; rc=$?
+if [ $rc -eq 1 ] && grep -q 'mismatch' "$ROOT/out.log"; then
+  pass "unpack catches a tampered archive"
+else
+  fail "unpack missed tamper rc=$rc"
+fi
+
 echo
 if [ "$fails" -eq 0 ]; then
   echo "smoke: all checks passed"

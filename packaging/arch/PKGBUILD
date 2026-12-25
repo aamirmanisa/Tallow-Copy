@@ -10,7 +10,7 @@
 # is the correct behaviour — a silent build failure here would be worse.
 
 pkgname=tallowx
-pkgver=0.5.0
+pkgver=0.6.0
 pkgrel=1
 pkgdesc="Verified copy/move for local and mounted storage, written entirely in Tallow"
 arch=('x86_64' 'aarch64')

@@ -114,7 +114,7 @@ fn parse_args(argv: []String) -> Result<Options> {
         }
         i = i + 1
     }
-    if command != "copy" && command != "move" && command != "plan" && command != "verify" && command != "manifest" && command != "check" {
+    if command != "copy" && command != "move" && command != "plan" && command != "verify" && command != "manifest" && command != "check" && command != "pack" && command != "unpack" {
         bail "unknown command: " + command
     }
     if positionals < 3 {
@@ -126,7 +126,7 @@ fn parse_args(argv: []String) -> Result<Options> {
     if command == "verify" && (!verify || json || resume || checksum || mirror || allow_empty || delta || excludes.len() > 0) {
         bail "verify takes no flags"
     }
-    if (command == "manifest" || command == "check") && (!verify || json || resume || checksum || mirror || allow_empty || delta || excludes.len() > 0) {
+    if (command == "manifest" || command == "check" || command == "pack" || command == "unpack") && (!verify || json || resume || checksum || mirror || allow_empty || delta || excludes.len() > 0) {
         bail command + " takes no flags"
     }
     if delta && command != "copy" && command != "move" {
@@ -667,11 +667,12 @@ struct Stats {
     resumed: i64,
     delta_chunks: i64,
     bytes: i64,
+    skipped_bytes: i64,
     elapsed_ms: i64,
 }
 
 fn empty_stats() -> Stats {
-    Stats { copied: 0, deleted: 0, skipped: 0, failed: 0, verified: 0, metadata_ok: 0, resumed: 0, delta_chunks: 0, bytes: 0, elapsed_ms: 0 }
+    Stats { copied: 0, deleted: 0, skipped: 0, failed: 0, verified: 0, metadata_ok: 0, resumed: 0, delta_chunks: 0, bytes: 0, skipped_bytes: 0, elapsed_ms: 0 }
 }
 
 /// One file through the pipeline: skip, plan, or copy (+ verify, + move's
@@ -687,29 +688,35 @@ fn process_file(from: String, to: String, opts: Options, dry: bool, single: bool
     }
     // One stat of the source feeds the skip check, the copy, and the stats;
     // this used to be three stats plus exists/is_file probes per file.
+    // fs.stat returns a bare struct and fails loudly, so a vanished source
+    // mid-run aborts rather than counting as a per-file failure; there is
+    // no Result to match on (docs/ENGINE-FINDINGS.md).
     let info = fs.stat(from)?
-    if already_there(from, to, opts, info.size, info.modified_at)? {
+    let info_size = info.size
+    let info_mtime = info.modified_at
+    if already_there(from, to, opts, info_size, info_mtime)? {
         s.skipped = s.skipped + 1
+        s.skipped_bytes = s.skipped_bytes + info_size
         if !opts.json {
             print("skip  " + from)
         }
         return Ok(s)
     }
     if dry {
-        s.bytes = s.bytes + info.size
+        s.bytes = s.bytes + info_size
         if !opts.json {
             print("plan  " + from + " -> " + to)
         }
         return Ok(s)
     }
-    let outcome = copy_one(from, to, opts, info.size, info.modified_at, single)
+    let outcome = copy_one(from, to, opts, info_size, info_mtime, single)
     match outcome {
         Ok(done) -> {
             // The native plane cannot infer a match payload's struct layout
             // from the signature, so name the type.
             let out: CopyOutcome = done
             s.copied = s.copied + 1
-            s.bytes = s.bytes + info.size
+            s.bytes = s.bytes + info_size
             if out.meta_restored {
                 s.metadata_ok = s.metadata_ok + 1
             }
@@ -750,6 +757,28 @@ fn process_file(from: String, to: String, opts: Options, dry: bool, single: bool
 fn run(opts: Options) -> Result<Stats> {
     let plan: Plan = enumerate(opts.src)?
     let dry = opts.command == "plan"
+    // Copying a tree into itself (or its parent into it) enumerates first,
+    // so it would not loop forever -- it would silently produce a nested
+    // snapshot nobody asked for. Refuse both directions.
+    if !plan.single {
+        let src_root = trim_dir(opts.src)
+        let dst_root = trim_dir(opts.dst)
+        if dst_root == src_root || dst_root.starts_with(src_root + "/") {
+            bail "destination is inside the source: " + opts.dst
+        }
+        if src_root.starts_with(dst_root + "/") {
+            bail "source is inside the destination: " + opts.src
+        }
+    }
+    // Single file onto an existing directory means "into it" (cp semantics),
+    // not an attempt to overwrite the directory with a file.
+    var dst = opts.dst
+    if plan.single && fs.is_dir(dst) {
+        dst = trim_dir(dst) + "/" + basename(opts.src)
+    }
+    if plan.single && trim_dir(opts.src) == trim_dir(dst) {
+        bail "source and destination are the same file: " + opts.src
+    }
     if opts.mirror {
         mirror_guards(opts, plan)?
     }
@@ -767,14 +796,16 @@ fn run(opts: Options) -> Result<Stats> {
     }
     let t0 = time.monotonic()
 
-    if !dry {
+    if !dry && !plan.single {
+        // Even an empty source tree creates the destination.
+        mkdir_p(dst)?
         for d in plan.dirs {
-            mkdir_p(opts.dst + "/" + d)?
+            mkdir_p(dst + "/" + d)?
         }
     }
     for rel in plan.files {
         let from = if plan.single { opts.src } else { plan.root + "/" + rel }
-        let to = if plan.single { opts.dst } else { opts.dst + "/" + rel }
+        let to = if plan.single { dst } else { dst + "/" + rel }
         let next: Stats = process_file(from, to, opts, dry, plan.single, stats)?
         stats = next
     }
@@ -793,8 +824,8 @@ fn run(opts: Options) -> Result<Stats> {
                 print("prune   skipped: " + stats.failed.to_string() + " copy failure(s) in this run")
             }
         } else {
-            let prune: PrunePlan = prune_plan(plan.files, plan.dirs, opts.dst, opts.excludes)?
-            let n: i64 = apply_prune(opts.dst, prune, dry)?
+            let prune: PrunePlan = prune_plan(plan.files, plan.dirs, dst, opts.excludes)?
+            let n: i64 = apply_prune(dst, prune, dry)?
             stats.deleted = n
         }
     }
@@ -816,6 +847,18 @@ fn verify_tree(opts: Options) -> Result<i64> {
         } else if Transfer.hash(from) != Transfer.hash(to) {
             print("mismatch " + to)
             bad = bad + 1
+        }
+    }
+    // Extra destination files are a difference too: verify used to call a
+    // destination with files the source never had a match.
+    if !plan.single && fs.is_dir(opts.dst) {
+        let dst_plan: Plan = enumerate(opts.dst)?
+        bad = bad + dst_plan.cut
+        for rel in dst_plan.files {
+            if !contains_path(plan.files, rel) {
+                print("extra    " + opts.dst + "/" + rel)
+                bad = bad + 1
+            }
         }
     }
     Ok(bad)
@@ -881,6 +924,11 @@ fn read_manifest(path: String) -> Result<Manifest> {
     for line in text.split("\n") {
         if line == "tallowx-manifest 1" {
             seen_header = true
+        } else if line.starts_with("chunk-size ") {
+            let declared = line.split(" ")[1].to_int()
+            if declared != CHUNK_SIZE {
+                bail "manifest chunk-size " + declared.to_string() + " is not supported (expected " + CHUNK_SIZE.to_string() + ")"
+            }
         } else if line.starts_with("file ") {
             if have_cur {
                 counts = counts.push(cur_count)
@@ -966,6 +1014,128 @@ fn check_manifest(opts: Options) -> Result<i64> {
     Ok(bad)
 }
 
+
+// ── pack / unpack ───────────────────────────────────────────────────────
+//
+// A single verified archive for sneakernet and store-and-forward: the
+// manifest as a text header, then every file's bytes concatenated.
+// Layout: a fixed-width first line naming the header length, the header
+// (manifest lines plus a data offset per file), then raw data. Unpack
+// extracts with copy_range and verifies every file's chunk tree root
+// before calling it done; paths that escape the destination are refused.
+// This is the offline leg of the transfer design -- the network leg
+// needs a working socket/QUIC primitive, which the engine does not
+// expose yet (docs/ENGINE-FINDINGS.md wave 4).
+
+fn pack_header_line(header_len: i64) -> String {
+    var n = header_len.to_string()
+    while n.len() < 16 {
+        n = "0" + n
+    }
+    "tallowx-pack 1 " + n + "\n"
+}
+
+fn pack_tree(opts: Options) -> Result<i64> {
+    let plan: Plan = enumerate(opts.src)?
+    var header = "chunk-size " + CHUNK_SIZE.to_string() + "\n"
+    var offset: i64 = 0
+    var n: i64 = 0
+    for rel in plan.files {
+        let full = if plan.single { opts.src } else { plan.root + "/" + rel }
+        if fs.exists(full) {
+            let info = fs.stat(full)?
+            let chunks: []ChunkInfo = Transfer.chunk(full, CHUNK_SIZE)
+            header = header + "file " + info.size.to_string() + " " + info.modified_at.to_string() + " " + Transfer.tree_hash(chunks) + " " + offset.to_string() + " " + rel + "\n"
+            for raw in chunks {
+                let c: ChunkInfo = raw
+                header = header + "chunk " + c.offset.to_string() + " " + c.size.to_string() + " " + c.hash + "\n"
+            }
+            offset = offset + info.size
+            n = n + 1
+        }
+    }
+    // Header length is in the fixed-width first line, so it is known
+    // before the header is written and data offsets stay relative.
+    let first = pack_header_line(header.len())
+    fs.write_file(opts.dst, first + header)?
+    for rel in plan.files {
+        let full = if plan.single { opts.src } else { plan.root + "/" + rel }
+        if fs.exists(full) {
+            let info = fs.stat(full)?
+            if info.size > 0 {
+                fs.copy_range(full, opts.dst, 0, info.size)
+            }
+        }
+    }
+    Ok(n)
+}
+
+fn unpack_tree(opts: Options) -> Result<i64> {
+    let tmp = opts.dst + ".tallowx-header"
+    if fs.exists(tmp) {
+        fs.delete(tmp)
+    }
+    fs.copy_range(opts.src, tmp, 0, 32)
+    let first = fs.read_file(tmp)
+    fs.delete(tmp)
+    if !first.starts_with("tallowx-pack 1 ") {
+        bail "not a tallowx pack: " + opts.src
+    }
+    let header_len = first.slice(15, 31).to_int()
+    fs.copy_range(opts.src, tmp, 32, header_len)
+    let header = fs.read_file(tmp)
+    fs.delete(tmp)
+    let data_start = 32 + header_len
+    mkdir_p(opts.dst)?
+    var n: i64 = 0
+    var bad: i64 = 0
+    for line in header.split("\n") {
+        if line.starts_with("file ") {
+            let parts = line.split(" ")
+            let size = parts[1].to_int()
+            let mtime = parts[2].to_int()
+            let root = parts[3]
+            let offset = parts[4].to_int()
+            var rel = ""
+            var i = 5
+            while i < parts.len() {
+                if rel != "" {
+                    rel = rel + " "
+                }
+                rel = rel + parts[i]
+                i = i + 1
+            }
+            if rel.starts_with("/") || rel == ".." || rel.starts_with("../") || rel.ends_with("/..") {
+                print("refused path escapes destination: " + rel)
+                bad = bad + 1
+            } else {
+                let to = opts.dst + "/" + rel
+                mkdir_p(dirname(to))?
+                if fs.exists(to) {
+                    fs.delete(to)
+                }
+                if size > 0 {
+                    fs.copy_range(opts.src, to, data_start + offset, size)
+                } else {
+                    fs.write_file(to, "")?
+                }
+                fs.set_mtime(to, mtime)?
+                let chunks: []ChunkInfo = Transfer.chunk(to, CHUNK_SIZE)
+                if Transfer.tree_hash(chunks) != root {
+                    print("mismatch " + rel)
+                    bad = bad + 1
+                } else {
+                    n = n + 1
+                }
+            }
+        }
+    }
+    if bad > 0 {
+        bail bad.to_string() + " file(s) failed verification on unpack"
+    }
+    Ok(n)
+}
+
 // ── report ──────────────────────────────────────────────────────────────
 
 fn mbps(bytes: i64, ms: i64) -> i64 {
@@ -978,7 +1148,7 @@ fn mbps(bytes: i64, ms: i64) -> i64 {
 
 fn report(opts: Options, stats: Stats) {
     if opts.json {
-        print('{"command":"' + opts.command + '","copied":' + stats.copied.to_string() + ',"deleted":' + stats.deleted.to_string() + ',"skipped":' + stats.skipped.to_string() + ',"failed":' + stats.failed.to_string() + ',"verified":' + stats.verified.to_string() + ',"metadata_preserved":' + stats.metadata_ok.to_string() + ',"resumed":' + stats.resumed.to_string() + ',"delta_chunks_reused":' + stats.delta_chunks.to_string() + ',"bytes":' + stats.bytes.to_string() + ',"elapsed_ms":' + stats.elapsed_ms.to_string() + ',"mbps":' + mbps(stats.bytes, stats.elapsed_ms).to_string() + '}')
+        print('{"command":"' + opts.command + '","copied":' + stats.copied.to_string() + ',"deleted":' + stats.deleted.to_string() + ',"skipped":' + stats.skipped.to_string() + ',"failed":' + stats.failed.to_string() + ',"verified":' + stats.verified.to_string() + ',"metadata_preserved":' + stats.metadata_ok.to_string() + ',"resumed":' + stats.resumed.to_string() + ',"delta_chunks_reused":' + stats.delta_chunks.to_string() + ',"bytes":' + stats.bytes.to_string() + ',"skipped_bytes":' + stats.skipped_bytes.to_string() + ',"elapsed_ms":' + stats.elapsed_ms.to_string() + ',"mbps":' + mbps(stats.bytes, stats.elapsed_ms).to_string() + '}')
     } else {
         print("")
         print(opts.command + ": " + stats.copied.to_string() + " file(s), " + stats.bytes.to_string() + " bytes, " + stats.elapsed_ms.to_string() + " ms")
@@ -1009,6 +1179,8 @@ fn usage() {
     print("  tallowx verify SRC DST")
     print("  tallowx manifest SRC OUT.manifest")
     print("  tallowx check SRC IN.manifest")
+    print("  tallowx pack SRC OUT.pack")
+    print("  tallowx unpack IN.pack DST")
     print("")
     print("  --resume     complete a short destination from a hash-verified prefix")
     print("  --delta      reuse destination chunks that already match (1 MiB BLAKE3 chunks)")
@@ -1036,7 +1208,7 @@ fn main() {
     if first == "--version" || first == "-V" {
         // One line, machine-readable: build-native.sh records this to prove
         // which tool the binary is, not merely which engine built it.
-        print("tallowx 0.5.0")
+        print("tallowx 0.6.0")
         process.exit(0)
     }
 
@@ -1082,6 +1254,20 @@ fn main() {
             }
             Err(e) -> {
                 print("check error: " + e)
+                process.exit(1)
+            }
+        }
+    }
+
+    if opts.command == "pack" || opts.command == "unpack" {
+        let outcome = if opts.command == "pack" { pack_tree(opts) } else { unpack_tree(opts) }
+        match outcome {
+            Ok(n) -> {
+                print(opts.command + ": " + n.to_string() + " file(s) verified")
+                process.exit(0)
+            }
+            Err(e) -> {
+                print(opts.command + " error: " + e)
                 process.exit(1)
             }
         }

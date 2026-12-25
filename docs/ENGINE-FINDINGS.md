@@ -377,3 +377,12 @@ binding around `fs.delete` (native fails loudly instead).
     become parallel arrays. Indexing a struct array inline
     (`chunks[i].hash`) has the same failure; bind the element to an
     annotated local first.
+18. **`fs.stat` returns a bare struct and fails loudly.** There is no
+    Result to match on, so a source vanishing mid-run aborts the whole
+    copy instead of counting as one failed file. Same family as
+    `fs.delete` and `fs.read_file`.
+19. **Declared transfer surface is not implemented.** `DirArchive`,
+    `DirTransfer` are undefined variables on 1.7.3 and the 1.8.0 tree;
+    `QuicTransfer.send_file` hangs; `LanDiscovery.discover` returns only
+    the local interface. There is currently no working socket, QUIC, or
+    LAN primitive a Tallow program can build a network transfer on.
