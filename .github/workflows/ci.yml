@@ -151,7 +151,11 @@ jobs:
         # fails once the recorded review date passes, so the decision is
         # remade rather than forgotten.
         shell: bash
-        run: python3 scripts/check_exclusions.py
+        run: |
+          rustc -O scripts/check_exclusions.rs -o "${{ runner.temp }}/check_exclusions"
+          BIN="${{ runner.temp }}/check_exclusions"
+          [ -f "$BIN.exe" ] && BIN="$BIN.exe"
+          "$BIN"
       - name: Fetch and verify the published engine
         shell: bash
         env:

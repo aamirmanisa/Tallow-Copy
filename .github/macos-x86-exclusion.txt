@@ -1,7 +1,7 @@
 # CI targets that are deliberately not run, with a reason and a review date.
 #
 # Format: one entry per line, `target | reason | review-by YYYY-MM-DD`.
-# The date is not decorative: ci.yml runs scripts/check_exclusions.py, which
+# The date is not decorative: ci.yml builds and runs scripts/check_exclusions.rs, which
 # fails when an entry is past its review date. An exclusion that can never
 # expire is how a gap becomes permanent.
 
