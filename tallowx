@@ -54,6 +54,18 @@ PLANE="${TALLOWX_PLANE:-auto}"
 # lowering, and its presence would refuse the native build of everything.
 case "${1:-}" in
     send|receive)
+        # Wire helper is Rust (scripts/tallowx-net.rs); build it once.
+        if [ ! -x "$HERE/build/tallowx-net" ] || [ "$HERE/scripts/tallowx-net.rs" -nt "$HERE/build/tallowx-net" ]; then
+            mkdir -p "$HERE/build"
+            RUSTC="$(command -v rustc || echo "$HOME/.cargo/bin/rustc")"
+            if [ -x "$RUSTC" ]; then
+                "$RUSTC" -O "$HERE/scripts/tallowx-net.rs" -o "$HERE/build/tallowx-net" || {
+                    echo "tallowx: failed to build the Rust wire helper" >&2; exit 1; }
+            else
+                echo "tallowx: send/receive need rustc to build scripts/tallowx-net.rs" >&2
+                exit 1
+            fi
+        fi
         TALLOWX_PLANE=interpret exec "$ENGINE" run "$HERE/tallowx-net.tl" -- "$@"
         ;;
 esac

@@ -1,0 +1,118 @@
+// tallowx network transport helper (Rust, std only).
+//
+// The Tallow engine exposes no working socket primitive yet
+// (docs/ENGINE-FINDINGS.md), so the wire leg lives here until it does.
+// Everything above the wire -- manifest negotiation, delta selection,
+// pack format, verification -- is tallowx.tl; this helper only moves
+// bytes:
+//
+//   serve   PORT MANIFEST_FILE OUT_PACK   accept one connection, send the
+//                                         manifest (length-prefixed), then
+//                                         receive a pack stream to OUT_PACK
+//   connect HOST PORT MANIFEST_OUT PACK   connect, receive the peer
+//                                         manifest, wait for PACK.ready,
+//                                         then send PACK
+//
+// One connection, then exit. No encryption: LAN-direct transport, the
+// same trust shape as LocalSend with encryption off. Do not expose the
+// port to untrusted networks.
+//
+// Build: rustc -O scripts/tallowx-net.rs -o build/tallowx-net
+// (the launcher does this automatically when rustc is available).
+
+use std::convert::TryInto;
+use std::fs::File;
+use std::io::{self, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+const CHUNK: usize = 1024 * 1024;
+
+fn recv_exact(conn: &mut TcpStream, n: usize) -> io::Result<Vec<u8>> {
+    let mut buf = vec![0u8; n];
+    conn.read_exact(&mut buf)?;
+    Ok(buf)
+}
+
+fn recv_len(conn: &mut TcpStream) -> io::Result<u64> {
+    let b = recv_exact(conn, 8)?;
+    Ok(u64::from_be_bytes(b.try_into().unwrap()))
+}
+
+fn serve(port: u16, manifest_path: &str, out_pack: &str) -> io::Result<()> {
+    let manifest = std::fs::read(manifest_path)?;
+    let listener = TcpListener::bind(("0.0.0.0", port))?;
+    println!("listening on port {port}");
+    io::stdout().flush()?;
+    let (mut conn, addr) = listener.accept()?;
+    println!("connection from {}", addr.ip());
+    io::stdout().flush()?;
+    conn.write_all(&(manifest.len() as u64).to_be_bytes())?;
+    conn.write_all(&manifest)?;
+    let total = recv_len(&mut conn)?;
+    let mut out = File::create(out_pack)?;
+    let mut received: u64 = 0;
+    let mut buf = vec![0u8; CHUNK];
+    while received < total {
+        let want = ((total - received) as usize).min(CHUNK);
+        let n = conn.read(&mut buf[..want])?;
+        if n == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "peer closed early",
+            ));
+        }
+        out.write_all(&buf[..n])?;
+        received += n as u64;
+    }
+    println!("received {received} bytes");
+    Ok(())
+}
+
+fn connect(host: &str, port: u16, manifest_out: &str, pack_path: &str) -> io::Result<()> {
+    // The pack is built by tallowx.tl after it sees the peer manifest
+    // (delta selection), so wait for the .ready marker before sending.
+    let mut conn = TcpStream::connect((host, port))?;
+    conn.set_read_timeout(Some(Duration::from_secs(30)))?;
+    let mlen = recv_len(&mut conn)? as usize;
+    let manifest = if mlen > 0 {
+        recv_exact(&mut conn, mlen)?
+    } else {
+        Vec::new()
+    };
+    std::fs::write(manifest_out, &manifest)?;
+    let ready = format!("{pack_path}.ready");
+    let deadline = Instant::now() + Duration::from_secs(600);
+    while !Path::new(&ready).exists() {
+        if Instant::now() > deadline {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "pack was never built"));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let pack = std::fs::read(pack_path)?;
+    conn.write_all(&(pack.len() as u64).to_be_bytes())?;
+    conn.write_all(&pack)?;
+    println!("sent {} bytes", pack.len());
+    Ok(())
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let result = match args.get(1).map(|s| s.as_str()) {
+        Some("serve") if args.len() == 5 => {
+            serve(args[2].parse().unwrap_or(0), &args[3], &args[4])
+        }
+        Some("connect") if args.len() == 6 => {
+            connect(&args[2], args[3].parse().unwrap_or(0), &args[4], &args[5])
+        }
+        _ => {
+            eprintln!("usage: tallowx-net serve PORT MANIFEST OUT_PACK | connect HOST PORT MANIFEST_OUT PACK");
+            std::process::exit(2);
+        }
+    };
+    if let Err(e) = result {
+        eprintln!("tallowx-net: {e}");
+        std::process::exit(1);
+    }
+}

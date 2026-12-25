@@ -3,7 +3,7 @@
 // LAN-direct transfer, Blip-shaped: the receiver states what it already
 // has (its manifest), the sender packs only the files whose chunk tree
 // root differs, streams the pack, and the receiver unpacks with full
-// verification. The wire leg is scripts/tallowx-net.py because the
+// verification. The wire leg is scripts/tallowx-net.rs (Rust, std only) because the
 // engine exposes no working socket primitive yet (finding 19); every
 // decision above the wire is here. No encryption: trusted LAN only,
 // same shape as LocalSend with encryption off.
@@ -13,7 +13,7 @@ fn net_helper() -> Result<String> {
     if home == "" {
         bail "send/receive need the tallowx launcher (it sets TALLOWX_HOME)"
     }
-    Ok(home + "/scripts/tallowx-net.py")
+    Ok(home + "/build/tallowx-net")
 }
 
 fn split_host_port(addr: String) -> Result<[]String> {
@@ -36,7 +36,7 @@ fn send_tree(opts: Options) -> Result<i64> {
             fs.delete(f)
         }
     }
-    let child = process.spawn("python3", [helper, "connect", hp[0], hp[1], tmp_manifest, tmp_pack])
+    let child = process.spawn(helper, ["connect", hp[0], hp[1], tmp_manifest, tmp_pack])
     var waited: i64 = 0
     while !fs.exists(tmp_manifest) && waited < 30000 {
         time.sleep(50)
@@ -98,7 +98,7 @@ fn receive_tree(opts: Options) -> Result<i64> {
         mkdir_p(opts.src)?
     }
     print("listening on port " + opts.dst + " (trusted LAN only, no encryption)")
-    let out = process.exec("python3", [helper, "serve", opts.dst, tmp_manifest, tmp_pack])
+    let out = process.exec(helper, ["serve", opts.dst, tmp_manifest, tmp_pack])
     if out.exit_code != 0 {
         bail "transport failed: " + out.stderr
     }
