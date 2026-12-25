@@ -192,6 +192,56 @@ done
 "$TALLOW" run "$TL" >"$ROOT/out.log" 2>&1; rc=$?
 if [ $rc -eq 2 ]; then pass "no arguments exits 2"; else fail "usage exit code was $rc"; fi
 
+# 10 · unknown flags and extra positionals are refused, not ignored
+run copy "$SRC" "$DST" --delet; rc=$?
+if [ $rc -eq 2 ] && grep -q 'unknown flag' "$ROOT/out.log"; then pass "unknown flag exits 2 and is named"; else fail "unknown flag accepted (rc=$rc)"; fi
+run copy "$SRC" "$DST" extra; rc=$?
+if [ $rc -eq 2 ]; then pass "extra positional exits 2"; else fail "extra positional accepted (rc=$rc)"; fi
+
+# 11 · move never skips on size+mtime alone: a same-size same-mtime corrupted
+# destination must be repaired BEFORE the source is deleted, not kept while
+# the only good copy is removed.
+mkdir -p "$ROOT/mvcsrc" "$ROOT/mvcdst"
+printf 'ORIGINAL' > "$ROOT/mvcsrc/f.bin"
+printf 'CORRUPTX' > "$ROOT/mvcdst/f.bin"
+touch -d '2021-06-01 08:00:00' "$ROOT/mvcsrc/f.bin"
+touch -r "$ROOT/mvcsrc/f.bin" "$ROOT/mvcdst/f.bin"
+run move "$ROOT/mvcsrc" "$ROOT/mvcdst"
+if [ "$(cat "$ROOT/mvcdst/f.bin")" = "ORIGINAL" ] && [ ! -e "$ROOT/mvcsrc" ]; then
+  pass "move repairs a same-size same-mtime corruption before deleting the source"
+else
+  fail "move kept the corrupted destination (dst=$(cat "$ROOT/mvcdst/f.bin" 2>/dev/null))"
+fi
+
+# 12 · --delete never follows a symlinked directory out of the destination
+mkdir -p "$ROOT/outside" "$ROOT/psrc" "$ROOT/pdst"
+printf 'precious\n' > "$ROOT/outside/keep.txt"
+printf 'a\n' > "$ROOT/psrc/a.txt"
+printf 'a\n' > "$ROOT/pdst/a.txt"
+ln -s "$ROOT/outside" "$ROOT/pdst/link"
+run copy "$ROOT/psrc" "$ROOT/pdst" --delete
+if [ -f "$ROOT/outside/keep.txt" ] && [ ! -e "$ROOT/pdst/link" ]; then
+  pass "--delete removes the symlink, not what it points at"
+else
+  fail "--delete followed a symlink out of the destination"
+fi
+
+# 13 · a tree deeper than the walk cap fails loudly instead of copying partially
+python3 - "$ROOT" <<'PY'
+import os, sys
+p = os.path.join(sys.argv[1], "deep", "src")
+for i in range(40):
+    p = os.path.join(p, "d%d" % i)
+os.makedirs(p)
+open(os.path.join(p, "deep.txt"), "w").write("deep")
+PY
+run copy "$ROOT/deep/src" "$ROOT/deep/dst"; rc=$?
+if [ $rc -eq 1 ] && grep -q 'depth cap' "$ROOT/out.log"; then
+  pass "depth-capped subtree fails the run instead of vanishing"
+else
+  fail "deep tree copied partially with rc=$rc"
+fi
+
 echo
 if [ "$fails" -eq 0 ]; then
   echo "smoke: all checks passed"

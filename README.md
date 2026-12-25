@@ -14,8 +14,8 @@
 
 <sub><a href="#quickstart">Quickstart</a> &nbsp;·&nbsp; <a href="#what-the-run-proves">What it proves</a> &nbsp;·&nbsp; <a href="#commands">Commands</a> &nbsp;·&nbsp; <a href="#benchmarks">Benchmarks</a> &nbsp;·&nbsp; <a href="#what-is-not-guaranteed">Limits</a> &nbsp;·&nbsp; <a href="#repository">Repository</a></sub>
 
-![version 0.2.0](https://img.shields.io/badge/version-0.2.0-E39B3E?style=flat-square&labelColor=171513)
-![engine 1.7.1+](https://img.shields.io/badge/engine-1.7.1%2B-E39B3E?style=flat-square&labelColor=171513)
+![version 0.2.0](https://img.shields.io/badge/version-0.3.0-E39B3E?style=flat-square&labelColor=171513)
+![engine 1.7.3+](https://img.shields.io/badge/engine-1.7.3%2B-E39B3E?style=flat-square&labelColor=171513)
 ![licence MIT](https://img.shields.io/badge/licence-MIT-6E675D?style=flat-square&labelColor=171513)
 [![ci](https://github.com/aamirmanisa/Tallow-Copy/actions/workflows/ci.yml/badge.svg)](https://github.com/aamirmanisa/Tallow-Copy/actions/workflows/ci.yml)
 
@@ -66,16 +66,16 @@ Linux-specific — the one primitive people expect to be a syscall,
 
 ```console
 # macOS (arm64 or x86_64) — download the release, verify the sidecar, put it on PATH
-$ curl -fLO https://github.com/aamirmanisa/tallowsphere/releases/download/v1.7.1/tallow-macos-aarch64-1.7.1.tar.gz
-$ curl -fLO https://github.com/aamirmanisa/tallowsphere/releases/download/v1.7.1/tallow-macos-aarch64-1.7.1.tar.gz.sha256
-$ shasum -a 256 -c tallow-macos-aarch64-1.7.1.tar.gz.sha256
-$ tar xzf tallow-macos-aarch64-1.7.1.tar.gz && sudo mv tallow /usr/local/bin/
+$ curl -fLO https://github.com/aamirmanisa/tallowsphere/releases/download/v1.7.3/tallow-macos-aarch64-1.7.3.tar.gz
+$ curl -fLO https://github.com/aamirmanisa/tallowsphere/releases/download/v1.7.3/tallow-macos-aarch64-1.7.3.tar.gz.sha256
+$ shasum -a 256 -c tallow-macos-aarch64-1.7.3.tar.gz.sha256
+$ tar xzf tallow-macos-aarch64-1.7.3.tar.gz && sudo mv tallow /usr/local/bin/
 
 # Windows (x86_64), in Git Bash or PowerShell
-$ curl -fLO https://github.com/aamirmanisa/tallowsphere/releases/download/v1.7.1/tallow-windows-x86_64-1.7.1.zip
-$ curl -fLO https://github.com/aamirmanisa/tallowsphere/releases/download/v1.7.1/tallow-windows-x86_64-1.7.1.zip.sha256
-$ certutil -hashfile tallow-windows-x86_64-1.7.1.zip SHA256   # compare with the sidecar
-$ unzip tallow-windows-x86_64-1.7.1.zip -d tallow && setx PATH "%PATH%;%CD%\tallow"
+$ curl -fLO https://github.com/aamirmanisa/tallowsphere/releases/download/v1.7.3/tallow-windows-x86_64-1.7.3.zip
+$ curl -fLO https://github.com/aamirmanisa/tallowsphere/releases/download/v1.7.3/tallow-windows-x86_64-1.7.3.zip.sha256
+$ certutil -hashfile tallow-windows-x86_64-1.7.3.zip SHA256   # compare with the sidecar
+$ unzip tallow-windows-x86_64-1.7.3.zip -d tallow && setx PATH "%PATH%;%CD%\tallow"
 ```
 
 There is no Homebrew formula and no Windows package yet — the archives above are
@@ -308,7 +308,7 @@ source, and building `tallowx.tl` in the repo root would overwrite the launcher 
 $ ./scripts/build-native.sh
 build-native: tallow 1.5.8 -> …/build/tallowx
 built: tallowx
-build-native: ok — tallowx 0.2.0
+build-native: ok — tallowx 0.3.0
 ```
 
 The script records the engine version in `build/engine-version`, and the launcher compares it on
@@ -346,6 +346,14 @@ no privileged operations.
   cheap, and it will also skip a destination damaged in place if the damage preserved size and
   mtime. `--checksum` turns every skip into a two-hash comparison (twice the reads, still no
   writes); `verify` is the full-tree check. The default is the fast guess, deliberately.
+  **Move is the exception**: it deletes the source afterwards, so it never skips on the guess —
+  every would-be skip in a move is hash-proven first, `--checksum` or not.
+- **Mirror pruning never follows a symlinked directory.** `--delete` removes the link itself;
+  what it points at, inside or outside the destination, is never entered.
+- **Trees deeper than 32 levels fail the run.** The walk cap that cuts symlink loops reports
+  every subtree it could not reach and exits 1, rather than copying partially and claiming success.
+- **Unknown flags are refused** (exit 2), as are extra positional arguments: a typo'd flag must
+  not become a run that silently did something else.
 - **Resume is opt-in by size, and only for provable prefixes**, as measured above.
 - **A hard I/O error aborts the run.** `FileCopy.copy_metadata` returns a value rather than a
   `Result`, so a failure surfaces as a runtime error. The engine now also offers `copy.try_file`,
