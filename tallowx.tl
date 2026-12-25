@@ -114,7 +114,7 @@ fn parse_args(argv: []String) -> Result<Options> {
         }
         i = i + 1
     }
-    if command != "copy" && command != "move" && command != "plan" && command != "verify" && command != "manifest" && command != "check" && command != "pack" && command != "unpack" {
+    if command != "copy" && command != "move" && command != "plan" && command != "verify" && command != "manifest" && command != "check" && command != "pack" && command != "unpack" && command != "send" && command != "receive" {
         bail "unknown command: " + command
     }
     if positionals < 3 {
@@ -126,7 +126,7 @@ fn parse_args(argv: []String) -> Result<Options> {
     if command == "verify" && (!verify || json || resume || checksum || mirror || allow_empty || delta || excludes.len() > 0) {
         bail "verify takes no flags"
     }
-    if (command == "manifest" || command == "check" || command == "pack" || command == "unpack") && (!verify || json || resume || checksum || mirror || allow_empty || delta || excludes.len() > 0) {
+    if (command == "manifest" || command == "check" || command == "pack" || command == "unpack" || command == "send" || command == "receive") && (!verify || json || resume || checksum || mirror || allow_empty || delta || excludes.len() > 0) {
         bail command + " takes no flags"
     }
     if delta && command != "copy" && command != "move" {
@@ -570,6 +570,11 @@ fn copy_one(src: String, dst: String, opts: Options, src_size: i64, src_mtime: i
             if fs.exists(part) {
                 fs.delete(part)
             }
+            // Inherit the destination's mode: copy_metadata creates the
+            // temp with mode+mtime, write_file truncates it keeping the
+            // inode, then chunk appends rebuild the content.
+            let seeded: CopyResult = FileCopy.copy_metadata(dst, part)
+            fs.write_file(part, "")?
             var j = 0
             while j < src_chunks.len() {
                 let c: ChunkInfo = src_chunks[j]
@@ -587,10 +592,6 @@ fn copy_one(src: String, dst: String, opts: Options, src_size: i64, src_mtime: i
                 }
                 j = j + 1
             }
-            // Mode: the temp was created by copy_range; inherit the old
-            // destination's mode by copying metadata onto it would replace
-            // the content, so mode is reported unrestored unless the
-            // destination mode was the default. mtime is restored.
             fs.delete(dst)
             fs.rename(part, dst)?
             fs.set_mtime(dst, src_mtime)?
@@ -599,7 +600,7 @@ fn copy_one(src: String, dst: String, opts: Options, src_size: i64, src_mtime: i
                     bail "blake3 mismatch after delta copy: " + dst
                 }
             }
-            return Ok(CopyOutcome { meta_restored: false, resumed_from: 0, reused_chunks: reused })
+            return Ok(CopyOutcome { meta_restored: seeded.metadata_preserved, resumed_from: 0, reused_chunks: reused })
         }
         // Nothing reusable: fall through to a whole-file copy.
     }
@@ -1037,11 +1038,15 @@ fn pack_header_line(header_len: i64) -> String {
 
 fn pack_tree(opts: Options) -> Result<i64> {
     let plan: Plan = enumerate(opts.src)?
+    pack_files(plan, plan.files, opts.dst)
+}
+
+fn pack_files(plan: Plan, rels: []String, out_path: String) -> Result<i64> {
     var header = "chunk-size " + CHUNK_SIZE.to_string() + "\n"
     var offset: i64 = 0
     var n: i64 = 0
-    for rel in plan.files {
-        let full = if plan.single { opts.src } else { plan.root + "/" + rel }
+    for rel in rels {
+        let full = plan.root + "/" + rel
         if fs.exists(full) {
             let info = fs.stat(full)?
             let chunks: []ChunkInfo = Transfer.chunk(full, CHUNK_SIZE)
@@ -1057,13 +1062,13 @@ fn pack_tree(opts: Options) -> Result<i64> {
     // Header length is in the fixed-width first line, so it is known
     // before the header is written and data offsets stay relative.
     let first = pack_header_line(header.len())
-    fs.write_file(opts.dst, first + header)?
-    for rel in plan.files {
-        let full = if plan.single { opts.src } else { plan.root + "/" + rel }
+    fs.write_file(out_path, first + header)?
+    for rel in rels {
+        let full = plan.root + "/" + rel
         if fs.exists(full) {
             let info = fs.stat(full)?
             if info.size > 0 {
-                fs.copy_range(full, opts.dst, 0, info.size)
+                fs.copy_range(full, out_path, 0, info.size)
             }
         }
     }
@@ -1136,6 +1141,7 @@ fn unpack_tree(opts: Options) -> Result<i64> {
     Ok(n)
 }
 
+
 // ── report ──────────────────────────────────────────────────────────────
 
 fn mbps(bytes: i64, ms: i64) -> i64 {
@@ -1181,6 +1187,8 @@ fn usage() {
     print("  tallowx check SRC IN.manifest")
     print("  tallowx pack SRC OUT.pack")
     print("  tallowx unpack IN.pack DST")
+    print("  tallowx send SRC HOST:PORT")
+    print("  tallowx receive DST PORT")
     print("")
     print("  --resume     complete a short destination from a hash-verified prefix")
     print("  --delta      reuse destination chunks that already match (1 MiB BLAKE3 chunks)")
@@ -1208,7 +1216,7 @@ fn main() {
     if first == "--version" || first == "-V" {
         // One line, machine-readable: build-native.sh records this to prove
         // which tool the binary is, not merely which engine built it.
-        print("tallowx 0.6.0")
+        print("tallowx 0.7.0")
         process.exit(0)
     }
 

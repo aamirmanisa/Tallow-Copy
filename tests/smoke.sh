@@ -325,6 +325,22 @@ else
   fail "unpack missed tamper rc=$rc"
 fi
 
+# 20 · send/receive over loopback with manifest delta selection
+mkdir -p "$ROOT/netsrc/sub" "$ROOT/netdst/sub"
+python3 -c "import os,sys; open(sys.argv[1],'wb').write(os.urandom(2*1024*1024+3))" "$ROOT/netsrc/big.bin"
+printf 'same' > "$ROOT/netsrc/sub/a.txt"
+cp "$ROOT/netsrc/sub/a.txt" "$ROOT/netdst/sub/a.txt"
+TALLOW="$TALLOW" "$HERE/tallowx" receive "$ROOT/netdst" 16931 >"$ROOT/recv.log" 2>&1 &
+recv_pid=$!
+sleep 2
+TALLOW="$TALLOW" "$HERE/tallowx" send "$ROOT/netsrc" 127.0.0.1:16931 >"$ROOT/send.log" 2>&1; rc=$?
+wait $recv_pid; rc2=$?
+if [ $rc -eq 0 ] && [ $rc2 -eq 0 ] && cmp -s "$ROOT/netsrc/big.bin" "$ROOT/netdst/big.bin" && grep -q 'sending 1 of 2' "$ROOT/send.log"; then
+  pass "send/receive transfers only what the receiver lacks, verified"
+else
+  fail "send/receive rc=$rc/$rc2"
+fi
+
 echo
 if [ "$fails" -eq 0 ]; then
   echo "smoke: all checks passed"

@@ -12,10 +12,19 @@
 # interpreter. Force either plane with TALLOWX_PLANE=native|interpret.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export TALLOWX_HOME="$HERE"
 TL="$HERE/tallowx.tl"
 NATIVE="$HERE/build/tallowx"
 ENGINE="${TALLOW:-tallow}"
 PLANE="${TALLOWX_PLANE:-auto}"
+
+# send/receive live in a separate program: process.spawn has no native
+# lowering, and its presence would refuse the native build of everything.
+case "${1:-}" in
+    send|receive)
+        TALLOWX_PLANE=interpret exec "$ENGINE" run "$HERE/tallowx-net.tl" -- "$@"
+        ;;
+esac
 STALE_REASON=""
 
 # A native binary is only valid for the source AND the engine that produced it:
