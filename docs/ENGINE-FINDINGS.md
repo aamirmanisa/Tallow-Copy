@@ -353,3 +353,22 @@ Source-level traps kept in the program itself: annotate struct-typed bindings
 (`let job: Job = f()?`), give each struct's fields distinct names, annotate
 match payloads before reading their fields, and never rely on a `Result`
 binding around `fs.delete` (native fails loudly instead).
+
+### Wave 4 — small-file fast path (2026-12-25)
+
+14. **The native Bytes ABI segfaults.** `fs.read_bytes` + `fs.write_bytes`
+    round-trip works in the interpreter; compiled natively it dies with
+    `fs.write_bytes: invalid base64: Invalid padding` on a 1-byte file and
+    segfaults on a 4 KiB file (1.8.0 tree engine). `provenance.hash_bytes`
+    refuses to lower natively at all ("not a statically-known Bytes value")
+    even with an annotated binding. Until this is fixed, any Bytes-based
+    fast path is interpreter-only; tallowx gates it on the launcher
+    exporting `TALLOWX_PLANE=interpret`.
+15. **Verifying a reflink is the small-file penalty, not copying it.**
+    `copy_metadata` alone: 2,000 small files in ~218 ms. Plus read-back
+    hash of the destination: ~2,953 ms. Bytes through memory plus the same
+    hash: ~236 ms. Any verified-copy tool on btrfs pays this if it reflinks
+    and then reads back.
+16. **`QuicTransfer.send_file` hangs** on both 1.7.3 and the 1.8.0 tree
+    engine (loopback, listener waiting; receiver times out). The declared
+    transfer surface in stdlib/transfer.tl is not yet usable end-to-end.

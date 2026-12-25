@@ -48,17 +48,17 @@ case "$PLANE" in
             echo "tallowx: rebuild with: $HERE/scripts/build-native.sh" >&2
             exit 2
         fi
-        exec "$NATIVE" "$@"
+        TALLOWX_PLANE=native exec "$NATIVE" "$@"
         ;;
     interpret)
-        exec "$ENGINE" run "$TL" -- "$@"
+        TALLOWX_PLANE=interpret exec "$ENGINE" run "$TL" -- "$@"
         ;;
     auto|"")
-        if native_ready; then exec "$NATIVE" "$@"; fi
+        if native_ready; then TALLOWX_PLANE=native exec "$NATIVE" "$@"; fi
         if [ -n "$STALE_REASON" ]; then
             echo "tallowx: ignoring a stale native build ($STALE_REASON); using the interpreter" >&2
         fi
-        exec "$ENGINE" run "$TL" -- "$@"
+        TALLOWX_PLANE=interpret exec "$ENGINE" run "$TL" -- "$@"
         ;;
     *)
         echo "tallowx: unknown TALLOWX_PLANE='$PLANE' (auto|native|interpret)" >&2

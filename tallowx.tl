@@ -50,6 +50,11 @@ struct Options {
     mirror: bool,
     allow_empty: bool,
     excludes: []String,
+    // Small-file bytes fast path. Interpreter plane only: the native
+    // plane's Bytes ABI segfaults in fs.write_bytes (docs/ENGINE-FINDINGS.md),
+    // so the launcher exports the resolved plane and anything that is not
+    // explicitly the interpreter takes the safe path.
+    fast_small: bool,
 }
 
 /// One strict pass over argv. Anything unrecognised is a usage error naming
@@ -134,6 +139,7 @@ fn parse_args(argv: []String) -> Result<Options> {
         mirror: mirror,
         allow_empty: allow_empty,
         excludes: excludes,
+        fast_small: env.get_or("TALLOWX_PLANE", "") == "interpret",
     })
 }
 
@@ -476,19 +482,52 @@ struct CopyOutcome {
     resumed_from: i64,
 }
 
+/// Below this size, moving bytes through memory beats the engine's
+/// copy_file_range path once read-back verification is counted: on btrfs the
+/// reflink copy is fast, but hashing the reflinked destination back costs
+/// ~1.4 ms per small file (measured 2026-12-25, docs/BENCHMARK-2026-12-24.md
+/// addendum). Real extents written from memory hash back at full speed.
+const SMALL_FILE: i64 = 1048576
+
 /// Copy one file, then verify by reading both sides back.
-fn copy_one(src: String, dst: String, opts: Options) -> Result<CopyOutcome> {
-    mkdir_p(dirname(dst))?
-    let info = fs.stat(src)?
+/// `src_size`/`src_mtime` come from the caller's single stat; `need_parent`
+/// is true only for single-file jobs, since tree jobs pre-create every dir.
+fn copy_one(src: String, dst: String, opts: Options, src_size: i64, src_mtime: i64, need_parent: bool) -> Result<CopyOutcome> {
+    if need_parent {
+        mkdir_p(dirname(dst))?
+    }
     var resumed: i64 = 0
     var kept_meta = false
 
-    if opts.resume && info.size >= RESUME_MIN {
-        let off = resumable_bytes(src, dst, info.size)?
+    if opts.fast_small && src_size < SMALL_FILE {
+        // Bytes path. Mode is the one thing write_bytes cannot set (there is
+        // no chmod primitive), so a fresh destination is first created by
+        // copy_metadata to inherit mode+mtime, then overwritten with real
+        // extents; an existing destination keeps its inode and mode through
+        // the overwrite. mtime is restored explicitly either way.
+        let data = fs.read_bytes(src)?
+        if !fs.exists(dst) {
+            let r: CopyResult = FileCopy.copy_metadata(src, dst)
+            kept_meta = r.metadata_preserved
+        } else {
+            kept_meta = true
+        }
+        fs.write_bytes(dst, data)?
+        fs.set_mtime(dst, src_mtime)?
+        if opts.verify {
+            if Transfer.hash(src) != Transfer.hash(dst) {
+                bail "blake3 mismatch after copy: " + dst
+            }
+        }
+        return Ok(CopyOutcome { meta_restored: kept_meta, resumed_from: 0 })
+    }
+
+    if opts.resume && src_size >= RESUME_MIN {
+        let off = resumable_bytes(src, dst, src_size)?
         if off > 0 {
             // copy_range carries the source's mtime, so a resumed file is
             // indistinguishable from a whole-file copy on the next run.
-            fs.copy_range(src, dst, off, info.size - off)
+            fs.copy_range(src, dst, off, src_size - off)
             resumed = off
             kept_meta = true
         }
@@ -497,7 +536,7 @@ fn copy_one(src: String, dst: String, opts: Options) -> Result<CopyOutcome> {
     if resumed == 0 {
         // Not resumable: replace a stale destination outright rather than
         // appending to it.
-        if info.size >= RESUME_MIN && fs.exists(dst) {
+        if src_size >= RESUME_MIN && fs.exists(dst) {
             fs.delete(dst)
         }
         let r: CopyResult = FileCopy.copy_metadata(src, dst)
@@ -520,13 +559,12 @@ fn copy_one(src: String, dst: String, opts: Options) -> Result<CopyOutcome> {
 /// the source in place so a wrong skip is recoverable, but moving deletes
 /// the source tree afterwards, so a wrong skip deletes the only good copy
 /// and keeps the corrupted one. Move therefore always pays the two hashes.
-fn already_there(from: String, to: String, opts: Options) -> Result<bool> {
-    if !fs.exists(to) || !fs.is_file(to) {
+fn already_there(from: String, to: String, opts: Options, src_size: i64, src_mtime: i64) -> Result<bool> {
+    if !fs.is_file(to) {
         return Ok(false)
     }
-    let a = fs.stat(from)?
     let b = fs.stat(to)?
-    if a.size != b.size || a.modified_at != b.modified_at {
+    if src_size != b.size || src_mtime != b.modified_at {
         return Ok(false)
     }
     if (opts.checksum || opts.command == "move") && Transfer.hash(from) != Transfer.hash(to) {
@@ -555,15 +593,8 @@ fn empty_stats() -> Stats {
 
 /// One file through the pipeline: skip, plan, or copy (+ verify, + move's
 /// source removal). Mutates and returns the running stats.
-fn process_file(from: String, to: String, opts: Options, dry: bool, stats: Stats) -> Result<Stats> {
+fn process_file(from: String, to: String, opts: Options, dry: bool, single: bool, stats: Stats) -> Result<Stats> {
     var s: Stats = stats
-    if already_there(from, to, opts)? {
-        s.skipped = s.skipped + 1
-        if !opts.json {
-            print("skip  " + from)
-        }
-        return Ok(s)
-    }
     if !fs.exists(from) {
         s.skipped = s.skipped + 1
         if !opts.json {
@@ -571,23 +602,31 @@ fn process_file(from: String, to: String, opts: Options, dry: bool, stats: Stats
         }
         return Ok(s)
     }
+    // One stat of the source feeds the skip check, the copy, and the stats;
+    // this used to be three stats plus exists/is_file probes per file.
+    let info = fs.stat(from)?
+    if already_there(from, to, opts, info.size, info.modified_at)? {
+        s.skipped = s.skipped + 1
+        if !opts.json {
+            print("skip  " + from)
+        }
+        return Ok(s)
+    }
     if dry {
-        let a = fs.stat(from)?
-        s.bytes = s.bytes + a.size
+        s.bytes = s.bytes + info.size
         if !opts.json {
             print("plan  " + from + " -> " + to)
         }
         return Ok(s)
     }
-    let outcome = copy_one(from, to, opts)
+    let outcome = copy_one(from, to, opts, info.size, info.modified_at, single)
     match outcome {
         Ok(done) -> {
             // The native plane cannot infer a match payload's struct layout
             // from the signature, so name the type.
             let out: CopyOutcome = done
-            let a = fs.stat(from)?
             s.copied = s.copied + 1
-            s.bytes = s.bytes + a.size
+            s.bytes = s.bytes + info.size
             if out.meta_restored {
                 s.metadata_ok = s.metadata_ok + 1
             }
@@ -652,7 +691,7 @@ fn run(opts: Options) -> Result<Stats> {
     for rel in plan.files {
         let from = if plan.single { opts.src } else { plan.root + "/" + rel }
         let to = if plan.single { opts.dst } else { opts.dst + "/" + rel }
-        let next: Stats = process_file(from, to, opts, dry, stats)?
+        let next: Stats = process_file(from, to, opts, dry, plan.single, stats)?
         stats = next
     }
 
@@ -762,12 +801,12 @@ fn main() {
     if first == "--version" || first == "-V" {
         // One line, machine-readable: build-native.sh records this to prove
         // which tool the binary is, not merely which engine built it.
-        print("tallowx 0.3.0")
+        print("tallowx 0.4.0")
         process.exit(0)
     }
 
     let parsed = parse_args(argv)
-    var opts = Options { command: "", src: "", dst: "", verify: true, json: false, resume: false, checksum: false, mirror: false, allow_empty: false, excludes: [] }
+    var opts = Options { command: "", src: "", dst: "", verify: true, json: false, resume: false, checksum: false, mirror: false, allow_empty: false, excludes: [], fast_small: false }
     match parsed {
         Ok(o) -> {
             let named: Options = o

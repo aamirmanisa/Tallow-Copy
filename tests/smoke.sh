@@ -19,6 +19,9 @@ fail() { printf 'FAIL  %s\n' "$1"; fails=$((fails+1)); }
 cleanup() { rm -rf "$ROOT"; }
 trap cleanup EXIT
 
+# smoke runs the interpreter plane; say so, as the launcher does,
+# so the small-file fast path is exercised here too.
+export TALLOWX_PLANE=interpret
 run() { "$TALLOW" run "$TL" -- "$@" >"$ROOT/out.log" 2>&1; }
 
 # ── does this engine carry the resume primitives? (fs.copy_range, Transfer.hash_prefix)

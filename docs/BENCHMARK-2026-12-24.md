@@ -102,3 +102,27 @@ native plane.
 5. The fix with the highest leverage is engine-side: threshold the copy
    primitive by file size. Nothing in `tallowx.tl` can route around it today
    without giving up metadata preservation.
+
+## Addendum (2026-12-25): small-file fast path, 0.4.0
+
+Ablation corrected the mechanism above. `FileCopy.copy_metadata` alone
+copies the 2,000-file tree in ~218 ms; adding read-back hash of the
+reflinked destination takes it to ~2,953 ms. The penalty is not the copy,
+it is verifying a reflink: hashing shared extents back on this btrfs costs
+~1.4 ms per small file. Writing real extents from memory
+(`fs.read_bytes`/`fs.write_bytes`) plus the same read-back hash takes
+~236 ms.
+
+0.4.0 therefore copies files under 1 MiB through memory on the interpreter
+plane, creating a fresh destination with `copy_metadata` first so mode is
+inherited (there is no chmod primitive), then overwriting with real
+extents and restoring mtime. The native plane cannot use this path yet:
+its Bytes ABI segfaults in `fs.write_bytes` (see ENGINE-FINDINGS.md), so
+the launcher exports the resolved plane and only the interpreter opts in.
+
+Measured after (interpreter, median): small-file copy+verify
+3,507 ms -> ~1,350 ms; bulk 256 MiB unchanged at ~5,090 ms (storage-bound);
+skip rerun ~480 ms elapsed. Verify-only got slower (~450 -> ~780 ms):
+real extents read back from throttled storage cost more than shared
+reflink extents in cache. That is the honest trade for a 2.6x faster
+verified copy.
