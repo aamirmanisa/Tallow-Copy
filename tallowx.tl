@@ -55,6 +55,7 @@ struct Options {
     // so the launcher exports the resolved plane and anything that is not
     // explicitly the interpreter takes the safe path.
     fast_small: bool,
+    delta: bool,
 }
 
 /// One strict pass over argv. Anything unrecognised is a usage error naming
@@ -71,6 +72,7 @@ fn parse_args(argv: []String) -> Result<Options> {
     var checksum = false
     var mirror = false
     var allow_empty = false
+    var delta = false
     var excludes: []String = []
     var positionals: i64 = 0
     var i = 0
@@ -86,6 +88,8 @@ fn parse_args(argv: []String) -> Result<Options> {
             checksum = true
         } else if a == "--delete" {
             mirror = true
+        } else if a == "--delta" {
+            delta = true
         } else if a == "--allow-empty" {
             allow_empty = true
         } else if a == "--exclude" {
@@ -110,7 +114,7 @@ fn parse_args(argv: []String) -> Result<Options> {
         }
         i = i + 1
     }
-    if command != "copy" && command != "move" && command != "plan" && command != "verify" {
+    if command != "copy" && command != "move" && command != "plan" && command != "verify" && command != "manifest" && command != "check" {
         bail "unknown command: " + command
     }
     if positionals < 3 {
@@ -119,8 +123,14 @@ fn parse_args(argv: []String) -> Result<Options> {
     // Flags that do not apply to the command are refused, not ignored: a
     // `--delete` on verify or an `--exclude` without `--delete` that quietly
     // does nothing is the same silent-failure shape as a typo'd flag.
-    if command == "verify" && (!verify || json || resume || checksum || mirror || allow_empty || excludes.len() > 0) {
+    if command == "verify" && (!verify || json || resume || checksum || mirror || allow_empty || delta || excludes.len() > 0) {
         bail "verify takes no flags"
+    }
+    if (command == "manifest" || command == "check") && (!verify || json || resume || checksum || mirror || allow_empty || delta || excludes.len() > 0) {
+        bail command + " takes no flags"
+    }
+    if delta && command != "copy" && command != "move" {
+        bail "--delta only applies to copy and move"
     }
     if excludes.len() > 0 && !mirror {
         bail "--exclude only applies with --delete"
@@ -140,6 +150,7 @@ fn parse_args(argv: []String) -> Result<Options> {
         allow_empty: allow_empty,
         excludes: excludes,
         fast_small: env.get_or("TALLOWX_PLANE", "") == "interpret",
+        delta: delta,
     })
 }
 
@@ -480,6 +491,7 @@ fn resumable_bytes(src: String, dst: String, size: i64) -> Result<i64> {
 struct CopyOutcome {
     meta_restored: bool,
     resumed_from: i64,
+    reused_chunks: i64,
 }
 
 /// Below this size, moving bytes through memory beats the engine's
@@ -488,6 +500,10 @@ struct CopyOutcome {
 /// ~1.4 ms per small file (measured 2026-12-25, docs/BENCHMARK-2026-12-24.md
 /// addendum). Real extents written from memory hash back at full speed.
 const SMALL_FILE: i64 = 1048576
+
+/// Delta/manifest chunk size. 1 MiB balances manifest size against reuse
+/// granularity; copy_range of 1 MiB ranges reflinks fast on btrfs.
+const CHUNK_SIZE: i64 = 1048576
 
 /// Copy one file, then verify by reading both sides back.
 /// `src_size`/`src_mtime` come from the caller's single stat; `need_parent`
@@ -519,7 +535,73 @@ fn copy_one(src: String, dst: String, opts: Options, src_size: i64, src_mtime: i
                 bail "blake3 mismatch after copy: " + dst
             }
         }
-        return Ok(CopyOutcome { meta_restored: kept_meta, resumed_from: 0 })
+        return Ok(CopyOutcome { meta_restored: kept_meta, resumed_from: 0, reused_chunks: 0 })
+    }
+
+    if opts.delta && src_size >= CHUNK_SIZE && fs.is_file(dst) {
+        // Delta rebuild: chunk both sides, reuse destination chunks whose
+        // BLAKE3 matches the source chunk at the same offset, take the rest
+        // from the source. copy_range appends, so the file is rebuilt into
+        // a sibling temp and renamed over the destination; a crash mid-way
+        // leaves the old destination intact. Fixed-size chunks mean an
+        // insertion shifts every later chunk -- content-defined chunking
+        // needs an engine primitive that does not exist yet.
+        let src_chunks: []ChunkInfo = Transfer.chunk(src, CHUNK_SIZE)
+        let dst_chunks: []ChunkInfo = Transfer.chunk(dst, CHUNK_SIZE)
+        var reused: i64 = 0
+        var i = 0
+        while i < src_chunks.len() && i < dst_chunks.len() {
+            // Bind before field access: indexing a struct array inline
+            // mis-lowers on the native plane (invalid LLVM IR).
+            let sc: ChunkInfo = src_chunks[i]
+            let dc: ChunkInfo = dst_chunks[i]
+            if sc.hash == dc.hash {
+                reused = reused + 1
+            }
+            i = i + 1
+        }
+        if reused == src_chunks.len() && src_chunks.len() == dst_chunks.len() {
+            // Content already identical; only the timestamp was stale.
+            fs.set_mtime(dst, src_mtime)?
+            return Ok(CopyOutcome { meta_restored: true, resumed_from: 0, reused_chunks: 0 })
+        }
+        if reused > 0 {
+            let part = dst + ".tallowx-part"
+            if fs.exists(part) {
+                fs.delete(part)
+            }
+            var j = 0
+            while j < src_chunks.len() {
+                let c: ChunkInfo = src_chunks[j]
+                var from_dst = false
+                if j < dst_chunks.len() {
+                    let dc: ChunkInfo = dst_chunks[j]
+                    if dc.hash == c.hash {
+                        from_dst = true
+                    }
+                }
+                if from_dst {
+                    fs.copy_range(dst, part, c.offset, c.size)
+                } else {
+                    fs.copy_range(src, part, c.offset, c.size)
+                }
+                j = j + 1
+            }
+            // Mode: the temp was created by copy_range; inherit the old
+            // destination's mode by copying metadata onto it would replace
+            // the content, so mode is reported unrestored unless the
+            // destination mode was the default. mtime is restored.
+            fs.delete(dst)
+            fs.rename(part, dst)?
+            fs.set_mtime(dst, src_mtime)?
+            if opts.verify {
+                if Transfer.hash(src) != Transfer.hash(dst) {
+                    bail "blake3 mismatch after delta copy: " + dst
+                }
+            }
+            return Ok(CopyOutcome { meta_restored: false, resumed_from: 0, reused_chunks: reused })
+        }
+        // Nothing reusable: fall through to a whole-file copy.
     }
 
     if opts.resume && src_size >= RESUME_MIN {
@@ -548,7 +630,7 @@ fn copy_one(src: String, dst: String, opts: Options, src_size: i64, src_mtime: i
             bail "blake3 mismatch after copy: " + dst
         }
     }
-    Ok(CopyOutcome { meta_restored: kept_meta, resumed_from: resumed })
+    Ok(CopyOutcome { meta_restored: kept_meta, resumed_from: resumed, reused_chunks: 0 })
 }
 
 /// Is the destination already this file?
@@ -567,7 +649,7 @@ fn already_there(from: String, to: String, opts: Options, src_size: i64, src_mti
     if src_size != b.size || src_mtime != b.modified_at {
         return Ok(false)
     }
-    if (opts.checksum || opts.command == "move") && Transfer.hash(from) != Transfer.hash(to) {
+    if (opts.checksum || opts.delta || opts.command == "move") && Transfer.hash(from) != Transfer.hash(to) {
         return Ok(false)
     }
     Ok(true)
@@ -583,12 +665,13 @@ struct Stats {
     verified: i64,
     metadata_ok: i64,
     resumed: i64,
+    delta_chunks: i64,
     bytes: i64,
     elapsed_ms: i64,
 }
 
 fn empty_stats() -> Stats {
-    Stats { copied: 0, deleted: 0, skipped: 0, failed: 0, verified: 0, metadata_ok: 0, resumed: 0, bytes: 0, elapsed_ms: 0 }
+    Stats { copied: 0, deleted: 0, skipped: 0, failed: 0, verified: 0, metadata_ok: 0, resumed: 0, delta_chunks: 0, bytes: 0, elapsed_ms: 0 }
 }
 
 /// One file through the pipeline: skip, plan, or copy (+ verify, + move's
@@ -633,6 +716,7 @@ fn process_file(from: String, to: String, opts: Options, dry: bool, single: bool
             if out.resumed_from > 0 {
                 s.resumed = s.resumed + 1
             }
+            s.delta_chunks = s.delta_chunks + out.reused_chunks
             if opts.verify {
                 s.verified = s.verified + 1
             }
@@ -737,6 +821,151 @@ fn verify_tree(opts: Options) -> Result<i64> {
     Ok(bad)
 }
 
+
+// ── manifest ────────────────────────────────────────────────────────────
+//
+// A manifest is the transferable proof of a tree: per file, its size,
+// mtime, BLAKE3 chunk list, and the chunk tree root. Line format, path
+// last so spaces in names survive:
+//
+//   tallowx-manifest 1
+//   chunk-size 1048576
+//   file <size> <mtime> <root> <relpath>
+//   chunk <offset> <size> <hash>
+//
+// `manifest SRC OUT` writes one; `check SRC MANIFEST` verifies a tree
+// against one without needing the original source, reporting changed
+// chunks per file. This is the artifact a network transfer negotiates
+// from: the receiver states which chunk hashes it already holds.
+
+fn write_manifest(opts: Options) -> Result<i64> {
+    let plan: Plan = enumerate(opts.src)?
+    var out = "tallowx-manifest 1\nchunk-size " + CHUNK_SIZE.to_string() + "\n"
+    var n: i64 = 0
+    for rel in plan.files {
+        let full = plan.root + "/" + rel
+        if fs.exists(full) {
+            let info = fs.stat(full)?
+            let chunks: []ChunkInfo = Transfer.chunk(full, CHUNK_SIZE)
+            out = out + "file " + info.size.to_string() + " " + info.modified_at.to_string() + " " + Transfer.tree_hash(chunks) + " " + rel + "\n"
+            for raw in chunks {
+                let c: ChunkInfo = raw
+                out = out + "chunk " + c.offset.to_string() + " " + c.size.to_string() + " " + c.hash + "\n"
+            }
+            n = n + 1
+        }
+    }
+    fs.write_file(opts.dst, out)?
+    Ok(n)
+}
+
+// Parallel arrays, not an array of structs with an array field: the
+// native plane mis-lowers that shape into invalid LLVM IR.
+struct Manifest {
+    rels: []String,
+    roots: []String,
+    // Chunk hashes flattened across files; chunk_counts[i] belong to rels[i].
+    chunk_hashes: []String,
+    chunk_counts: []i64,
+}
+
+fn read_manifest(path: String) -> Result<Manifest> {
+    let text = fs.read_file(path)
+    var rels: []String = []
+    var roots: []String = []
+    var hashes: []String = []
+    var counts: []i64 = []
+    var cur_count: i64 = 0
+    var have_cur = false
+    var seen_header = false
+    for line in text.split("\n") {
+        if line == "tallowx-manifest 1" {
+            seen_header = true
+        } else if line.starts_with("file ") {
+            if have_cur {
+                counts = counts.push(cur_count)
+            }
+            let parts = line.split(" ")
+            roots = roots.push(parts[3])
+            var rel = ""
+            var i = 4
+            while i < parts.len() {
+                if rel != "" {
+                    rel = rel + " "
+                }
+                rel = rel + parts[i]
+                i = i + 1
+            }
+            rels = rels.push(rel)
+            cur_count = 0
+            have_cur = true
+        } else if line.starts_with("chunk ") {
+            let parts = line.split(" ")
+            hashes = hashes.push(parts[3])
+            cur_count = cur_count + 1
+        }
+    }
+    if have_cur {
+        counts = counts.push(cur_count)
+    }
+    if !seen_header {
+        bail "not a tallowx manifest: " + path
+    }
+    Ok(Manifest { rels: rels, roots: roots, chunk_hashes: hashes, chunk_counts: counts })
+}
+
+/// Verify SRC against a manifest. Returns the number of files that differ,
+/// are missing, or are extra.
+fn check_manifest(opts: Options) -> Result<i64> {
+    let manifest: Manifest = read_manifest(opts.dst)?
+    let plan: Plan = enumerate(opts.src)?
+    var bad: i64 = 0
+    var hash_at: i64 = 0
+    var fi = 0
+    while fi < manifest.rels.len() {
+        let rel = manifest.rels[fi]
+        let root = manifest.roots[fi]
+        let want_count = manifest.chunk_counts[fi]
+        let full = plan.root + "/" + rel
+        if !fs.is_file(full) {
+            print("missing " + rel)
+            bad = bad + 1
+        } else {
+            let chunks: []ChunkInfo = Transfer.chunk(full, CHUNK_SIZE)
+            if Transfer.tree_hash(chunks) == root {
+                print("ok      " + rel)
+            } else {
+                var changed: i64 = 0
+                var i = 0
+                while i < chunks.len() || i < want_count {
+                    var same = false
+                    if i < chunks.len() && i < want_count {
+                        let cc: ChunkInfo = chunks[i]
+                        if cc.hash == manifest.chunk_hashes[hash_at + i] {
+                            same = true
+                        }
+                    }
+                    if !same {
+                        changed = changed + 1
+                    }
+                    i = i + 1
+                }
+                print("changed " + rel + " (" + changed.to_string() + " chunk(s) differ)")
+                bad = bad + 1
+            }
+        }
+        hash_at = hash_at + want_count
+        fi = fi + 1
+    }
+    for rel in plan.files {
+        if !contains_path(manifest.rels, rel) {
+            print("extra   " + rel)
+            bad = bad + 1
+        }
+    }
+    Ok(bad)
+}
+
 // ── report ──────────────────────────────────────────────────────────────
 
 fn mbps(bytes: i64, ms: i64) -> i64 {
@@ -749,13 +978,16 @@ fn mbps(bytes: i64, ms: i64) -> i64 {
 
 fn report(opts: Options, stats: Stats) {
     if opts.json {
-        print('{"command":"' + opts.command + '","copied":' + stats.copied.to_string() + ',"deleted":' + stats.deleted.to_string() + ',"skipped":' + stats.skipped.to_string() + ',"failed":' + stats.failed.to_string() + ',"verified":' + stats.verified.to_string() + ',"metadata_preserved":' + stats.metadata_ok.to_string() + ',"resumed":' + stats.resumed.to_string() + ',"bytes":' + stats.bytes.to_string() + ',"elapsed_ms":' + stats.elapsed_ms.to_string() + ',"mbps":' + mbps(stats.bytes, stats.elapsed_ms).to_string() + '}')
+        print('{"command":"' + opts.command + '","copied":' + stats.copied.to_string() + ',"deleted":' + stats.deleted.to_string() + ',"skipped":' + stats.skipped.to_string() + ',"failed":' + stats.failed.to_string() + ',"verified":' + stats.verified.to_string() + ',"metadata_preserved":' + stats.metadata_ok.to_string() + ',"resumed":' + stats.resumed.to_string() + ',"delta_chunks_reused":' + stats.delta_chunks.to_string() + ',"bytes":' + stats.bytes.to_string() + ',"elapsed_ms":' + stats.elapsed_ms.to_string() + ',"mbps":' + mbps(stats.bytes, stats.elapsed_ms).to_string() + '}')
     } else {
         print("")
         print(opts.command + ": " + stats.copied.to_string() + " file(s), " + stats.bytes.to_string() + " bytes, " + stats.elapsed_ms.to_string() + " ms")
         print("  verified: " + stats.verified.to_string() + " | metadata preserved: " + stats.metadata_ok.to_string() + " | skipped: " + stats.skipped.to_string() + " | failed: " + stats.failed.to_string())
         if opts.mirror {
             print("  deleted: " + stats.deleted.to_string())
+        }
+        if stats.delta_chunks > 0 {
+            print("  delta: " + stats.delta_chunks.to_string() + " chunk(s) reused from the destination")
         }
         if stats.resumed > 0 {
             print("  resumed: " + stats.resumed.to_string() + " file(s) completed from a verified prefix")
@@ -772,11 +1004,14 @@ fn usage() {
     print("tallowx - verified copy/move for local and mounted storage")
     print("")
     print("  tallowx plan   SRC DST")
-    print("  tallowx copy   SRC DST [--delete] [--exclude P] [--resume] [--checksum] [--no-verify] [--json]")
+    print("  tallowx copy   SRC DST [--delta] [--delete] [--exclude P] [--resume] [--checksum] [--no-verify] [--json]")
     print("  tallowx move   SRC DST [--resume] [--no-verify] [--json]")
     print("  tallowx verify SRC DST")
+    print("  tallowx manifest SRC OUT.manifest")
+    print("  tallowx check SRC IN.manifest")
     print("")
     print("  --resume     complete a short destination from a hash-verified prefix")
+    print("  --delta      reuse destination chunks that already match (1 MiB BLAKE3 chunks)")
     print("  --checksum   skip only after hashing both sides (catches in-place corruption)")
     print("  --delete     mirror: remove destination files the source does not have")
     print("  --exclude P  with --delete: keep paths matching P (exact, dir prefix, or *suffix)")
@@ -801,12 +1036,12 @@ fn main() {
     if first == "--version" || first == "-V" {
         // One line, machine-readable: build-native.sh records this to prove
         // which tool the binary is, not merely which engine built it.
-        print("tallowx 0.4.0")
+        print("tallowx 0.5.0")
         process.exit(0)
     }
 
     let parsed = parse_args(argv)
-    var opts = Options { command: "", src: "", dst: "", verify: true, json: false, resume: false, checksum: false, mirror: false, allow_empty: false, excludes: [], fast_small: false }
+    var opts = Options { command: "", src: "", dst: "", verify: true, json: false, resume: false, checksum: false, mirror: false, allow_empty: false, excludes: [], fast_small: false, delta: false }
     match parsed {
         Ok(o) -> {
             let named: Options = o
@@ -816,6 +1051,39 @@ fn main() {
             print("tallowx: " + e)
             usage()
             process.exit(2)
+        }
+    }
+
+    if opts.command == "manifest" {
+        let outcome = write_manifest(opts)
+        match outcome {
+            Ok(n) -> {
+                print("manifest: " + n.to_string() + " file(s) -> " + opts.dst)
+                process.exit(0)
+            }
+            Err(e) -> {
+                print("manifest error: " + e)
+                process.exit(1)
+            }
+        }
+    }
+
+    if opts.command == "check" {
+        let outcome = check_manifest(opts)
+        match outcome {
+            Ok(n) -> {
+                if n == 0 {
+                    print("check ok - tree matches the manifest")
+                    process.exit(0)
+                } else {
+                    print("check failed - " + n.to_string() + " file(s) differ from the manifest")
+                    process.exit(1)
+                }
+            }
+            Err(e) -> {
+                print("check error: " + e)
+                process.exit(1)
+            }
         }
     }
 

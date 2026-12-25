@@ -372,3 +372,8 @@ binding around `fs.delete` (native fails loudly instead).
 16. **`QuicTransfer.send_file` hangs** on both 1.7.3 and the 1.8.0 tree
     engine (loopback, listener waiting; receiver times out). The declared
     transfer surface in stdlib/transfer.tl is not yet usable end-to-end.
+17. **An array of structs with an array field mis-lowers natively** into
+    invalid LLVM IR (`getelementptr` on an i64). Manifest entries had to
+    become parallel arrays. Indexing a struct array inline
+    (`chunks[i].hash`) has the same failure; bind the element to an
+    annotated local first.

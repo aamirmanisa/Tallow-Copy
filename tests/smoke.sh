@@ -245,6 +245,36 @@ else
   fail "deep tree copied partially with rc=$rc"
 fi
 
+# 14 · manifest + check: clean tree passes, tampered chunk is named
+mkdir -p "$ROOT/msrc/sub"
+python3 -c "import os,sys; open(sys.argv[1],'wb').write(os.urandom(3*1024*1024+17))" "$ROOT/msrc/big.bin"
+printf 'spaces' > "$ROOT/msrc/sub/name with spaces.txt"
+run manifest "$ROOT/msrc" "$ROOT/tree.manifest"; rc=$?
+run check "$ROOT/msrc" "$ROOT/tree.manifest"; rc2=$?
+if [ $rc -eq 0 ] && [ $rc2 -eq 0 ] && grep -q 'check ok' "$ROOT/out.log"; then
+  pass "manifest round-trips and check passes on a clean tree"
+else
+  fail "manifest/check clean tree rc=$rc/$rc2"
+fi
+python3 -c "import sys; f=open(sys.argv[1],'r+b'); f.seek(1024*1024+5); f.write(b'X'); f.close()" "$ROOT/msrc/big.bin"
+run check "$ROOT/msrc" "$ROOT/tree.manifest"; rc=$?
+if [ $rc -eq 1 ] && grep -q 'changed big.bin (1 chunk' "$ROOT/out.log"; then
+  pass "check names the tampered file and chunk count"
+else
+  fail "check missed tamper rc=$rc"
+fi
+
+# 15 · --delta reuses matching destination chunks and lands byte-identical
+mkdir -p "$ROOT/ddst"
+cp "$ROOT/msrc/big.bin" "$ROOT/ddst/big.bin"
+python3 -c "import sys; f=open(sys.argv[1],'r+b'); f.seek(2*1024*1024+9); f.write(b'Y'); f.close()" "$ROOT/msrc/big.bin"
+run copy "$ROOT/msrc" "$ROOT/ddst" --delta --json; rc=$?
+if [ $rc -eq 0 ] && cmp -s "$ROOT/msrc/big.bin" "$ROOT/ddst/big.bin" && grep -q '"delta_chunks_reused":3' "$ROOT/out.log" && [ ! -e "$ROOT/ddst/big.bin.tallowx-part" ]; then
+  pass "--delta reuses 3 of 4 chunks, result byte-identical, no temp left"
+else
+  fail "--delta rc=$rc"
+fi
+
 echo
 if [ "$fails" -eq 0 ]; then
   echo "smoke: all checks passed"
