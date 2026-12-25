@@ -152,7 +152,7 @@ jobs:
         # remade rather than forgotten.
         shell: bash
         run: |
-          rustc -O scripts/check_exclusions.rs -o "${{ runner.temp }}/check_exclusions"
+          rustc --edition 2021 -O scripts/check_exclusions.rs -o "${{ runner.temp }}/check_exclusions"
           BIN="${{ runner.temp }}/check_exclusions"
           [ -f "$BIN.exe" ] && BIN="$BIN.exe"
           "$BIN"

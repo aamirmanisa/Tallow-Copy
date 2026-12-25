@@ -299,8 +299,8 @@ none of them is a "protocol" change, because there is no protocol.
 ## Reproduce
 
 ```bash
-rustc -O bench/bench.rs -o /tmp/tallowx-bench && /tmp/tallowx-bench
-rustc -O bench/delta_bench.rs -o /tmp/delta-bench && /tmp/delta-bench
-rustc -O bench/verified_comparison.rs -o /tmp/verified-comparison
+rustc --edition 2021 -O bench/bench.rs -o /tmp/tallowx-bench && /tmp/tallowx-bench
+rustc --edition 2021 -O bench/delta_bench.rs -o /tmp/delta-bench && /tmp/delta-bench
+rustc --edition 2021 -O bench/verified_comparison.rs -o /tmp/verified-comparison
 NATIVE=build/tallowx /tmp/verified-comparison   # the verified-vs-verified table
 ```

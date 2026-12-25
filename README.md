@@ -244,7 +244,7 @@ script exists to make exactly that distinction visible instead of failing.
 
 Two datasets, two planes, one machine. Median of 3 runs per tool, destination removed between runs,
 every output checked byte-identical to the source. Raw numbers in
-[`bench/results.json`](bench/results.json); reproduce with `rustc -O bench/bench.rs -o /tmp/tallowx-bench && /tmp/tallowx-bench`.
+[`bench/results.json`](bench/results.json); reproduce with `rustc --edition 2021 -O bench/bench.rs -o /tmp/tallowx-bench && /tmp/tallowx-bench`.
 
 Host: 8-core ARM64, ext4, 16 GB RAM, page cache warm, load average 3.0–6.7 during the runs (the box
 was compiling), so treat these as an upper bound on wall time rather than a lab figure.

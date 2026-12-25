@@ -409,7 +409,7 @@ engine's own rule and it should gate every optimisation above.
 ## Appendix — reproduction
 
 ```console
-$ rustc -O bench/bench.rs -o /tmp/tallowx-bench && /tmp/tallowx-bench
+$ rustc --edition 2021 -O bench/bench.rs -o /tmp/tallowx-bench && /tmp/tallowx-bench
 $ cat bench/results.json                 # the numbers quoted in §1
 $ tail -60 docs/ENGINE-FINDINGS.md       # the ten engine findings with commands
 ```

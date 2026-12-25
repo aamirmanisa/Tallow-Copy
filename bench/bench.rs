@@ -10,7 +10,7 @@
 // run (sha256 for A, recursive diff for B), so a fast number from a broken
 // copy cannot reach the table.
 //
-//   rustc -O bench/bench.rs -o /tmp/tallowx-bench && /tmp/tallowx-bench
+//   rustc --edition 2021 -O bench/bench.rs -o /tmp/tallowx-bench && /tmp/tallowx-bench
 //   TALLOWX_BENCH_DIR=/mnt/nas/bench /tmp/tallowx-bench
 //
 // Point TALLOWX_BENCH_DIR at the filesystem you care about (a NAS mount,

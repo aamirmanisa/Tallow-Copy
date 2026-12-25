@@ -6,7 +6,7 @@
 // destination is the case where rsync's delta algorithm and xdelta3's
 // binary patch are supposed to win, and where a whole-file copier cannot.
 //
-//   rustc -O bench/delta_bench.rs -o /tmp/delta-bench && /tmp/delta-bench
+//   rustc --edition 2021 -O bench/delta_bench.rs -o /tmp/delta-bench && /tmp/delta-bench
 //
 // Measures, per tool: wall time of the incremental update, and the final
 // destination's sha256 against the changed source. A fast number from a

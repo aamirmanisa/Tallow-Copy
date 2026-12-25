@@ -36,15 +36,15 @@ Outlines keep the composition identical on a machine that has neither font insta
 | `tallowx-hero-{dark,light}.png` | README hero: wordmark, claim, SRC/DST byte motif |
 | `tallowx-verify-{dark,light}.png` | what a run proves, and the three things it does not |
 | `src/*.svg` | editable sources the PNGs are rendered from |
-| `src/brand.py` | tokens, text-to-outline conversion, SVG primitives |
-| `src/make_assets.py` | regenerates both assets |
+| `src/brand.rs` | tokens, text-to-outline conversion, SVG primitives |
+| `src/make_assets.rs` | regenerates both assets |
 
 ## Regenerating
 
 ```console
-$ python3 assets/src/make_assets.py
+$ rustc --edition 2021 -O assets/src/make_assets.rs -o /tmp/make-assets && /tmp/make-assets
 ```
 
-`brand.py` reads Lato Black and DejaVu Sans Mono from `/usr/share/fonts`. Rasterising uses headless
+`brand.rs` reads Lato Black and DejaVu Sans Mono from `/usr/share/fonts`. Rasterising uses headless
 Chromium; snap Chromium on this host cannot read `/root`, so run the script from a copy of
 `assets/src/` under `/home/…` and copy the output back.

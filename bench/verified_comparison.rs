@@ -5,7 +5,7 @@
 // `rsync -a` do not read the bytes back; a verified tool does. This harness
 // labels every row.
 //
-//   rustc -O bench/verified_comparison.rs -o /tmp/verified-comparison
+//   rustc --edition 2021 -O bench/verified_comparison.rs -o /tmp/verified-comparison
 //   TALLOW=/path/to/tallow \
 //   TALLOWX=/path/to/tallowx.tl \
 //   NATIVE=/path/to/built/tallowx \

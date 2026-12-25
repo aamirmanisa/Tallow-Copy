@@ -5,7 +5,7 @@
 // waiver has to be remade rather than silently renewed.
 //
 // Build & run (CI does exactly this):
-//   rustc -O scripts/check_exclusions.rs -o /tmp/check_exclusions
+//   rustc --edition 2021 -O scripts/check_exclusions.rs -o /tmp/check_exclusions
 //   /tmp/check_exclusions
 
 use std::path::PathBuf;
