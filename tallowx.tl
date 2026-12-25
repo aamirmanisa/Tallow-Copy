@@ -1237,7 +1237,7 @@ fn main() {
     if first == "--version" || first == "-V" {
         // One line, machine-readable: build-native.sh records this to prove
         // which tool the binary is, not merely which engine built it.
-        print("tallowx 0.7.1")
+        print("tallowx 0.7.2")
         process.exit(0)
     }
 

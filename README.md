@@ -14,7 +14,7 @@
 
 <sub><a href="#quickstart">Quickstart</a> &nbsp;·&nbsp; <a href="#what-the-run-proves">What it proves</a> &nbsp;·&nbsp; <a href="#commands">Commands</a> &nbsp;·&nbsp; <a href="#benchmarks">Benchmarks</a> &nbsp;·&nbsp; <a href="#what-is-not-guaranteed">Limits</a> &nbsp;·&nbsp; <a href="#repository">Repository</a></sub>
 
-![version 0.2.0](https://img.shields.io/badge/version-0.7.1-E39B3E?style=flat-square&labelColor=171513)
+![version 0.2.0](https://img.shields.io/badge/version-0.7.2-E39B3E?style=flat-square&labelColor=171513)
 ![engine 1.7.3+](https://img.shields.io/badge/engine-1.7.3%2B-E39B3E?style=flat-square&labelColor=171513)
 ![licence MIT](https://img.shields.io/badge/licence-MIT-6E675D?style=flat-square&labelColor=171513)
 [![ci](https://github.com/aamirmanisa/Tallow-Copy/actions/workflows/ci.yml/badge.svg)](https://github.com/aamirmanisa/Tallow-Copy/actions/workflows/ci.yml)
@@ -315,7 +315,7 @@ source, and building `tallowx.tl` in the repo root would overwrite the launcher 
 $ ./scripts/build-native.sh
 build-native: tallow 1.5.8 -> …/build/tallowx
 built: tallowx
-build-native: ok — tallowx 0.7.1
+build-native: ok — tallowx 0.7.2
 ```
 
 The script records the engine version in `build/engine-version`, and the launcher compares it on
