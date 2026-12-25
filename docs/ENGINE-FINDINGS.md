@@ -386,3 +386,31 @@ binding around `fs.delete` (native fails loudly instead).
     `QuicTransfer.send_file` hangs; `LanDiscovery.discover` returns only
     the local interface. There is currently no working socket, QUIC, or
     LAN primitive a Tallow program can build a network transfer on.
+
+---
+
+## Resolution pass — 2026-12-25
+
+Fixed in tallowsphere main and verified against a locally built engine
+(tallowx smoke + native suites pass):
+
+- `fs.chmod` + `FileInfo.mode` (PR #76, then direct merge), `FileInfo.inode`/
+  `nlink` + `fs.link` — hardlink preservation is now possible.
+- `DirTransfer`/`DirArchive` sentinels wired; QUIC connect timeout (15 s,
+  named cause) instead of an indefinite hang; QUIC cert fingerprint pinning
+  (`docs/QUIC-TRUST.md` in tallowsphere) + ALPN. QUIC end-to-end still needs
+  a two-machine test — the dev VM blocks UDP even on loopback.
+- Native `fs.read_bytes` Result wrapping (was invalid-base64/segfault);
+  `provenance.hash_bytes` accepts `fs.read_bytes(p)?` bindings natively.
+- Result-declared `fs.*` functions return `Err` values on both planes
+  instead of aborting the program.
+- `process.spawn` native lowering with `.wait()`/`.kill()`/`.is_running()`.
+- `fs.cdc_offsets(path, min, avg, max)` content-defined chunking (gear
+  hash) on both planes, insert-stable boundaries.
+- Struct-array native mis-lowering no longer reproduces on current main.
+- `LanDiscovery.discover` is a real UDP broadcast probe; returning only
+  self on a network with no peers (or UDP blocked) is correct behavior.
+
+Still open: tallowx itself does not yet use CDC chunking, hardlink
+preservation, or QUIC transport — engine primitives now exist for all
+three.
