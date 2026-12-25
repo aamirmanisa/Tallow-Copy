@@ -48,6 +48,44 @@ TL
     echo "$result"
 }
 export TALLOWX_CHMOD="$(probe_chmod)"
+# Same probe shape for fs.link + FileInfo.inode/nlink (hardlink
+# preservation) and fs.cdc_offsets + Transfer.hash_range (CDC manifest
+# v2 / delta). Older engines lack them; tallowx falls back silently.
+probe_cap() { # $1 = stamp name, $2 = probe program (argv[0] = scratch file)
+    local stamp="$HERE/build/$1" want have
+    want="$("$ENGINE" --version 2>/dev/null | head -1)"
+    if [ -f "$stamp" ]; then
+        have="$(head -1 "$stamp")"
+        if [ "$have" = "$want" ]; then
+            tail -1 "$stamp"
+            return
+        fi
+    fi
+    local tmp result=0
+    tmp="$(mktemp -d)"
+    head -c 200000 /dev/urandom > "$tmp/f"
+    printf '%s\n' "$2" > "$tmp/p.tl"
+    if "$ENGINE" run "$tmp/p.tl" --interpret -- "$tmp/f" >/dev/null 2>&1; then
+        result=1
+    fi
+    rm -rf "$tmp"
+    mkdir -p "$HERE/build"
+    printf '%s\n%s\n' "$want" "$result" > "$stamp"
+    echo "$result"
+}
+export TALLOWX_LINK="$(probe_cap link-capable 'fn main() {
+    let info = fs.stat(env.args()[0])?
+    if info.inode == 0 || info.nlink < 1 { process.exit(1) }
+    fs.link(env.args()[0], env.args()[0] + ".link")?
+    print("ok")
+}')"
+export TALLOWX_CDC="$(probe_cap cdc-capable 'fn main() {
+    let o = fs.cdc_offsets(env.args()[0], 4096, 16384, 65536)?
+    if o.len == 0 { process.exit(1) }
+    let h = Transfer.hash_range(env.args()[0], 0, 100)
+    if h.len() != 64 { process.exit(1) }
+    print("ok")
+}')"
 PLANE="${TALLOWX_PLANE:-auto}"
 
 # send/receive live in a separate program: process.spawn has no native

@@ -341,6 +341,93 @@ else
   fail "send/receive rc=$rc/$rc2"
 fi
 
+# 21 · hardlinks + CDC manifest v2 + CDC delta (capability-probed engines)
+mkdir -p "$ROOT/probe2"
+head -c 200000 /dev/urandom > "$ROOT/probe2/f"
+cat > "$ROOT/probe2/link.tl" <<'PROBETL'
+fn main() {
+    let info = fs.stat(env.args()[0])?
+    if info.inode == 0 || info.nlink < 1 { process.exit(1) }
+    fs.link(env.args()[0], env.args()[0] + ".link")?
+    print("ok")
+}
+PROBETL
+cat > "$ROOT/probe2/cdc.tl" <<'PROBETL'
+fn main() {
+    let o = fs.cdc_offsets(env.args()[0], 4096, 16384, 65536)?
+    if o.len == 0 { process.exit(1) }
+    if Transfer.hash_range(env.args()[0], 0, 100).len() != 64 { process.exit(1) }
+    print("ok")
+}
+PROBETL
+LINK_OK=0; CDC_OK=0
+"$TALLOW" run "$ROOT/probe2/link.tl" --interpret -- "$ROOT/probe2/f" >/dev/null 2>&1 && LINK_OK=1
+"$TALLOW" run "$ROOT/probe2/cdc.tl" --interpret -- "$ROOT/probe2/f" >/dev/null 2>&1 && CDC_OK=1
+export TALLOWX_LINK=$LINK_OK TALLOWX_CDC=$CDC_OK TALLOWX_CHMOD=$LINK_OK
+
+if [ "$LINK_OK" = 1 ]; then
+  mkdir -p "$ROOT/hsrc/sub"
+  head -c 300000 /dev/urandom > "$ROOT/hsrc/orig.bin"
+  ln "$ROOT/hsrc/orig.bin" "$ROOT/hsrc/sub/alias.bin"
+  printf 'solo\n' > "$ROOT/hsrc/solo.txt"
+  run copy "$ROOT/hsrc" "$ROOT/hdst" --json; rc=$?
+  i1=$(stat -c %i "$ROOT/hdst/orig.bin"); i2=$(stat -c %i "$ROOT/hdst/sub/alias.bin")
+  if [ $rc -eq 0 ] && [ "$i1" = "$i2" ] && cmp -s "$ROOT/hsrc/orig.bin" "$ROOT/hdst/sub/alias.bin" && grep -q '"linked":1' "$ROOT/out.log"; then
+    pass "hardlink preserved: same inode at destination, linked counted"
+  else
+    fail "hardlink not preserved rc=$rc inodes=$i1/$i2"
+  fi
+else
+  echo "skip  hardlink: engine has no fs.link/FileInfo.inode"
+  mkdir -p "$ROOT/hsrc/sub"
+  head -c 300000 /dev/urandom > "$ROOT/hsrc/orig.bin"
+  ln "$ROOT/hsrc/orig.bin" "$ROOT/hsrc/sub/alias.bin"
+  run copy "$ROOT/hsrc" "$ROOT/hdst"; rc=$?
+  if [ $rc -eq 0 ] && cmp -s "$ROOT/hsrc/orig.bin" "$ROOT/hdst/sub/alias.bin"; then
+    pass "hardlinked source still copies correctly without fs.link"
+  else
+    fail "copy of hardlinked source rc=$rc"
+  fi
+fi
+
+if [ "$CDC_OK" = 1 ]; then
+  run manifest "$ROOT/hsrc" "$ROOT/h.manifest"; rc=$?
+  run check "$ROOT/hsrc" "$ROOT/h.manifest"; rc2=$?
+  if [ $rc -eq 0 ] && [ $rc2 -eq 0 ] && head -1 "$ROOT/h.manifest" | grep -q 'tallowx-manifest 2' && grep -q '^cdc 65536 262144 1048576' "$ROOT/h.manifest"; then
+    pass "manifest v2 (CDC) written and check passes"
+  else
+    fail "manifest v2 rc=$rc/$rc2 head=$(head -1 "$ROOT/h.manifest" 2>/dev/null)"
+  fi
+  printf 'X' | dd of="$ROOT/hsrc/orig.bin" bs=1 seek=1000 conv=notrunc status=none 2>/dev/null
+  run check "$ROOT/hsrc" "$ROOT/h.manifest"; rc=$?
+  if [ $rc -eq 1 ] && grep -q 'changed orig.bin' "$ROOT/out.log"; then
+    pass "check v2 detects a changed file"
+  else
+    fail "check v2 missed change rc=$rc"
+  fi
+  # CDC delta: inserted prefix shifts offsets; most chunks must reuse.
+  mkdir -p "$ROOT/cdcsrc" "$ROOT/cdcdst"
+  head -c 4194304 /dev/urandom > "$ROOT/cdcdst/big.bin"
+  { head -c 100000 /dev/urandom; cat "$ROOT/cdcdst/big.bin"; } > "$ROOT/cdcsrc/big.bin"
+  run copy "$ROOT/cdcsrc" "$ROOT/cdcdst" --delta --json; rc=$?
+  reused=$(sed -n 's/.*"delta_chunks_reused":\([0-9]*\).*/\1/p' "$ROOT/out.log")
+  if [ $rc -eq 0 ] && cmp -s "$ROOT/cdcsrc/big.bin" "$ROOT/cdcdst/big.bin" && [ "${reused:-0}" -ge 8 ] && [ ! -e "$ROOT/cdcdst/big.bin.tallowx-part" ]; then
+    pass "CDC delta with inserted prefix reuses $reused chunks, byte-identical"
+  else
+    fail "CDC delta rc=$rc reused=${reused:-?}"
+  fi
+else
+  echo "skip  CDC: engine has no fs.cdc_offsets/Transfer.hash_range"
+  run manifest "$ROOT/hsrc" "$ROOT/h.manifest"; rc=$?
+  run check "$ROOT/hsrc" "$ROOT/h.manifest"; rc2=$?
+  if [ $rc -eq 0 ] && [ $rc2 -eq 0 ] && head -1 "$ROOT/h.manifest" | grep -q 'tallowx-manifest 1'; then
+    pass "manifest stays v1 without CDC support, check passes"
+  else
+    fail "manifest v1 fallback rc=$rc/$rc2"
+  fi
+fi
+unset TALLOWX_LINK TALLOWX_CDC TALLOWX_CHMOD
+
 echo
 if [ "$fails" -eq 0 ]; then
   echo "smoke: all checks passed"

@@ -186,5 +186,34 @@ done
 "$BIN" >/dev/null 2>&1
 [ $? -eq 2 ] && pass "no arguments exits 2" || fail "no arguments did not exit 2"
 
+# 10 · hardlinks + CDC on the native plane (capability env, as launcher sets)
+mkdir -p "$ROOT/hsrc/sub"
+head -c 300000 /dev/urandom > "$ROOT/hsrc/orig.bin"
+ln "$ROOT/hsrc/orig.bin" "$ROOT/hsrc/sub/alias.bin"
+TALLOWX_LINK=1 TALLOWX_CDC=1 TALLOWX_CHMOD=1 run copy "$ROOT/hsrc" "$ROOT/hdst" --json; rc=$?
+i1=$(stat -c %i "$ROOT/hdst/orig.bin" 2>/dev/null); i2=$(stat -c %i "$ROOT/hdst/sub/alias.bin" 2>/dev/null)
+if [ $rc -eq 0 ] && [ -n "$i1" ] && [ "$i1" = "$i2" ] && grep -q '"linked":1' "$ROOT/out.log"; then
+  pass "native hardlink preserved (same inode, linked counted)"
+else
+  fail "native hardlink rc=$rc inodes=$i1/$i2"
+fi
+TALLOWX_CDC=1 run manifest "$ROOT/hsrc" "$ROOT/h.manifest"; rc=$?
+TALLOWX_CDC=1 run check "$ROOT/hsrc" "$ROOT/h.manifest"; rc2=$?
+if [ $rc -eq 0 ] && [ $rc2 -eq 0 ] && head -1 "$ROOT/h.manifest" | grep -q 'tallowx-manifest 2'; then
+  pass "native manifest v2 + check"
+else
+  fail "native manifest v2 rc=$rc/$rc2"
+fi
+mkdir -p "$ROOT/cdcsrc" "$ROOT/cdcdst"
+head -c 4194304 /dev/urandom > "$ROOT/cdcdst/big.bin"
+{ head -c 100000 /dev/urandom; cat "$ROOT/cdcdst/big.bin"; } > "$ROOT/cdcsrc/big.bin"
+TALLOWX_CDC=1 TALLOWX_CHMOD=1 run copy "$ROOT/cdcsrc" "$ROOT/cdcdst" --delta --json; rc=$?
+reused=$(sed -n 's/.*"delta_chunks_reused":\([0-9]*\).*/\1/p' "$ROOT/out.log")
+if [ $rc -eq 0 ] && cmp -s "$ROOT/cdcsrc/big.bin" "$ROOT/cdcdst/big.bin" && [ "${reused:-0}" -ge 8 ]; then
+  pass "native CDC delta reuses $reused chunks after inserted prefix"
+else
+  fail "native CDC delta rc=$rc reused=${reused:-?}"
+fi
+
 printf '\nnative: %d check(s) failed\n' "$fails"
 [ "$fails" -eq 0 ]

@@ -59,6 +59,11 @@ struct Options {
     // fs.chmod + FileInfo.mode, merged upstream 2026-12-25 but not in
     // every released engine; the launcher probes and exports this.
     chmod_ok: bool,
+    // fs.link + FileInfo.inode/nlink (hardlink preservation) and
+    // fs.cdc_offsets + Transfer.hash_range (content-defined chunking):
+    // same probe-and-fall-back shape as chmod_ok.
+    link_ok: bool,
+    cdc_ok: bool,
 }
 
 /// One strict pass over argv. Anything unrecognised is a usage error naming
@@ -155,6 +160,8 @@ fn parse_args(argv: []String) -> Result<Options> {
         fast_small: env.get_or("TALLOWX_PLANE", "") == "interpret",
         delta: delta,
         chmod_ok: env.get_or("TALLOWX_CHMOD", "") == "1",
+        link_ok: env.get_or("TALLOWX_LINK", "") == "1",
+        cdc_ok: env.get_or("TALLOWX_CDC", "") == "1",
     })
 }
 
@@ -362,6 +369,16 @@ fn excluded(rel: String, patterns: []String) -> bool {
     hit
 }
 
+fn contains_inode(list: []i64, inode: i64) -> bool {
+    var hit = false
+    for x in list {
+        if x == inode {
+            hit = true
+        }
+    }
+    hit
+}
+
 fn contains_path(list: []String, p: String) -> bool {
     var hit = false
     for x in list {
@@ -509,6 +526,42 @@ const SMALL_FILE: i64 = 1048576
 /// granularity; copy_range of 1 MiB ranges reflinks fast on btrfs.
 const CHUNK_SIZE: i64 = 1048576
 
+/// CDC parameters for manifest v2 and CDC delta: 64 KiB min, 256 KiB
+/// average, 1 MiB max. Boundaries are content-defined, so an insertion
+/// shifts only nearby chunks instead of every chunk after it.
+const CDC_MIN: i64 = 65536
+const CDC_AVG: i64 = 262144
+const CDC_MAX: i64 = 1048576
+
+/// Chunk hashes for `path` under CDC: offsets from fs.cdc_offsets
+/// (chunk end offsets, last = file length), BLAKE3 per chunk via
+/// Transfer.hash_range. Parallel arrays, native-plane safe.
+struct CdcChunks {
+    offsets: []i64,
+    sizes: []i64,
+    hashes: []String,
+}
+
+fn cdc_chunks(path: String) -> Result<CdcChunks> {
+    let ends = fs.cdc_offsets(path, CDC_MIN, CDC_AVG, CDC_MAX)?
+    var offsets: []i64 = []
+    var sizes: []i64 = []
+    var hashes: []String = []
+    var start: i64 = 0
+    // Indexed loop, not for-in: iterating a Result<[]i64> payload
+    // mis-lowers on the native plane (invalid LLVM IR).
+    var i = 0
+    while i < ends.len {
+        let end = ends[i]
+        offsets = offsets.push(start)
+        sizes = sizes.push(end - start)
+        hashes = hashes.push(Transfer.hash_range(path, start, end - start))
+        start = end
+        i = i + 1
+    }
+    Ok(CdcChunks { offsets: offsets, sizes: sizes, hashes: hashes })
+}
+
 /// Copy one file, then verify by reading both sides back.
 /// `src_size`/`src_mtime` come from the caller's single stat; `need_parent`
 /// is true only for single-file jobs, since tree jobs pre-create every dir.
@@ -546,6 +599,82 @@ fn copy_one(src: String, dst: String, opts: Options, src_size: i64, src_mtime: i
             }
         }
         return Ok(CopyOutcome { meta_restored: kept_meta, resumed_from: 0, reused_chunks: 0 })
+    }
+
+    if opts.delta && opts.cdc_ok && src_size >= CDC_MIN && fs.is_file(dst) {
+        // CDC delta: chunk both sides content-defined, match source
+        // chunks by hash anywhere in the destination (an inserted prefix
+        // shifts offsets, not chunk identity), rebuild into a sibling
+        // temp via copy_range, rename over. Same crash shape as the
+        // fixed-chunk delta below.
+        let sc: CdcChunks = cdc_chunks(src)?
+        let dc: CdcChunks = cdc_chunks(dst)?
+        var reused: i64 = 0
+        var match_at: []i64 = []
+        var i = 0
+        while i < sc.hashes.len() {
+            var found: i64 = -1
+            // Bind before comparing: struct-field array indexing inline
+            // in a compound condition mis-lowers on the native plane.
+            let want_hash = sc.hashes[i]
+            let want_size = sc.sizes[i]
+            var j = 0
+            while j < dc.hashes.len() {
+                let have_hash = dc.hashes[j]
+                let have_size = dc.sizes[j]
+                if have_hash == want_hash && have_size == want_size {
+                    found = j
+                }
+                j = j + 1
+            }
+            match_at = match_at.push(found)
+            if found >= 0 {
+                reused = reused + 1
+            }
+            i = i + 1
+        }
+        if reused == sc.hashes.len() && sc.hashes.len() == dc.hashes.len() && Transfer.hash(src) == Transfer.hash(dst) {
+            fs.set_mtime(dst, src_mtime)?
+            return Ok(CopyOutcome { meta_restored: true, resumed_from: 0, reused_chunks: 0 })
+        }
+        if reused > 0 {
+            let part = dst + ".tallowx-part"
+            if fs.exists(part) {
+                fs.delete(part)
+            }
+            var seeded_meta = true
+            if !opts.chmod_ok {
+                let seeded: CopyResult = FileCopy.copy_metadata(dst, part)
+                seeded_meta = seeded.metadata_preserved
+                fs.write_file(part, "")?
+            }
+            var k = 0
+            while k < sc.hashes.len() {
+                let chunk_size = sc.sizes[k]
+                if match_at[k] >= 0 {
+                    let at = match_at[k]
+                    let from_off = dc.offsets[at]
+                    fs.copy_range(dst, part, from_off, chunk_size)
+                } else {
+                    let from_off = sc.offsets[k]
+                    fs.copy_range(src, part, from_off, chunk_size)
+                }
+                k = k + 1
+            }
+            fs.delete(dst)
+            fs.rename(part, dst)?
+            if opts.chmod_ok {
+                fs.chmod(dst, src_mode)?
+            }
+            fs.set_mtime(dst, src_mtime)?
+            if opts.verify {
+                if Transfer.hash(src) != Transfer.hash(dst) {
+                    bail "blake3 mismatch after CDC delta copy: " + dst
+                }
+            }
+            return Ok(CopyOutcome { meta_restored: seeded_meta, resumed_from: 0, reused_chunks: reused })
+        }
+        // Nothing reusable: fall through to fixed delta / whole copy.
     }
 
     if opts.delta && src_size >= CHUNK_SIZE && fs.is_file(dst) {
@@ -688,14 +817,35 @@ struct Stats {
     bytes: i64,
     skipped_bytes: i64,
     elapsed_ms: i64,
+    // Hardlink state threaded through the run (parallel arrays):
+    // source inode -> first destination created for it this run.
+    link_inodes: []i64,
+    link_dsts: []String,
+    linked: i64,
 }
 
 fn empty_stats() -> Stats {
-    Stats { copied: 0, deleted: 0, skipped: 0, failed: 0, verified: 0, metadata_ok: 0, resumed: 0, delta_chunks: 0, bytes: 0, skipped_bytes: 0, elapsed_ms: 0 }
+    Stats { copied: 0, deleted: 0, skipped: 0, failed: 0, verified: 0, metadata_ok: 0, resumed: 0, delta_chunks: 0, linked: 0, bytes: 0, skipped_bytes: 0, elapsed_ms: 0, link_inodes: [], link_dsts: [] }
 }
 
 /// One file through the pipeline: skip, plan, or copy (+ verify, + move's
 /// source removal). Mutates and returns the running stats.
+fn make_link(first_dst: String, to: String, single: bool) -> Result<bool> {
+    if single {
+        mkdir_p(dirname(to))?
+    }
+    if fs.exists(to) {
+        fs.delete(to)
+        if fs.exists(to) {
+            return Ok(false)
+        }
+    }
+    // Verify by observation, not by Result: the native plane returns
+    // an unwrapped Nil for fs.link, matching neither Ok nor Err.
+    fs.link(first_dst, to)
+    Ok(fs.exists(to))
+}
+
 fn process_file(from: String, to: String, opts: Options, dry: bool, single: bool, stats: Stats) -> Result<Stats> {
     var s: Stats = stats
     if !fs.exists(from) {
@@ -716,11 +866,20 @@ fn process_file(from: String, to: String, opts: Options, dry: bool, single: bool
     // FileInfo.mode exists only on engines with fs.chmod; reading a
     // missing field is a runtime error, so gate on the probed capability.
     let info_mode = if opts.chmod_ok { info.mode } else { 0 }
+    // inode/nlink exist only on engines with fs.link; gate like mode.
+    let info_inode = if opts.link_ok { info.inode } else { 0 }
+    let info_nlink = if opts.link_ok { info.nlink } else { 1 }
     if already_there(from, to, opts, info_size, info_mtime)? {
         s.skipped = s.skipped + 1
         s.skipped_bytes = s.skipped_bytes + info_size
         if !opts.json {
             print("skip  " + from)
+        }
+        // A later hardlink sibling can link to this destination: it is
+        // already proven identical to the shared source content.
+        if info_nlink > 1 && info_inode != 0 && !contains_inode(s.link_inodes, info_inode) {
+            s.link_inodes = s.link_inodes.push(info_inode)
+            s.link_dsts = s.link_dsts.push(to)
         }
         return Ok(s)
     }
@@ -731,12 +890,60 @@ fn process_file(from: String, to: String, opts: Options, dry: bool, single: bool
         }
         return Ok(s)
     }
+    // Hardlink preservation: a source with nlink > 1 whose inode was
+    // already materialised this run becomes a link to that destination
+    // instead of a second copy of the bytes. Any link failure (e.g.
+    // cross-device) falls back to copying. The link itself lives in
+    // make_link: inline here, the native plane executed it
+    // speculatively and then copied over the link anyway.
+    if info_nlink > 1 && info_inode != 0 {
+        var first_dst = ""
+        // Bind before indexing: struct-field array reads inline in a
+        // comparison mis-lower on the native plane.
+        let known_inodes = s.link_inodes
+        let known_dsts = s.link_dsts
+        var li = 0
+        while li < known_inodes.len() {
+            let known = known_inodes[li]
+            if known == info_inode {
+                first_dst = known_dsts[li]
+            }
+            li = li + 1
+        }
+        if first_dst != "" && first_dst != to && make_link(first_dst, to, single)? {
+            if opts.verify && Transfer.hash(from) != Transfer.hash(to) {
+                bail "blake3 mismatch after link: " + to
+            }
+            s.copied = s.copied + 1
+            s.linked = s.linked + 1
+            s.bytes = s.bytes + info_size
+            s.metadata_ok = s.metadata_ok + 1
+            if opts.verify {
+                s.verified = s.verified + 1
+            }
+            if !opts.json {
+                print("link  " + from + " -> " + to)
+            }
+            if opts.command == "move" {
+                fs.delete(from)
+                if fs.exists(from) {
+                    s.failed = s.failed + 1
+                    if !opts.json {
+                        print("FAIL  cannot remove source " + from)
+                    }
+                }
+            }
+            return Ok(s)
+        }
+    }
+    var copied_ok = false
     let outcome = copy_one(from, to, opts, info_size, info_mtime, info_mode, single)
     match outcome {
         Ok(done) -> {
             // The native plane cannot infer a match payload's struct layout
             // from the signature, so name the type.
             let out: CopyOutcome = done
+            copied_ok = true
             s.copied = s.copied + 1
             s.bytes = s.bytes + info_size
             if out.meta_restored {
@@ -772,6 +979,12 @@ fn process_file(from: String, to: String, opts: Options, dry: bool, single: bool
                 print("FAIL  " + from + ": " + e)
             }
         }
+    }
+    // Record outside the match: array-field assignment inside a match
+    // arm is lost on the native plane.
+    if copied_ok && info_nlink > 1 && info_inode != 0 && !contains_inode(s.link_inodes, info_inode) {
+        s.link_inodes = s.link_inodes.push(info_inode)
+        s.link_dsts = s.link_dsts.push(to)
     }
     Ok(s)
 }
@@ -905,17 +1118,37 @@ fn verify_tree(opts: Options) -> Result<i64> {
 
 fn write_manifest(opts: Options) -> Result<i64> {
     let plan: Plan = enumerate(opts.src)?
-    var out = "tallowx-manifest 1\nchunk-size " + CHUNK_SIZE.to_string() + "\n"
+    // v2 (CDC) when the engine carries fs.cdc_offsets + hash_range:
+    // chunk lines carry content-defined offsets/sizes, and the root
+    // field is the whole-file BLAKE3 (Transfer.hash) rather than a
+    // chunk tree hash -- chunk identity for delta negotiation is in
+    // the chunk lines themselves.
+    var out = ""
+    if opts.cdc_ok {
+        out = "tallowx-manifest 2\ncdc " + CDC_MIN.to_string() + " " + CDC_AVG.to_string() + " " + CDC_MAX.to_string() + "\n"
+    } else {
+        out = "tallowx-manifest 1\nchunk-size " + CHUNK_SIZE.to_string() + "\n"
+    }
     var n: i64 = 0
     for rel in plan.files {
         let full = plan.root + "/" + rel
         if fs.exists(full) {
             let info = fs.stat(full)?
-            let chunks: []ChunkInfo = Transfer.chunk(full, CHUNK_SIZE)
-            out = out + "file " + info.size.to_string() + " " + info.modified_at.to_string() + " " + Transfer.tree_hash(chunks) + " " + rel + "\n"
-            for raw in chunks {
-                let c: ChunkInfo = raw
-                out = out + "chunk " + c.offset.to_string() + " " + c.size.to_string() + " " + c.hash + "\n"
+            if opts.cdc_ok {
+                let cc: CdcChunks = cdc_chunks(full)?
+                out = out + "file " + info.size.to_string() + " " + info.modified_at.to_string() + " " + Transfer.hash(full) + " " + rel + "\n"
+                var i = 0
+                while i < cc.hashes.len() {
+                    out = out + "chunk " + cc.offsets[i].to_string() + " " + cc.sizes[i].to_string() + " " + cc.hashes[i] + "\n"
+                    i = i + 1
+                }
+            } else {
+                let chunks: []ChunkInfo = Transfer.chunk(full, CHUNK_SIZE)
+                out = out + "file " + info.size.to_string() + " " + info.modified_at.to_string() + " " + Transfer.tree_hash(chunks) + " " + rel + "\n"
+                for raw in chunks {
+                    let c: ChunkInfo = raw
+                    out = out + "chunk " + c.offset.to_string() + " " + c.size.to_string() + " " + c.hash + "\n"
+                }
             }
             n = n + 1
         }
@@ -927,11 +1160,15 @@ fn write_manifest(opts: Options) -> Result<i64> {
 // Parallel arrays, not an array of structs with an array field: the
 // native plane mis-lowers that shape into invalid LLVM IR.
 struct Manifest {
+    version: i64,
     rels: []String,
     roots: []String,
     // Chunk hashes flattened across files; chunk_counts[i] belong to rels[i].
     chunk_hashes: []String,
     chunk_counts: []i64,
+    // v2 chunk geometry, flattened the same way (empty for v1).
+    chunk_offsets: []i64,
+    chunk_sizes: []i64,
 }
 
 fn read_manifest(path: String) -> Result<Manifest> {
@@ -940,12 +1177,24 @@ fn read_manifest(path: String) -> Result<Manifest> {
     var roots: []String = []
     var hashes: []String = []
     var counts: []i64 = []
+    var offsets: []i64 = []
+    var sizes: []i64 = []
+    var version: i64 = 0
     var cur_count: i64 = 0
     var have_cur = false
     var seen_header = false
     for line in text.split("\n") {
         if line == "tallowx-manifest 1" {
             seen_header = true
+            version = 1
+        } else if line == "tallowx-manifest 2" {
+            seen_header = true
+            version = 2
+        } else if line.starts_with("cdc ") {
+            let parts = line.split(" ")
+            if parts[1].to_int() != CDC_MIN || parts[2].to_int() != CDC_AVG || parts[3].to_int() != CDC_MAX {
+                bail "manifest cdc parameters " + line + " are not supported"
+            }
         } else if line.starts_with("chunk-size ") {
             let declared = line.split(" ")[1].to_int()
             if declared != CHUNK_SIZE {
@@ -971,6 +1220,8 @@ fn read_manifest(path: String) -> Result<Manifest> {
             have_cur = true
         } else if line.starts_with("chunk ") {
             let parts = line.split(" ")
+            offsets = offsets.push(parts[1].to_int())
+            sizes = sizes.push(parts[2].to_int())
             hashes = hashes.push(parts[3])
             cur_count = cur_count + 1
         }
@@ -981,7 +1232,7 @@ fn read_manifest(path: String) -> Result<Manifest> {
     if !seen_header {
         bail "not a tallowx manifest: " + path
     }
-    Ok(Manifest { rels: rels, roots: roots, chunk_hashes: hashes, chunk_counts: counts })
+    Ok(Manifest { version: version, rels: rels, roots: roots, chunk_hashes: hashes, chunk_counts: counts, chunk_offsets: offsets, chunk_sizes: sizes })
 }
 
 /// Verify SRC against a manifest. Returns the number of files that differ,
@@ -1000,6 +1251,38 @@ fn check_manifest(opts: Options) -> Result<i64> {
         if !fs.is_file(full) {
             print("missing " + rel)
             bad = bad + 1
+        } else if manifest.version == 2 {
+            // v2 root is the whole-file hash; changed chunks counted by
+            // hash-set difference (CDC boundaries move, identity is hash).
+            if Transfer.hash(full) == root {
+                print("ok      " + rel)
+            } else if !opts.cdc_ok {
+                print("changed " + rel + " (chunk detail needs a CDC-capable engine)")
+                bad = bad + 1
+            } else {
+                let cc: CdcChunks = cdc_chunks(full)?
+                var changed: i64 = 0
+                var i = 0
+                while i < cc.hashes.len() {
+                    var known = false
+                    var j: i64 = 0
+                    while j < want_count {
+                        if manifest.chunk_hashes[hash_at + j] == cc.hashes[i] {
+                            known = true
+                        }
+                        j = j + 1
+                    }
+                    if !known {
+                        changed = changed + 1
+                    }
+                    i = i + 1
+                }
+                if changed == 0 {
+                    changed = 1
+                }
+                print("changed " + rel + " (" + changed.to_string() + " chunk(s) differ)")
+                bad = bad + 1
+            }
         } else {
             let chunks: []ChunkInfo = Transfer.chunk(full, CHUNK_SIZE)
             if Transfer.tree_hash(chunks) == root {
@@ -1175,7 +1458,7 @@ fn mbps(bytes: i64, ms: i64) -> i64 {
 
 fn report(opts: Options, stats: Stats) {
     if opts.json {
-        print('{"command":"' + opts.command + '","copied":' + stats.copied.to_string() + ',"deleted":' + stats.deleted.to_string() + ',"skipped":' + stats.skipped.to_string() + ',"failed":' + stats.failed.to_string() + ',"verified":' + stats.verified.to_string() + ',"metadata_preserved":' + stats.metadata_ok.to_string() + ',"resumed":' + stats.resumed.to_string() + ',"delta_chunks_reused":' + stats.delta_chunks.to_string() + ',"bytes":' + stats.bytes.to_string() + ',"skipped_bytes":' + stats.skipped_bytes.to_string() + ',"elapsed_ms":' + stats.elapsed_ms.to_string() + ',"mbps":' + mbps(stats.bytes, stats.elapsed_ms).to_string() + '}')
+        print('{"command":"' + opts.command + '","copied":' + stats.copied.to_string() + ',"deleted":' + stats.deleted.to_string() + ',"skipped":' + stats.skipped.to_string() + ',"failed":' + stats.failed.to_string() + ',"verified":' + stats.verified.to_string() + ',"metadata_preserved":' + stats.metadata_ok.to_string() + ',"resumed":' + stats.resumed.to_string() + ',"delta_chunks_reused":' + stats.delta_chunks.to_string() + ',"linked":' + stats.linked.to_string() + ',"bytes":' + stats.bytes.to_string() + ',"skipped_bytes":' + stats.skipped_bytes.to_string() + ',"elapsed_ms":' + stats.elapsed_ms.to_string() + ',"mbps":' + mbps(stats.bytes, stats.elapsed_ms).to_string() + '}')
     } else {
         print("")
         print(opts.command + ": " + stats.copied.to_string() + " file(s), " + stats.bytes.to_string() + " bytes, " + stats.elapsed_ms.to_string() + " ms")
@@ -1185,6 +1468,9 @@ fn report(opts: Options, stats: Stats) {
         }
         if stats.delta_chunks > 0 {
             print("  delta: " + stats.delta_chunks.to_string() + " chunk(s) reused from the destination")
+        }
+        if stats.linked > 0 {
+            print("  hardlinks: " + stats.linked.to_string() + " file(s) linked, not copied")
         }
         if stats.resumed > 0 {
             print("  resumed: " + stats.resumed.to_string() + " file(s) completed from a verified prefix")
@@ -1212,7 +1498,7 @@ fn usage() {
     print("  tallowx receive DST PORT")
     print("")
     print("  --resume     complete a short destination from a hash-verified prefix")
-    print("  --delta      reuse destination chunks that already match (1 MiB BLAKE3 chunks)")
+    print("  --delta      reuse destination chunks that already match (CDC when the engine supports it, else 1 MiB fixed)")
     print("  --checksum   skip only after hashing both sides (catches in-place corruption)")
     print("  --delete     mirror: remove destination files the source does not have")
     print("  --exclude P  with --delete: keep paths matching P (exact, dir prefix, or *suffix)")
@@ -1237,12 +1523,12 @@ fn main() {
     if first == "--version" || first == "-V" {
         // One line, machine-readable: build-native.sh records this to prove
         // which tool the binary is, not merely which engine built it.
-        print("tallowx 0.7.2")
+        print("tallowx 0.8.0")
         process.exit(0)
     }
 
     let parsed = parse_args(argv)
-    var opts = Options { command: "", src: "", dst: "", verify: true, json: false, resume: false, checksum: false, mirror: false, allow_empty: false, excludes: [], fast_small: false, delta: false, chmod_ok: false }
+    var opts = Options { command: "", src: "", dst: "", verify: true, json: false, resume: false, checksum: false, mirror: false, allow_empty: false, excludes: [], fast_small: false, delta: false, chmod_ok: false, link_ok: false, cdc_ok: false }
     match parsed {
         Ok(o) -> {
             let named: Options = o
