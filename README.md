@@ -135,7 +135,7 @@ loudly; the run never reports success with a missing file.
 ```text
 tallowx plan   SRC DST                  # what would be copied; writes nothing
 tallowx copy   SRC DST [--delta] [--delete] [--exclude P] [--resume] [--checksum] [--no-verify] [--json]
-tallowx move   SRC DST [--resume] [--no-verify] [--json]
+tallowx move   SRC DST [--resume] [--json]
 tallowx verify SRC DST                  # re-check an existing destination
 tallowx manifest SRC OUT.manifest       # write the tree's chunk manifest
 tallowx check SRC IN.manifest           # verify a tree against a manifest
@@ -162,7 +162,7 @@ two-machine test; the dev VM blocks UDP.
 | `--exclude P` | with `--delete`, protects an exact path, a directory prefix, or a `*suffix` | keeping `*.tmp` or a local `cache/` out of the prune |
 | `--delta` | reuses destination 1 MiB chunks whose BLAKE3 already matches, rebuilds via a temp file | a large file that changed slightly; the manifest a network transfer negotiates from |
 | `--resume` | completes a short destination from a hash-verified prefix | a slow or flaky link with a large tail, not a local disk (measurement below) |
-| `--no-verify` | skips the BLAKE3 read-back | when you want the copy time and nothing else; it proves nothing |
+| `--no-verify` | skips the BLAKE3 read-back for copy only. Move always requires verification | when you want the copy time and nothing else; it proves nothing |
 | `--json` | one summary object, per-file lines suppressed | anything that parses the result |
 | `--pin FP` | peer device fingerprint for protocol v2; recorded TOFU | first contact with a receiver, or restricting a receiver to one sender |
 | `--yes` | receive: accept + record an unknown sender fingerprint | first transfer from a new device (check the pairing code) |
