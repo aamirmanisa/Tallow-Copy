@@ -20,6 +20,28 @@ def limit_sender():
     resource.setrlimit(resource.RLIMIT_AS, (CAP, CAP))
 
 
+def reject_oversized_manifest(helper, root, length):
+    manifest = root / "rejected.manifest"
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        server.settimeout(10)
+        port = str(server.getsockname()[1])
+        args = [helper, "connect", "127.0.0.1", port, manifest, root / "unused"]
+        with subprocess.Popen(args, stderr=subprocess.PIPE, preexec_fn=limit_sender) as child:
+            try:
+                conn, _ = server.accept()
+                with conn:
+                    conn.sendall(length.to_bytes(8, "big"))
+                    # Keep the connection open. Rejection must precede a body read.
+                    _, error = child.communicate(timeout=5)
+                if child.returncode != 1 or b"peer manifest exceeds 64 MiB" not in error:
+                    raise RuntimeError(f"wrong rejection for {length}: {error!r}")
+                if manifest.exists():
+                    raise RuntimeError("published rejected manifest")
+            finally:
+                if child.poll() is None:
+                    child.kill()
+
+
 def exercise(helper, root):
     # A sparse file costs very little local storage. Mark both ends so that
     # a skipped tail or an accidental all-zero transfer cannot pass.
@@ -67,5 +89,7 @@ if __name__ == "__main__":
         subprocess.run(
             ["rustc", "-O", "scripts/tallowx-net.rs", "-o", helper], check=True
         )
+        for length in (64 * MIB + 1, 1 << 32, (1 << 64) - 1):
+            reject_oversized_manifest(helper, root, length)
         exercise(helper, root)
         print(f"Verified {SIZE} pack bytes under a {CAP} byte address-space cap")

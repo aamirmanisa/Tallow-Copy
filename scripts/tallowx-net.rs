@@ -75,7 +75,16 @@ fn connect(host: &str, port: u16, manifest_out: &str, pack_path: &str) -> io::Re
     // (delta selection), so wait for the .ready marker before sending.
     let mut conn = TcpStream::connect((host, port))?;
     conn.set_read_timeout(Some(Duration::from_secs(30)))?;
-    let mlen = recv_len(&mut conn)? as usize;
+    // Bound the peer-controlled length before narrowing it on 32-bit hosts.
+    const MAX_MANIFEST: u64 = 64 * 1024 * 1024;
+    let mlen = recv_len(&mut conn)?;
+    if mlen > MAX_MANIFEST {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "peer manifest exceeds 64 MiB",
+        ));
+    }
+    let mlen = mlen as usize;
     let manifest = if mlen > 0 {
         recv_exact(&mut conn, mlen)?
     } else {
