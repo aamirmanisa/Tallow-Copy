@@ -86,14 +86,32 @@ export TALLOWX_CDC="$(probe_cap cdc-capable 'fn main() {
     if h.len() != 64 { process.exit(1) }
     print("ok")
 }')"
+# Protocol v2 capability: QuicSession device identity. The probe only
+# prints the persistent fingerprint -- no UDP traffic -- so it is safe
+# (and meaningful) on networks where QUIC itself is blocked.
+export TALLOWX_QUIC="$(probe_cap quic-capable 'fn main() {
+    let fp = QuicSession.fingerprint()
+    if fp.len() != 64 { process.exit(1) }
+    print("ok")
+}')"
 PLANE="${TALLOWX_PLANE:-auto}"
 
-# send/receive live in a separate program: process.spawn has no native
-# lowering, and its presence would refuse the native build of everything.
+# send/receive/discover live in a separate program: process.spawn and
+# QuicSession have no native lowering, and their presence would refuse
+# the native build of everything.
 case "${1:-}" in
-    send|receive)
-        # Wire helper is Rust (scripts/tallowx-net.rs); build it once.
-        if [ ! -x "$HERE/build/tallowx-net" ] || [ "$HERE/scripts/tallowx-net.rs" -nt "$HERE/build/tallowx-net" ]; then
+    send|receive|discover)
+        # The Rust wire helper is protocol v1 only; v2 is pure Tallow
+        # over QuicSession. Build the helper only when v1 will run:
+        # engine without QUIC/CDC, or --tcp forced.
+        need_helper=0
+        if [ "$TALLOWX_QUIC" != "1" ] || [ "$TALLOWX_CDC" != "1" ]; then
+            need_helper=1
+        fi
+        for a in "$@"; do
+            if [ "$a" = "--tcp" ]; then need_helper=1; fi
+        done
+        if [ "$need_helper" = "1" ] && { [ ! -x "$HERE/build/tallowx-net" ] || [ "$HERE/scripts/tallowx-net.rs" -nt "$HERE/build/tallowx-net" ]; }; then
             mkdir -p "$HERE/build"
             RUSTC="$(command -v rustc || echo "$HOME/.cargo/bin/rustc")"
             if [ -x "$RUSTC" ]; then

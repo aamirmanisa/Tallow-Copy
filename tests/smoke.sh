@@ -325,15 +325,20 @@ else
   fail "unpack missed tamper rc=$rc"
 fi
 
-# 20 · send/receive over loopback with manifest delta selection
+# 20 · send/receive over loopback with manifest delta selection.
+# --tcp pins protocol v1: on a QUIC-capable engine the default is now
+# protocol v2 (UDP), which this suite cannot exercise end-to-end --
+# the dev VM blocks UDP even on loopback. v2's framing/controller/
+# pinning math is unit-checked in section 22 instead; the v2 wire
+# needs a two-machine test (docs/PROTOCOL-V2.md).
 mkdir -p "$ROOT/netsrc/sub" "$ROOT/netdst/sub"
 python3 -c "import os,sys; open(sys.argv[1],'wb').write(os.urandom(2*1024*1024+3))" "$ROOT/netsrc/big.bin"
 printf 'same' > "$ROOT/netsrc/sub/a.txt"
 cp "$ROOT/netsrc/sub/a.txt" "$ROOT/netdst/sub/a.txt"
-TALLOW="$TALLOW" "$HERE/tallowx" receive "$ROOT/netdst" 16931 >"$ROOT/recv.log" 2>&1 &
+TALLOW="$TALLOW" "$HERE/tallowx" receive "$ROOT/netdst" 16931 --tcp >"$ROOT/recv.log" 2>&1 &
 recv_pid=$!
 sleep 2
-TALLOW="$TALLOW" "$HERE/tallowx" send "$ROOT/netsrc" 127.0.0.1:16931 >"$ROOT/send.log" 2>&1; rc=$?
+TALLOW="$TALLOW" "$HERE/tallowx" send "$ROOT/netsrc" 127.0.0.1:16931 --tcp >"$ROOT/send.log" 2>&1; rc=$?
 wait $recv_pid; rc2=$?
 if [ $rc -eq 0 ] && [ $rc2 -eq 0 ] && cmp -s "$ROOT/netsrc/big.bin" "$ROOT/netdst/big.bin" && grep -q 'sending 1 of 2' "$ROOT/send.log"; then
   pass "send/receive transfers only what the receiver lacks, verified"
@@ -427,6 +432,27 @@ else
   fi
 fi
 unset TALLOWX_LINK TALLOWX_CDC TALLOWX_CHMOD
+
+# 22 · protocol v2 pure core (framing, bitmaps, pinning, controller)
+# plus discover's engine gating. The v2 wire itself needs UDP and a
+# second machine; everything decidable without it is checked here.
+if "$TALLOW" run "$HERE/tests/protocol-v2.tl" --interpret >"$ROOT/v2.log" 2>&1 && grep -q 'protocol-v2: all checks passed' "$ROOT/v2.log"; then
+  pass "protocol v2 unit checks (framing/bitmap/pinning/controller/resume)"
+else
+  fail "protocol v2 unit checks"; grep '^FAIL' "$ROOT/v2.log" || tail -3 "$ROOT/v2.log"
+fi
+TALLOW="$TALLOW" "$HERE/tallowx" discover >"$ROOT/discover.log" 2>&1; rc=$?
+if grep -q 'discover: .* peer' "$ROOT/discover.log" || grep -q 'no tallowx peers' "$ROOT/discover.log"; then
+  pass "discover runs on a QUIC/mDNS engine (rc=$rc)"
+elif grep -q 'needs a QuicSession/Mdns-capable engine' "$ROOT/discover.log"; then
+  pass "discover refuses cleanly without QUIC/mDNS (rc=$rc)"
+elif grep -q 'Mdns.browse: Discovery error' "$ROOT/discover.log"; then
+  # Engine has mDNS but this host blocks UDP (the dev VM does): browse
+  # fails loudly in the engine and cannot be caught from Tallow.
+  pass "discover reaches Mdns.browse; UDP blocked on this host (rc=$rc)"
+else
+  fail "discover rc=$rc"; tail -3 "$ROOT/discover.log"
+fi
 
 echo
 if [ "$fails" -eq 0 ]; then

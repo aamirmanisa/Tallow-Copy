@@ -414,3 +414,44 @@ Fixed in tallowsphere main and verified against a locally built engine
 Still open: tallowx itself does not yet use CDC chunking, hardlink
 preservation, or QUIC transport — engine primitives now exist for all
 three.
+
+### Wave 5 — protocol v2 on QuicSession/Mdns (2026-12-25)
+
+20. **`QuicSession` + `Mdns` exist and typecheck, but the wire is
+    untestable here.** Interpreter-only session API (connect/listen/
+    accept, uni/bi streams, stats with RTT/cwnd/loss/UDP counters,
+    persistent device fingerprint, mutual pinning via connect pin +
+    listen client_pin) and real DNS-SD advertise/browse with
+    fingerprint/caps TXT records. Engine-returned struct layouts must
+    be declared in-program (same pattern as `FilterFileInfo`);
+    `Mdns` still draws an undefined-variable warning. The dev VM
+    blocks UDP even on loopback, so tallowx protocol v2
+    (docs/PROTOCOL-V2.md) is verified only at the pure-core level
+    (tests/protocol-v2.tl) plus probe/fallback paths. Two-machine
+    test still owed.
+21. **No byte-range or Bytes-manipulation primitives.** There is no
+    range-read into `Bytes`, `Bytes` cannot be sliced/concatenated/
+    indexed, there is no `append_bytes` and no pwrite, and no
+    byte->char conversion. A chunk protocol therefore stages through
+    temp files (`copy_range` + `read_bytes` on send; piece files +
+    `copy_range` appends into per-chunk part files on receive) and
+    decodes control lines via hex + an ASCII table (non-ASCII path
+    bytes do not survive). `fs.write_bytes` accepting a base64 string
+    and `provenance.hash_bytes` exist; `Transfer.hash` on a part file
+    is the per-chunk verify. Requested upstream: `fs.read_range`
+    returning Bytes, `fs.append_bytes` or pwrite, Bytes slice/concat.
+22. **No stdin primitive.** Interactive consent prompts are
+    impossible; tallowx receive uses `--yes`/pin-match instead.
+    `input()`, `io.read_line`, `env.stdin` are all undefined.
+23. **Network programs need annotation boilerplate.** Any function
+    touching `QuicSession`/`Mdns` needs `@legal`, and `main` needs
+    `@legal` + `@cra_class` + `@persona` + `@burn_plan` +
+    `@fingerprint_policy`, or compilation fails (E0100/E5004/E5100).
+    Declared honestly in scripts/net-main.tl.inc (user-directed
+    transfer between the operator's own devices), but it is a real
+    tax on every network CLI built on the engine.
+24. **Concurrency that does work:** `spawn fn(args)` runs OS threads
+    in the interpreter, `sync.atomic` handles are shareable across
+    spawned threads (including arrays of atomics), and `atomic.add`
+    returns the old value -- a work-stealing queue is three lines.
+    Verified on both the current engine and published 1.7.3.

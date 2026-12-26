@@ -14,7 +14,7 @@
 
 <sub><a href="#quickstart">Quickstart</a> &nbsp;·&nbsp; <a href="#what-the-run-proves">What it proves</a> &nbsp;·&nbsp; <a href="#commands">Commands</a> &nbsp;·&nbsp; <a href="#benchmarks">Benchmarks</a> &nbsp;·&nbsp; <a href="#what-is-not-guaranteed">Limits</a> &nbsp;·&nbsp; <a href="#repository">Repository</a></sub>
 
-![version 0.2.0](https://img.shields.io/badge/version-0.8.0-E39B3E?style=flat-square&labelColor=171513)
+![version 0.2.0](https://img.shields.io/badge/version-0.9.0-E39B3E?style=flat-square&labelColor=171513)
 ![engine 1.7.3+](https://img.shields.io/badge/engine-1.7.3%2B-E39B3E?style=flat-square&labelColor=171513)
 ![licence MIT](https://img.shields.io/badge/licence-MIT-6E675D?style=flat-square&labelColor=171513)
 [![ci](https://github.com/aamirmanisa/Tallow-Copy/actions/workflows/ci.yml/badge.svg)](https://github.com/aamirmanisa/Tallow-Copy/actions/workflows/ci.yml)
@@ -139,9 +139,19 @@ tallowx manifest SRC OUT.manifest       # write the tree's chunk manifest
 tallowx check SRC IN.manifest           # verify a tree against a manifest
 tallowx pack SRC OUT.pack               # single verified archive (sneakernet)
 tallowx unpack IN.pack DST              # extract, verifying every file
-tallowx send SRC HOST:PORT              # LAN-direct, sends only what receiver lacks
-tallowx receive DST PORT                # advertise manifest, receive, verify
+tallowx send SRC HOST:PORT|NAME         # protocol v2 (QUIC, pinned) or v1 with --tcp
+tallowx receive DST PORT [--name NAME] [--yes]
+tallowx discover                        # list tallowx peers on this network (mDNS)
 ```
+
+Network transfer is protocol v2 when the engine supports it: QUIC with mutual
+device-fingerprint pinning (TOFU, recorded in `~/.tallowx/peers`), CDC
+manifest + want-list negotiation so only missing chunks move, per-chunk
+BLAKE3 verification, resume state in `DST/.tallowx-resume`, and an adaptive
+stream/connection controller. Older engines (and `--tcp`) use protocol v1:
+TCP, no encryption, trusted LAN only. Spec and verification state:
+[docs/PROTOCOL-V2.md](docs/PROTOCOL-V2.md) — note the v2 wire still needs a
+two-machine test; the dev VM blocks UDP.
 
 | Flag | What it does | When it is the right flag |
 |---|---|---|
@@ -152,6 +162,10 @@ tallowx receive DST PORT                # advertise manifest, receive, verify
 | `--resume` | completes a short destination from a hash-verified prefix | a slow or flaky link with a large tail, not a local disk (measurement below) |
 | `--no-verify` | skips the BLAKE3 read-back | when you want the copy time and nothing else; it proves nothing |
 | `--json` | one summary object, per-file lines suppressed | anything that parses the result |
+| `--pin FP` | peer device fingerprint for protocol v2; recorded TOFU | first contact with a receiver, or restricting a receiver to one sender |
+| `--yes` | receive: accept + record an unknown sender fingerprint | first transfer from a new device (check the pairing code) |
+| `--wan` / `--relay` | protocol v2 connection-cap profile (LAN 2 / WAN 8 / relay 4) | non-LAN links; WAN is also RTT-inferred |
+| `--tcp` | force protocol v1 (TCP, no encryption) | engines/peers without QUIC, trusted LAN only |
 
 `SRC` may be a file or a directory; `DST` may be any mounted filesystem — ext4, XFS, btrfs, ZFS,
 NFS, SMB/CIFS, sshfs. Nothing in the tool is local-filesystem specific: it uses the kernel's copy

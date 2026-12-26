@@ -64,6 +64,18 @@ struct Options {
     // same probe-and-fall-back shape as chmod_ok.
     link_ok: bool,
     cdc_ok: bool,
+    // QuicSession + Mdns (protocol v2, docs/PROTOCOL-V2.md): same
+    // probe-and-fall-back shape; without it send/receive use TCP v1.
+    quic_ok: bool,
+    // send/receive/discover flags. pin is the peer device fingerprint
+    // (hex); name is the mDNS instance name to advertise / resolve.
+    pin: String,
+    name: String,
+    yes: bool,
+    wan: bool,
+    relay: bool,
+    tcp: bool,
+    verbose: bool,
 }
 
 /// One strict pass over argv. Anything unrecognised is a usage error naming
@@ -81,6 +93,13 @@ fn parse_args(argv: []String) -> Result<Options> {
     var mirror = false
     var allow_empty = false
     var delta = false
+    var pin = ""
+    var name = ""
+    var yes = false
+    var wan = false
+    var relay = false
+    var tcp = false
+    var verbose = false
     var excludes: []String = []
     var positionals: i64 = 0
     var i = 0
@@ -100,6 +119,28 @@ fn parse_args(argv: []String) -> Result<Options> {
             delta = true
         } else if a == "--allow-empty" {
             allow_empty = true
+        } else if a == "--pin" {
+            if i + 1 >= argv.len() {
+                bail "--pin needs a fingerprint"
+            }
+            pin = argv[i + 1]
+            i = i + 1
+        } else if a == "--name" {
+            if i + 1 >= argv.len() {
+                bail "--name needs a value"
+            }
+            name = argv[i + 1]
+            i = i + 1
+        } else if a == "--yes" {
+            yes = true
+        } else if a == "--wan" {
+            wan = true
+        } else if a == "--relay" {
+            relay = true
+        } else if a == "--tcp" {
+            tcp = true
+        } else if a == "--verbose" {
+            verbose = true
         } else if a == "--exclude" {
             if i + 1 >= argv.len() {
                 bail "--exclude needs a pattern"
@@ -122,10 +163,14 @@ fn parse_args(argv: []String) -> Result<Options> {
         }
         i = i + 1
     }
-    if command != "copy" && command != "move" && command != "plan" && command != "verify" && command != "manifest" && command != "check" && command != "pack" && command != "unpack" && command != "send" && command != "receive" {
+    if command != "copy" && command != "move" && command != "plan" && command != "verify" && command != "manifest" && command != "check" && command != "pack" && command != "unpack" && command != "send" && command != "receive" && command != "discover" {
         bail "unknown command: " + command
     }
-    if positionals < 3 {
+    if command == "discover" {
+        if positionals != 1 {
+            bail "discover takes no arguments"
+        }
+    } else if positionals < 3 {
         bail "expected SRC and DST"
     }
     // Flags that do not apply to the command are refused, not ignored: a
@@ -134,8 +179,18 @@ fn parse_args(argv: []String) -> Result<Options> {
     if command == "verify" && (!verify || json || resume || checksum || mirror || allow_empty || delta || excludes.len() > 0) {
         bail "verify takes no flags"
     }
-    if (command == "manifest" || command == "check" || command == "pack" || command == "unpack" || command == "send" || command == "receive") && (!verify || json || resume || checksum || mirror || allow_empty || delta || excludes.len() > 0) {
+    if (command == "manifest" || command == "check" || command == "pack" || command == "unpack") && (!verify || json || resume || checksum || mirror || allow_empty || delta || excludes.len() > 0) {
         bail command + " takes no flags"
+    }
+    let net_cmd = command == "send" || command == "receive" || command == "discover"
+    if net_cmd && (!verify || json || resume || checksum || mirror || allow_empty || delta || excludes.len() > 0) {
+        bail command + " takes only --pin/--name/--yes/--wan/--relay/--tcp/--verbose"
+    }
+    if !net_cmd && (pin != "" || name != "" || yes || wan || relay || tcp || verbose) {
+        bail "--pin/--name/--yes/--wan/--relay/--tcp/--verbose only apply to send, receive and discover"
+    }
+    if wan && relay {
+        bail "--wan and --relay are mutually exclusive"
     }
     if delta && command != "copy" && command != "move" {
         bail "--delta only applies to copy and move"
@@ -162,6 +217,14 @@ fn parse_args(argv: []String) -> Result<Options> {
         chmod_ok: env.get_or("TALLOWX_CHMOD", "") == "1",
         link_ok: env.get_or("TALLOWX_LINK", "") == "1",
         cdc_ok: env.get_or("TALLOWX_CDC", "") == "1",
+        quic_ok: env.get_or("TALLOWX_QUIC", "") == "1",
+        pin: pin,
+        name: name,
+        yes: yes,
+        wan: wan,
+        relay: relay,
+        tcp: tcp,
+        verbose: verbose,
     })
 }
 
@@ -1163,6 +1226,8 @@ struct Manifest {
     version: i64,
     rels: []String,
     roots: []String,
+    sizes: []i64,
+    mtimes: []i64,
     // Chunk hashes flattened across files; chunk_counts[i] belong to rels[i].
     chunk_hashes: []String,
     chunk_counts: []i64,
@@ -1175,6 +1240,8 @@ fn read_manifest(path: String) -> Result<Manifest> {
     let text = fs.read_file(path)
     var rels: []String = []
     var roots: []String = []
+    var file_sizes: []i64 = []
+    var file_mtimes: []i64 = []
     var hashes: []String = []
     var counts: []i64 = []
     var offsets: []i64 = []
@@ -1205,6 +1272,8 @@ fn read_manifest(path: String) -> Result<Manifest> {
                 counts = counts.push(cur_count)
             }
             let parts = line.split(" ")
+            file_sizes = file_sizes.push(parts[1].to_int())
+            file_mtimes = file_mtimes.push(parts[2].to_int())
             roots = roots.push(parts[3])
             var rel = ""
             var i = 4
@@ -1232,7 +1301,7 @@ fn read_manifest(path: String) -> Result<Manifest> {
     if !seen_header {
         bail "not a tallowx manifest: " + path
     }
-    Ok(Manifest { version: version, rels: rels, roots: roots, chunk_hashes: hashes, chunk_counts: counts, chunk_offsets: offsets, chunk_sizes: sizes })
+    Ok(Manifest { version: version, rels: rels, roots: roots, sizes: file_sizes, mtimes: file_mtimes, chunk_hashes: hashes, chunk_counts: counts, chunk_offsets: offsets, chunk_sizes: sizes })
 }
 
 /// Verify SRC against a manifest. Returns the number of files that differ,
@@ -1494,8 +1563,9 @@ fn usage() {
     print("  tallowx check SRC IN.manifest")
     print("  tallowx pack SRC OUT.pack")
     print("  tallowx unpack IN.pack DST")
-    print("  tallowx send SRC HOST:PORT")
-    print("  tallowx receive DST PORT")
+    print("  tallowx send SRC HOST:PORT|NAME [--pin FP] [--wan|--relay] [--tcp] [--verbose]")
+    print("  tallowx receive DST PORT [--name NAME] [--pin FP] [--yes] [--tcp] [--verbose]")
+    print("  tallowx discover")
     print("")
     print("  --resume     complete a short destination from a hash-verified prefix")
     print("  --delta      reuse destination chunks that already match (CDC when the engine supports it, else 1 MiB fixed)")
@@ -1505,6 +1575,10 @@ fn usage() {
     print("  --allow-empty  with --delete: permit an empty source to empty the destination")
     print("  --no-verify  skip BLAKE3 read-back verification (faster; verifies nothing)")
     print("  --json       one machine-readable summary line")
+    print("  --pin FP     peer device fingerprint for protocol v2 (QUIC); recorded TOFU in ~/.tallowx/peers")
+    print("  --yes        receive: accept an unknown sender fingerprint (recorded TOFU)")
+    print("  --wan/--relay  protocol v2 connection cap profile (default LAN; also RTT-inferred)")
+    print("  --tcp        force protocol v1 (TCP wire helper, no encryption, trusted LAN only)")
 }
 
 // ── main ────────────────────────────────────────────────────────────────
@@ -1523,12 +1597,12 @@ fn main() {
     if first == "--version" || first == "-V" {
         // One line, machine-readable: build-native.sh records this to prove
         // which tool the binary is, not merely which engine built it.
-        print("tallowx 0.8.0")
+        print("tallowx 0.9.0")
         process.exit(0)
     }
 
     let parsed = parse_args(argv)
-    var opts = Options { command: "", src: "", dst: "", verify: true, json: false, resume: false, checksum: false, mirror: false, allow_empty: false, excludes: [], fast_small: false, delta: false, chmod_ok: false, link_ok: false, cdc_ok: false }
+    var opts = Options { command: "", src: "", dst: "", verify: true, json: false, resume: false, checksum: false, mirror: false, allow_empty: false, excludes: [], fast_small: false, delta: false, chmod_ok: false, link_ok: false, cdc_ok: false, quic_ok: false, pin: "", name: "", yes: false, wan: false, relay: false, tcp: false, verbose: false }
     match parsed {
         Ok(o) -> {
             let named: Options = o
