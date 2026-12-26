@@ -69,7 +69,8 @@ echo "ok   package: $(find "$PKGDIR" -type f | wc -l) files"
 # absolute target only resolves on a real root, so its text is asserted above and
 # the launcher itself is what runs here.
 cd "$WORK"
-"$LIBDIR/tallowx" --help | head -1
+# Drain help completely so a successful launcher cannot receive SIGPIPE under pipefail.
+"$LIBDIR/tallowx" --help | sed -n '1p'
 mkdir -p inst/src inst/dst && printf 'x\n' > inst/src/f
 "$LIBDIR/tallowx" copy inst/src inst/dst >/dev/null
 cmp -s inst/src/f inst/dst/f || { echo "FAIL installed launcher does not copy"; exit 1; }
