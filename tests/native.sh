@@ -189,6 +189,19 @@ for spec in same inside move empty; do
 done
 [ -f "$ROOT/mdst/a.txt" ] && pass "refused runs left the destination intact" || fail "a refused --delete run still deleted files"
 
+# Mirror must unlink a directory link without descending into the target.
+mkdir -p "$ROOT/outside" "$ROOT/linkdst"
+printf 'preserve\n' > "$ROOT/outside/keep"
+ln -s "$ROOT/outside" "$ROOT/linkdst/extra" || exit 1
+if "$BIN" copy "$ROOT/msrc" "$ROOT/linkdst" --delete >"$ROOT/link.log" 2>&1 &&
+   [ ! -L "$ROOT/linkdst/extra" ] && grep -qx preserve "$ROOT/outside/keep"; then
+    pass "native mirror preserves the linked directory"
+else
+    cat "$ROOT/link.log" >&2
+    ls -la "$ROOT/linkdst" "$ROOT/outside" >&2
+    fail "native mirror symlink handling"
+fi
+
 # 8 · no arguments exits 2
 "$BIN" >/dev/null 2>&1
 [ $? -eq 2 ] && pass "no arguments exits 2" || fail "no arguments did not exit 2"
