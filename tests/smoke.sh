@@ -16,6 +16,23 @@ fails=0
 pass() { printf 'ok    %s\n' "$1"; }
 fail() { printf 'FAIL  %s\n' "$1"; fails=$((fails+1)); }
 
+# A fixed replacement byte can equal the original random byte. Flip one
+# bit instead, and verify the write before testing the tool's response.
+flip_byte() {
+  python3 - "$1" "$2" <<'PY' || exit 1
+import sys
+offset = int(sys.argv[2])
+with open(sys.argv[1], "r+b") as f:
+    pos = f.seek(offset, 2 if offset < 0 else 0)
+    changed = bytes([f.read(1)[0] ^ 1])
+    f.seek(pos)
+    f.write(changed)
+    f.seek(pos)
+    if f.read(1) != changed:
+        raise SystemExit("fixture mutation failed")
+PY
+}
+
 cleanup() { rm -rf "$ROOT"; }
 trap cleanup EXIT
 
@@ -105,7 +122,7 @@ mkdir -p "$ROOT/csrc" "$ROOT/cdst"
 head -c 2097152 /dev/urandom > "$ROOT/csrc/c.bin"
 touch -d '2021-06-01 08:00:00' "$ROOT/csrc/c.bin"
 cp -p "$ROOT/csrc/c.bin" "$ROOT/cdst/c.bin"
-printf 'X' | dd of="$ROOT/cdst/c.bin" bs=1 seek=5000 conv=notrunc status=none 2>/dev/null
+flip_byte "$ROOT/cdst/c.bin" 5000
 touch -r "$ROOT/csrc/c.bin" "$ROOT/cdst/c.bin"   # hide the damage from size+mtime
 run copy "$ROOT/csrc" "$ROOT/cdst"
 if cmp -s "$ROOT/csrc/c.bin" "$ROOT/cdst/c.bin"; then fail "plain copy claims it repaired a same-size same-mtime file"; else pass "plain copy skips a same-size same-mtime corruption (documented)"; fi
@@ -256,7 +273,7 @@ if [ $rc -eq 0 ] && [ $rc2 -eq 0 ] && grep -q 'check ok' "$ROOT/out.log"; then
 else
   fail "manifest/check clean tree rc=$rc/$rc2"
 fi
-python3 -c "import sys; f=open(sys.argv[1],'r+b'); f.seek(1024*1024+5); f.write(b'X'); f.close()" "$ROOT/msrc/big.bin"
+flip_byte "$ROOT/msrc/big.bin" $((1024*1024+5))
 run check "$ROOT/msrc" "$ROOT/tree.manifest"; rc=$?
 if [ $rc -eq 1 ] && grep -q 'changed big.bin (1 chunk' "$ROOT/out.log"; then
   pass "check names the tampered file and chunk count"
@@ -267,7 +284,7 @@ fi
 # 15 · --delta reuses matching destination chunks and lands byte-identical
 mkdir -p "$ROOT/ddst"
 cp "$ROOT/msrc/big.bin" "$ROOT/ddst/big.bin"
-python3 -c "import sys; f=open(sys.argv[1],'r+b'); f.seek(2*1024*1024+9); f.write(b'Y'); f.close()" "$ROOT/msrc/big.bin"
+flip_byte "$ROOT/msrc/big.bin" $((2*1024*1024+9))
 run copy "$ROOT/msrc" "$ROOT/ddst" --delta --json; rc=$?
 if [ $rc -eq 0 ] && cmp -s "$ROOT/msrc/big.bin" "$ROOT/ddst/big.bin" && grep -q '"delta_chunks_reused":3' "$ROOT/out.log" && [ ! -e "$ROOT/ddst/big.bin.tallowx-part" ]; then
   pass "--delta reuses 3 of 4 chunks, result byte-identical, no temp left"
@@ -317,7 +334,7 @@ if [ $rc -eq 0 ] && [ $rc2 -eq 0 ] && cmp -s "$ROOT/msrc/big.bin" "$ROOT/unpacke
 else
   fail "pack/unpack rc=$rc/$rc2"
 fi
-python3 -c "import sys; f=open(sys.argv[1],'r+b'); f.seek(-10,2); f.write(b'Z'); f.close()" "$ROOT/tree.pack"
+flip_byte "$ROOT/tree.pack" -10
 run unpack "$ROOT/tree.pack" "$ROOT/unpacked2"; rc=$?
 if [ $rc -eq 1 ] && grep -q 'mismatch' "$ROOT/out.log"; then
   pass "unpack catches a tampered archive"
@@ -403,7 +420,7 @@ if [ "$CDC_OK" = 1 ]; then
   else
     fail "manifest v2 rc=$rc/$rc2 head=$(head -1 "$ROOT/h.manifest" 2>/dev/null)"
   fi
-  printf 'X' | dd of="$ROOT/hsrc/orig.bin" bs=1 seek=1000 conv=notrunc status=none 2>/dev/null
+  flip_byte "$ROOT/hsrc/orig.bin" 1000
   run check "$ROOT/hsrc" "$ROOT/h.manifest"; rc=$?
   if [ $rc -eq 1 ] && grep -q 'changed orig.bin' "$ROOT/out.log"; then
     pass "check v2 detects a changed file"
