@@ -516,7 +516,10 @@ fn apply_prune(dst: String, plan: PrunePlan, dry: bool) -> Result<i64> {
         if dry {
             print("prune   " + full)
         } else {
-            fs.delete(full)?
+            fs.delete(full)
+            if fs.exists(full) {
+                bail "prune failed: " + full
+            }
             n = n + 1
         }
     }
@@ -532,7 +535,10 @@ fn apply_prune(dst: String, plan: PrunePlan, dry: bool) -> Result<i64> {
                     if dry {
                         print("prune   " + full)
                     } else {
-                        fs.delete(full)?
+                        fs.delete(full)
+                        if fs.exists(full) {
+                            bail "prune failed: " + full
+                        }
                         n = n + 1
                     }
                     progress = true
