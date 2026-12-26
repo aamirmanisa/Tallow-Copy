@@ -31,6 +31,10 @@ BUILD="$ROOT/build"
 mkdir -p "$BUILD"
 cp "$HERE/tallowx.tl" "$BUILD/"
 if ! "$TALLOW" build "$BUILD/tallowx.tl" --release >"$ROOT/build.log" 2>&1; then
+    if [ "${TALLOW_REQUIRE_NATIVE:-0}" = 1 ]; then
+        cat "$ROOT/build.log" >&2
+        exit 1
+    fi
     printf 'skipped  native build refused: %s\n' "$(grep -m1 -E 'build failed|no lowering' "$ROOT/build.log" | cut -c1-120)"
     exit 0
 fi
