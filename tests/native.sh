@@ -171,7 +171,10 @@ printf 'cached\n' > "$ROOT/mdst/pdfcache/x.tmp"
 
 "$BIN" plan "$ROOT/msrc" "$ROOT/mdst" --delete >"$ROOT/out.log" 2>&1
 [ "$(find "$ROOT/mdst" -type f | wc -l)" = 4 ] && pass "--delete in plan mode deletes nothing" || fail "plan --delete wrote to the destination"
-"$BIN" copy "$ROOT/msrc" "$ROOT/mdst" --delete --exclude '*.tmp' >"$ROOT/out.log" 2>&1
+if ! "$BIN" copy "$ROOT/msrc" "$ROOT/mdst" --delete --exclude '*.tmp' >"$ROOT/out.log" 2>&1; then
+    cat "$ROOT/out.log" >&2
+    fail "native mirror copy failed"
+fi
 if [ ! -e "$ROOT/mdst/sub/gone.txt" ] && [ ! -e "$ROOT/mdst/stale" ]; then pass "--delete removed extras and the emptied directory"; else fail "--delete left extras behind"; fi
 [ -f "$ROOT/mdst/pdfcache/x.tmp" ] && pass "--exclude kept the matching path" || fail "--exclude did not protect the path"
 grep -q 'deleted: 3' "$ROOT/out.log" && pass "--delete reports what it removed" || fail "--delete did not report a deletion count"
