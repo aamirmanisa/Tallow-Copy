@@ -192,6 +192,9 @@ fn parse_args(argv: []String) -> Result<Options> {
     if wan && relay {
         bail "--wan and --relay are mutually exclusive"
     }
+    if command == "move" && !verify {
+        bail "move requires verification: remove --no-verify"
+    }
     if delta && command != "copy" && command != "move" {
         bail "--delta only applies to copy and move"
     }
@@ -1563,7 +1566,7 @@ fn usage() {
     print("")
     print("  tallowx plan   SRC DST")
     print("  tallowx copy   SRC DST [--delta] [--delete] [--exclude P] [--resume] [--checksum] [--no-verify] [--json]")
-    print("  tallowx move   SRC DST [--resume] [--no-verify] [--json]")
+    print("  tallowx move   SRC DST [--resume] [--json]")
     print("  tallowx verify SRC DST")
     print("  tallowx manifest SRC OUT.manifest")
     print("  tallowx check SRC IN.manifest")
@@ -1579,7 +1582,7 @@ fn usage() {
     print("  --delete     mirror: remove destination files the source does not have")
     print("  --exclude P  with --delete: keep paths matching P (exact, dir prefix, or *suffix)")
     print("  --allow-empty  with --delete: permit an empty source to empty the destination")
-    print("  --no-verify  skip BLAKE3 read-back verification (faster; verifies nothing)")
+    print("  --no-verify  skip BLAKE3 read-back for copy only (unavailable for move)")
     print("  --json       one machine-readable summary line")
     print("  --pin FP     peer device fingerprint for protocol v2 (QUIC); recorded TOFU in ~/.tallowx/peers")
     print("  --yes        receive: accept an unknown sender fingerprint (recorded TOFU)")
