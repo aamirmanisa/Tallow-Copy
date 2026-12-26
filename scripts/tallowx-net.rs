@@ -55,7 +55,7 @@ fn serve(port: u16, manifest_path: &str, out_pack: &str) -> io::Result<()> {
         return Err(too_large());
     }
     let listener = TcpListener::bind(("0.0.0.0", port))?;
-    println!("listening on port {port}");
+    println!("listening on port {}", listener.local_addr()?.port());
     io::stdout().flush()?;
     let (mut conn, addr) = listener.accept()?;
     println!("connection from {}", addr.ip());
@@ -63,7 +63,27 @@ fn serve(port: u16, manifest_path: &str, out_pack: &str) -> io::Result<()> {
     conn.write_all(&(manifest.len() as u64).to_be_bytes())?;
     conn.write_all(&manifest)?;
     let total = recv_len(&mut conn)?;
-    let mut out = File::create(out_pack)?;
+    // Publish only a complete frame. Keep the staging file on the same filesystem.
+    let staged = format!("{out_pack}.{}.part", std::process::id());
+    let mut options = File::options();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let out = options.open(&staged)?;
+    let result = receive_frame(&mut conn, total, out)
+        .and_then(|()| std::fs::rename(&staged, out_pack));
+    if let Err(error) = result {
+        let _ = std::fs::remove_file(&staged);
+        return Err(error);
+    }
+    println!("received {total} bytes");
+    Ok(())
+}
+
+fn receive_frame(conn: &mut TcpStream, total: u64, mut out: File) -> io::Result<()> {
     let mut received: u64 = 0;
     let mut buf = vec![0u8; CHUNK];
     while received < total {
@@ -78,8 +98,7 @@ fn serve(port: u16, manifest_path: &str, out_pack: &str) -> io::Result<()> {
         out.write_all(&buf[..n])?;
         received += n as u64;
     }
-    println!("received {received} bytes");
-    Ok(())
+    out.flush()
 }
 
 fn connect(host: &str, port: u16, manifest_out: &str, pack_path: &str) -> io::Result<()> {
