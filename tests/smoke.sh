@@ -39,7 +39,7 @@ trap cleanup EXIT
 # smoke runs the interpreter plane; say so, as the launcher does,
 # so the small-file fast path is exercised here too.
 export TALLOWX_PLANE=interpret
-run() { "$TALLOW" run "$TL" -- "$@" >"$ROOT/out.log" 2>&1; }
+run() { "$TALLOW" run --interpret "$TL" -- "$@" >"$ROOT/out.log" 2>&1; }
 
 # ── does this engine carry the resume primitives? (fs.copy_range, Transfer.hash_prefix)
 # The tool's core paths work on any 1.5.x engine; --resume needs the build that
@@ -157,7 +157,7 @@ if [ "$left" -eq 0 ] && diff -r "$SRC" "$MVD" >/dev/null 2>&1; then pass "move e
 
 # 7 · relative paths work (mkdir_p must not absolutise them)
 mkdir -p "$ROOT/rel" && cp -a "$SRC" "$ROOT/rel/src"
-( cd "$ROOT/rel" && "$TALLOW" run "$TL" -- copy src dst >"$ROOT/rel.log" 2>&1 )
+( cd "$ROOT/rel" && "$TALLOW" run --interpret "$TL" -- copy src dst >"$ROOT/rel.log" 2>&1 )
 if [ $? -eq 0 ] && diff -r "$SRC" "$ROOT/rel/dst" >/dev/null 2>&1; then pass "relative source and destination"; else fail "relative paths broken"; tail -3 "$ROOT/rel.log"; fi
 # A relative destination must never resolve to an absolute path. Running as
 # root hides that bug (mkdir /dst succeeds), so assert it directly.
@@ -209,7 +209,7 @@ done
 [ -f "$ROOT/mdst/a.txt" ] && pass "refused runs left the destination intact" || fail "a refused --delete run still deleted files"
 
 # 8 · usage exit code
-"$TALLOW" run "$TL" >"$ROOT/out.log" 2>&1; rc=$?
+"$TALLOW" run --interpret "$TL" >"$ROOT/out.log" 2>&1; rc=$?
 if [ $rc -eq 2 ]; then pass "no arguments exits 2"; else fail "usage exit code was $rc"; fi
 
 # 10 · unknown flags and extra positionals are refused, not ignored
@@ -243,6 +243,8 @@ run copy "$ROOT/psrc" "$ROOT/pdst" --delete
 if [ -f "$ROOT/outside/keep.txt" ] && [ ! -e "$ROOT/pdst/link" ]; then
   pass "--delete removes the symlink, not what it points at"
 else
+  cat "$ROOT/out.log" >&2
+  ls -la "$ROOT/pdst" "$ROOT/outside" >&2
   fail "--delete followed a symlink out of the destination"
 fi
 
