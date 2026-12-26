@@ -55,7 +55,7 @@ fn serve(port: u16, manifest_path: &str, out_pack: &str) -> io::Result<()> {
     let mut received: u64 = 0;
     let mut buf = vec![0u8; CHUNK];
     while received < total {
-        let want = ((total - received) as usize).min(CHUNK);
+        let want = (total - received).min(CHUNK as u64) as usize;
         let n = conn.read(&mut buf[..want])?;
         if n == 0 {
             return Err(io::Error::new(
@@ -90,10 +90,19 @@ fn connect(host: &str, port: u16, manifest_out: &str, pack_path: &str) -> io::Re
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    let pack = std::fs::read(pack_path)?;
-    conn.write_all(&(pack.len() as u64).to_be_bytes())?;
-    conn.write_all(&pack)?;
-    println!("sent {} bytes", pack.len());
+    // The ready marker signals a completed pack. Keep the advertised size
+    // fixed even if the file grows, and report early EOF if it shrinks.
+    let pack = File::open(pack_path)?;
+    let size = pack.metadata()?.len();
+    conn.write_all(&size.to_be_bytes())?;
+    let sent = io::copy(&mut pack.take(size), &mut conn)?;
+    if sent != size {
+        return Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "pack shortened during transfer",
+        ));
+    }
+    println!("sent {sent} bytes");
     Ok(())
 }
 
