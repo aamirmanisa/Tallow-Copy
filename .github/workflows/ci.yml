@@ -25,10 +25,9 @@ permissions:
 
 env:
   TALLOW_ENGINE_REPO: aamirmanisa/tallowsphere
-  # The 1.7.3 release commit (tag v1.7.3). Bump deliberately, in the same change
-  # that re-measures the tool against it.
-  TALLOW_ENGINE_SHA: 43a3ccf38a7f09f61156e5ff0cae8efb476215e5   # v1.7.3
-  TALLOW_ENGINE_VERSION: "1.7.3"
+  # Source and published binary jobs share one engine version.
+  TALLOW_ENGINE_SHA: cfa7bf5e1acf9d48186feae2f698ec07d71ccf6d
+  TALLOW_ENGINE_VERSION: "1.8.0"
 
 jobs:
   build-engine:
@@ -212,6 +211,7 @@ jobs:
       - name: Build the native binary and run the suite against it
         env:
           TALLOW: tallow
+          TALLOW_REQUIRE_NATIVE: "1"
         run: ./tests/native.sh
 
   packaging:

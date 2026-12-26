@@ -31,6 +31,10 @@ BUILD="$ROOT/build"
 mkdir -p "$BUILD"
 cp "$HERE/tallowx.tl" "$BUILD/"
 if ! "$TALLOW" build "$BUILD/tallowx.tl" --release >"$ROOT/build.log" 2>&1; then
+    if [ "${TALLOW_REQUIRE_NATIVE:-0}" = 1 ]; then
+        cat "$ROOT/build.log" >&2
+        exit 1
+    fi
     printf 'skipped  native build refused: %s\n' "$(grep -m1 -E 'build failed|no lowering' "$ROOT/build.log" | cut -c1-120)"
     exit 0
 fi
@@ -167,7 +171,10 @@ printf 'cached\n' > "$ROOT/mdst/pdfcache/x.tmp"
 
 "$BIN" plan "$ROOT/msrc" "$ROOT/mdst" --delete >"$ROOT/out.log" 2>&1
 [ "$(find "$ROOT/mdst" -type f | wc -l)" = 4 ] && pass "--delete in plan mode deletes nothing" || fail "plan --delete wrote to the destination"
-"$BIN" copy "$ROOT/msrc" "$ROOT/mdst" --delete --exclude '*.tmp' >"$ROOT/out.log" 2>&1
+if ! "$BIN" copy "$ROOT/msrc" "$ROOT/mdst" --delete --exclude '*.tmp' >"$ROOT/out.log" 2>&1; then
+    cat "$ROOT/out.log" >&2
+    fail "native mirror copy failed"
+fi
 if [ ! -e "$ROOT/mdst/sub/gone.txt" ] && [ ! -e "$ROOT/mdst/stale" ]; then pass "--delete removed extras and the emptied directory"; else fail "--delete left extras behind"; fi
 [ -f "$ROOT/mdst/pdfcache/x.tmp" ] && pass "--exclude kept the matching path" || fail "--exclude did not protect the path"
 grep -q 'deleted: 3' "$ROOT/out.log" && pass "--delete reports what it removed" || fail "--delete did not report a deletion count"
@@ -181,6 +188,19 @@ for spec in same inside move empty; do
   [ $? -ne 0 ] && pass "--delete refuses $spec" || fail "--delete allowed $spec"
 done
 [ -f "$ROOT/mdst/a.txt" ] && pass "refused runs left the destination intact" || fail "a refused --delete run still deleted files"
+
+# Mirror must unlink a directory link without descending into the target.
+mkdir -p "$ROOT/outside" "$ROOT/linkdst"
+printf 'preserve\n' > "$ROOT/outside/keep"
+ln -s "$ROOT/outside" "$ROOT/linkdst/extra" || exit 1
+if "$BIN" copy "$ROOT/msrc" "$ROOT/linkdst" --delete >"$ROOT/link.log" 2>&1 &&
+   [ ! -L "$ROOT/linkdst/extra" ] && grep -qx preserve "$ROOT/outside/keep"; then
+    pass "native mirror preserves the linked directory"
+else
+    cat "$ROOT/link.log" >&2
+    ls -la "$ROOT/linkdst" "$ROOT/outside" >&2
+    fail "native mirror symlink handling"
+fi
 
 # 8 · no arguments exits 2
 "$BIN" >/dev/null 2>&1
