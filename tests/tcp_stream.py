@@ -91,5 +91,15 @@ if __name__ == "__main__":
         )
         for length in (64 * MIB + 1, 1 << 32, (1 << 64) - 1):
             reject_oversized_manifest(helper, root, length)
+        local = root / "large.inventory"
+        with local.open("wb") as stream:
+            stream.truncate(64 * MIB + 1)
+        out = root / "must-not-exist.pack"
+        result = subprocess.run(
+            [helper, "serve", "0", local, out], capture_output=True, timeout=10
+        )
+        if (result.returncode != 1 or b"local manifest exceeds 64 MiB" not in result.stderr
+                or b"listening" in result.stdout or out.exists()):
+            raise RuntimeError("server did not reject oversized inventory before listening")
         exercise(helper, root)
         print(f"Verified {SIZE} pack bytes under a {CAP} byte address-space cap")
