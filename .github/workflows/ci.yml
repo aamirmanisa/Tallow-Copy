@@ -87,7 +87,7 @@ jobs:
       - name: Engine version is the pinned one
         run: |
           set -euo pipefail
-          got="$(tallow --version | head -1)"
+          got="$(tallow --version | sed -n '1p')"
           echo "$got"
           case "$got" in
             *"$TALLOW_ENGINE_VERSION"*) echo "engine $TALLOW_ENGINE_VERSION confirmed" ;;
