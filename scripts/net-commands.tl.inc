@@ -1035,6 +1035,12 @@ fn send_tree(opts: Options) -> Result<i64> {
     if use_v2(opts) {
         return send_v2(opts)
     }
+    if opts.pin != "" {
+        bail "TCP v1 cannot verify --pin; refusing plaintext transfer"
+    }
+    if env.get_or("TALLOW_QUIC_REQUIRE_HYBRID", "0") != "0" {
+        bail "TCP v1 cannot satisfy TALLOW_QUIC_REQUIRE_HYBRID; refusing plaintext transfer"
+    }
     if !opts.tcp {
         print("note  protocol v2 unavailable on this engine; using TCP v1 (no encryption, trusted LAN only)")
     }
@@ -1044,6 +1050,12 @@ fn send_tree(opts: Options) -> Result<i64> {
 fn receive_tree(opts: Options) -> Result<i64> {
     if use_v2(opts) {
         return receive_v2(opts)
+    }
+    if opts.pin != "" {
+        bail "TCP v1 cannot verify --pin; refusing plaintext transfer"
+    }
+    if env.get_or("TALLOW_QUIC_REQUIRE_HYBRID", "0") != "0" {
+        bail "TCP v1 cannot satisfy TALLOW_QUIC_REQUIRE_HYBRID; refusing plaintext transfer"
     }
     if !opts.tcp {
         print("note  protocol v2 unavailable on this engine; using TCP v1 (no encryption, trusted LAN only)")

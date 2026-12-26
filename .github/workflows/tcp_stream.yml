@@ -1,0 +1,37 @@
+name: TCP streaming
+on:
+  pull_request:
+    paths:
+      - 'scripts/tallowx-net.rs'
+      - 'scripts/net-commands.tl.inc'
+      - 'tallowx-net.tl'
+      - 'tests/tcp_stream.py'
+      - '.github/workflows/tcp_stream.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/tallowx-net.rs'
+      - 'scripts/net-commands.tl.inc'
+      - 'tallowx-net.tl'
+      - 'tests/tcp_stream.py'
+      - '.github/workflows/tcp_stream.yml'
+permissions:
+  contents: read
+jobs:
+  tcp-stream:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check embedded network commands match their source
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          commands = Path("scripts/net-commands.tl.inc").read_text().strip()
+          app = Path("tallowx-net.tl").read_text()
+          if not commands or app.count(commands) != 1:
+              raise SystemExit("Regenerate tallowx-net.tl from the network command source")
+          PY
+      - run: python3 tests/tcp_stream.py
