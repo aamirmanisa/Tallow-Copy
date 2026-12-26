@@ -26,7 +26,7 @@ permissions:
 env:
   TALLOW_ENGINE_REPO: aamirmanisa/tallowsphere
   # Source and published binary jobs share one engine version.
-  TALLOW_ENGINE_SHA: cfa7bf5e1acf9d48186feae2f698ec07d71ccf6d
+  TALLOW_ENGINE_SHA: d00faf323f32616e7f6484cfe4a1d8b0aa22b8de
   TALLOW_ENGINE_VERSION: "1.8.0"
 
 jobs:
