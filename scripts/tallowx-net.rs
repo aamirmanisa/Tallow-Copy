@@ -27,6 +27,7 @@ use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+const MAX_MANIFEST: u64 = 64 * 1024 * 1024;
 const CHUNK: usize = 1024 * 1024;
 
 fn recv_exact(conn: &mut TcpStream, n: usize) -> io::Result<Vec<u8>> {
@@ -41,7 +42,18 @@ fn recv_len(conn: &mut TcpStream) -> io::Result<u64> {
 }
 
 fn serve(port: u16, manifest_path: &str, out_pack: &str) -> io::Result<()> {
-    let manifest = std::fs::read(manifest_path)?;
+    // Reject oversized local inventories before opening a listener.
+    // Limit the read too, in case the file grows after metadata inspection.
+    let input = File::open(manifest_path)?;
+    let too_large = || io::Error::new(io::ErrorKind::InvalidData, "local manifest exceeds 64 MiB");
+    if input.metadata()?.len() > MAX_MANIFEST {
+        return Err(too_large());
+    }
+    let mut manifest = Vec::new();
+    input.take(MAX_MANIFEST + 1).read_to_end(&mut manifest)?;
+    if manifest.len() as u64 > MAX_MANIFEST {
+        return Err(too_large());
+    }
     let listener = TcpListener::bind(("0.0.0.0", port))?;
     println!("listening on port {port}");
     io::stdout().flush()?;
@@ -76,7 +88,6 @@ fn connect(host: &str, port: u16, manifest_out: &str, pack_path: &str) -> io::Re
     let mut conn = TcpStream::connect((host, port))?;
     conn.set_read_timeout(Some(Duration::from_secs(30)))?;
     // Bound the peer-controlled length before narrowing it on 32-bit hosts.
-    const MAX_MANIFEST: u64 = 64 * 1024 * 1024;
     let mlen = recv_len(&mut conn)?;
     if mlen > MAX_MANIFEST {
         return Err(io::Error::new(
