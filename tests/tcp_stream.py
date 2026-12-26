@@ -42,6 +42,36 @@ def reject_oversized_manifest(helper, root, length):
                     child.kill()
 
 
+def receive_pack(helper, root, complete):
+    manifest = root / "local.inventory"
+    manifest.write_bytes(b"peer")
+    out = root / "received.pack"
+    out.write_bytes(b"previous")
+    data = b"x" * (MIB + 3)
+    with subprocess.Popen([helper, "serve", "0", manifest, out],
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+        try:
+            port = int(child.stdout.readline().split()[-1])
+            with socket.create_connection(("127.0.0.1", port), timeout=10) as conn:
+                with conn.makefile("rb") as incoming:
+                    if incoming.read(12) != (4).to_bytes(8, "big") + b"peer":
+                        raise RuntimeError("incorrect local inventory")
+                    conn.sendall((len(data) + int(not complete)).to_bytes(8, "big") + data)
+                    conn.shutdown(socket.SHUT_WR)
+            _, errors = child.communicate(timeout=10)
+            if complete:
+                if child.returncode or out.read_bytes() != data:
+                    raise RuntimeError("complete pack was not published")
+            elif (child.returncode != 1 or b"peer closed early" not in errors
+                  or out.read_bytes() != b"previous"):
+                raise RuntimeError("short transfer damaged prior pack")
+            if list(root.glob("received.pack.*.part")):
+                raise RuntimeError("staging file leaked")
+        finally:
+            if child.poll() is None:
+                child.kill()
+
+
 def exercise(helper, root):
     # A sparse file costs very little local storage. Mark both ends so that
     # a skipped tail or an accidental all-zero transfer cannot pass.
@@ -101,5 +131,7 @@ if __name__ == "__main__":
         if (result.returncode != 1 or b"local manifest exceeds 64 MiB" not in result.stderr
                 or b"listening" in result.stdout or out.exists()):
             raise RuntimeError("server did not reject oversized inventory before listening")
+        receive_pack(helper, root, False)
+        receive_pack(helper, root, True)
         exercise(helper, root)
         print(f"Verified {SIZE} pack bytes under a {CAP} byte address-space cap")
