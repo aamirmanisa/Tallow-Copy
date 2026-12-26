@@ -17,7 +17,7 @@ mkdir -p "$STAGE"
 # ── prepare() ───────────────────────────────────────────────────────────
 command -v tallow >/dev/null || { echo "FAIL prepare: tallow not on PATH"; exit 1; }
 command -v clang  >/dev/null || { echo "FAIL prepare: clang not on PATH"; exit 1; }
-echo "ok   prepare: engine $(tallow --version | head -1), clang present"
+echo "ok   prepare: engine $(tallow --version | sed -n '1p'), clang present"
 
 # ── build() ─────────────────────────────────────────────────────────────
 # The compiled plane cannot lower Array.push as of engine 1.7.0, so `tallow
