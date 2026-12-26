@@ -25,10 +25,9 @@ permissions:
 
 env:
   TALLOW_ENGINE_REPO: aamirmanisa/tallowsphere
-  # Exercise the newer source engine while retaining published 1.7.3 compatibility.
+  # Source and published binary jobs share one engine version.
   TALLOW_ENGINE_SHA: cc535a4ba278365229c59c0db58e8bcb6e516f45
   TALLOW_ENGINE_VERSION: "1.8.0"
-  PUBLISHED_VERSION: "1.7.3"
 
 jobs:
   build-engine:
@@ -161,8 +160,8 @@ jobs:
         env:
           # `env` is not available inside strategy.matrix, so the archive name
           # is composed here from label + version + extension.
-          ASSET: tallow-${{ matrix.label }}-${{ env.PUBLISHED_VERSION }}.${{ matrix.ext }}
-          VERSION: ${{ env.PUBLISHED_VERSION }}
+          ASSET: tallow-${{ matrix.label }}-${{ env.TALLOW_ENGINE_VERSION }}.${{ matrix.ext }}
+          VERSION: ${{ env.TALLOW_ENGINE_VERSION }}
           REPO: ${{ env.TALLOW_ENGINE_REPO }}
         run: |
           set -euo pipefail
