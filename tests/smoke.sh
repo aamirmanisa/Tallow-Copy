@@ -354,12 +354,30 @@ printf 'same' > "$ROOT/netsrc/sub/a.txt"
 cp "$ROOT/netsrc/sub/a.txt" "$ROOT/netdst/sub/a.txt"
 TALLOW="$TALLOW" "$HERE/tallowx" receive "$ROOT/netdst" 16931 --tcp >"$ROOT/recv.log" 2>&1 &
 recv_pid=$!
-sleep 2
+# The first launcher invocation builds the TCP helper. A fixed delay lets
+# the sender race that build and leaves the receiver waiting indefinitely.
+for ((tick = 0; tick < 600; tick++)); do
+  grep -q 'listening on port 16931' "$ROOT/recv.log" && break
+  kill -0 "$recv_pid" 2>/dev/null || break
+  sleep 0.1
+done
+if ! grep -q 'listening on port 16931' "$ROOT/recv.log"; then
+  kill "$recv_pid" 2>/dev/null || true
+  cat "$ROOT/recv.log" >&2
+  fail "receiver did not start within 60 seconds"
+  exit 1
+fi
+# The CLI announces the port immediately before starting the helper.
+sleep 1
 TALLOW="$TALLOW" "$HERE/tallowx" send "$ROOT/netsrc" 127.0.0.1:16931 --tcp >"$ROOT/send.log" 2>&1; rc=$?
-wait $recv_pid; rc2=$?
+if [ "$rc" -ne 0 ]; then
+  kill "$recv_pid" 2>/dev/null || true
+fi
+wait "$recv_pid"; rc2=$?
 if [ $rc -eq 0 ] && [ $rc2 -eq 0 ] && cmp -s "$ROOT/netsrc/big.bin" "$ROOT/netdst/big.bin" && grep -q 'sending 1 of 2' "$ROOT/send.log"; then
   pass "send/receive transfers only what the receiver lacks, verified"
 else
+  cat "$ROOT/recv.log" "$ROOT/send.log" >&2
   fail "send/receive rc=$rc/$rc2"
 fi
 
