@@ -366,10 +366,10 @@ fn walk(root: String, rel: String, files: []String, dirs: []String, depth: i64, 
             // mis-lowers `var descend = info.is_dir` reassigned in a nested
             // block (directories land in the file list, and prune then
             // deletes them recursively). Found by tests/native.sh, 0.3.0.
-            var is_link = false
-            if info.is_dir && !follow_links {
-                let meta: FilterFileInfo = filter.file_info(full)
-                is_link = meta.is_symlink
+            let is_link = if info.is_dir && !follow_links {
+                filter.file_info(full).is_symlink
+            } else {
+                false
             }
             if info.is_dir && !is_link {
                 d = d.push(child)
