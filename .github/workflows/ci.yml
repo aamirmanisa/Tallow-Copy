@@ -87,7 +87,7 @@ jobs:
       - name: Engine version is the pinned one
         run: |
           set -euo pipefail
-          got="$(tallow --version | head -1)"
+          got="$(tallow --version | sed -n '1p')"
           echo "$got"
           case "$got" in
             *"$TALLOW_ENGINE_VERSION"*) echo "engine $TALLOW_ENGINE_VERSION confirmed" ;;
@@ -174,7 +174,10 @@ jobs:
           [ "$want" = "$got" ] || { echo "checksum mismatch: sidecar $want, downloaded $got"; exit 1; }
           echo "sha256 ok  $ASSET  $got"
           mkdir -p engine
-          case "$ASSET" in *.zip) unzip -q "$ASSET" -d engine ;; *) tar -xf "$ASSET" -C engine ;; esac
+          case "$ASSET" in
+            *.zip) pwsh -NoProfile -NonInteractive -Command 'Expand-Archive -LiteralPath $env:ASSET -DestinationPath engine -ErrorAction Stop' ;;
+            *) tar -xf "$ASSET" -C engine ;;
+          esac
           ls engine
       - name: Interpreter plane (smoke) against the published engine
         shell: bash

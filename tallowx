@@ -21,7 +21,7 @@ ENGINE="${TALLOW:-tallow}"
 # them when present and falls back to copy_metadata seeding when not.
 probe_chmod() {
     local stamp="$HERE/build/chmod-capable" want have
-    want="$("$ENGINE" --version 2>/dev/null | head -1)"
+    want="$("$ENGINE" --version 2>/dev/null | sed -n '1p')"
     if [ -f "$stamp" ]; then
         have="$(head -1 "$stamp")"
         if [ "$have" = "$want" ]; then
@@ -53,7 +53,7 @@ export TALLOWX_CHMOD="$(probe_chmod)"
 # v2 / delta). Older engines lack them; tallowx falls back silently.
 probe_cap() { # $1 = stamp name, $2 = probe program (argv[0] = scratch file)
     local stamp="$HERE/build/$1" want have
-    want="$("$ENGINE" --version 2>/dev/null | head -1)"
+    want="$("$ENGINE" --version 2>/dev/null | sed -n '1p')"
     if [ -f "$stamp" ]; then
         have="$(head -1 "$stamp")"
         if [ "$have" = "$want" ]; then
@@ -137,7 +137,7 @@ native_ready() {
     local stamp="$HERE/build/engine-version" want have
     if [ -f "$stamp" ]; then
         want="$(cat "$stamp")"
-        have="$("$ENGINE" --version 2>/dev/null | head -1)"
+        have="$("$ENGINE" --version 2>/dev/null | sed -n '1p')"
         if [ "$want" != "$have" ]; then
             STALE_REASON="built with '$want', engine is '${have:-unavailable}'"
             return 1

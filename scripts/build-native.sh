@@ -23,7 +23,7 @@ fi
 # A debug-built engine links an unoptimised libtallow.a, and every FFI call in
 # the resulting binary runs unoptimised — measured at ~10x slower hashing. Say
 # so rather than leaving a surprising binary in build/.
-engine_version="$("$ENGINE" --version | head -1)"
+engine_version="$("$ENGINE" --version | sed -n '1p')"
 case "$engine_version" in
     *debug*) echo "build-native: warning: engine looks like a debug build ($engine_version)" >&2 ;;
 esac
@@ -40,4 +40,4 @@ if [ ! -x "$BUILD/tallowx" ]; then
 fi
 
 printf '%s\n' "$engine_version" > "$BUILD/engine-version"
-echo "build-native: ok — $("$BUILD/tallowx" --version 2>/dev/null | head -1 || echo 'version probe skipped')"
+echo "build-native: ok — $("$BUILD/tallowx" --version 2>/dev/null | sed -n '1p' || echo 'version probe skipped')"
