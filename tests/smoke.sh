@@ -243,7 +243,7 @@ fi
 
 # 14 · manifest + check: clean tree passes, tampered chunk is named
 mkdir -p "$ROOT/msrc/sub"
-"$ROOT/fixture" random "$ROOT/msrc/big.bin" 3145745 || exit 1
+head -c 3145745 /dev/urandom > "$ROOT/msrc/big.bin" || exit 1
 printf 'spaces' > "$ROOT/msrc/sub/name with spaces.txt"
 run manifest "$ROOT/msrc" "$ROOT/tree.manifest"; rc=$?
 run check "$ROOT/msrc" "$ROOT/tree.manifest"; rc2=$?
@@ -328,7 +328,7 @@ fi
 # pinning math is unit-checked in section 22 instead; the v2 wire
 # needs a two-machine test (docs/PROTOCOL-V2.md).
 mkdir -p "$ROOT/netsrc/sub" "$ROOT/netdst/sub"
-"$ROOT/fixture" random "$ROOT/netsrc/big.bin" 2097155 || exit 1
+head -c 2097155 /dev/urandom > "$ROOT/netsrc/big.bin" || exit 1
 printf 'same' > "$ROOT/netsrc/sub/a.txt"
 cp "$ROOT/netsrc/sub/a.txt" "$ROOT/netdst/sub/a.txt"
 TALLOW="$TALLOW" "$HERE/tallowx" receive "$ROOT/netdst" 16931 --tcp >"$ROOT/recv.log" 2>&1 &
