@@ -34,11 +34,6 @@ fn main() -> std::io::Result<()> {
             fs::create_dir_all(&dir)?;
             fs::write(dir.join("deep.txt"), "deep")?;
         }
-        "random" => {
-            let n = a[3].parse().unwrap();
-            let mut src = fs::File::open("/dev/urandom")?.take(n);
-            assert_eq!(std::io::copy(&mut src, &mut fs::File::create(path)?)?, n);
-        }
         _ => panic!("unknown fixture"),
     }
     Ok(())
