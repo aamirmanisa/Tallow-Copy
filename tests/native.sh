@@ -22,6 +22,7 @@ pass() { printf 'ok    %s\n' "$1"; }
 fail() { printf 'FAIL  %s\n' "$1"; fails=$((fails+1)); }
 cleanup() { rm -rf "$ROOT"; }
 trap cleanup EXIT
+rustc --edition=2021 "$HERE/tests/fixture.rs" -o "$ROOT/fixture" || exit 1
 
 # ── build ────────────────────────────────────────────────────────────────
 # `tallow build` writes the binary beside the source and takes no -o, so build
@@ -116,18 +117,7 @@ if grep -q 'resumed:' "$ROOT/out.log"; then fail "resume ran without --resume"; 
 if cmp -s "$ROOT/rsrc/sub/big.bin" "$ROOT/rdst/sub/big.bin"; then pass "opt-out copy still produced the right bytes"; else fail "opt-out copy produced wrong bytes"; fi
 
 flip_byte() {
-  python3 - "$1" "$2" <<'PY' || exit 1
-import sys
-offset = int(sys.argv[2])
-with open(sys.argv[1], "r+b") as f:
-    pos = f.seek(offset, 2 if offset < 0 else 0)
-    changed = bytes([f.read(1)[0] ^ 1])
-    f.seek(pos)
-    f.write(changed)
-    f.seek(pos)
-    if f.read(1) != changed:
-        raise SystemExit("fixture mutation failed")
-PY
+  "$ROOT/fixture" flip "$1" "$2" || exit 1
 }
 
 # 4c · --checksum: a destination that matches on size and mtime but not bytes
