@@ -151,6 +151,19 @@ else
     echo "skip  resume: this engine has no fs.copy_range/Transfer.hash_prefix (needs tallowsphere 8883409+)"
 fi
 
+# A move must reject disabled verification before changing either path.
+printf 'source data\n' > "$ROOT/guard-src"
+printf 'old destination\n' > "$ROOT/guard-dst"
+run move "$ROOT/guard-src" "$ROOT/guard-dst" --no-verify
+rc=$?
+if [ "$rc" -eq 2 ] && grep -q 'move requires verification' "$ROOT/out.log" &&
+   cmp -s "$ROOT/guard-src" <(printf 'source data\n') &&
+   cmp -s "$ROOT/guard-dst" <(printf 'old destination\n'); then
+    pass "move refuses --no-verify before modifying either file"
+else
+    fail "move accepted --no-verify or modified a file"
+fi
+
 # 6 · move removes the source tree
 mkdir -p "$ROOT/mv-src/x"
 printf 'move me\n' > "$ROOT/mv-src/x/f.txt"
