@@ -19,22 +19,12 @@ fail() { printf 'FAIL  %s\n' "$1"; fails=$((fails+1)); }
 # A fixed replacement byte can equal the original random byte. Flip one
 # bit instead, and verify the write before testing the tool's response.
 flip_byte() {
-  python3 - "$1" "$2" <<'PY' || exit 1
-import sys
-offset = int(sys.argv[2])
-with open(sys.argv[1], "r+b") as f:
-    pos = f.seek(offset, 2 if offset < 0 else 0)
-    changed = bytes([f.read(1)[0] ^ 1])
-    f.seek(pos)
-    f.write(changed)
-    f.seek(pos)
-    if f.read(1) != changed:
-        raise SystemExit("fixture mutation failed")
-PY
+  "$ROOT/fixture" flip "$1" "$2" || exit 1
 }
 
 cleanup() { rm -rf "$ROOT"; }
 trap cleanup EXIT
+rustc --edition=2021 "$HERE/tests/fixture.rs" -o "$ROOT/fixture" || exit 1
 
 # smoke runs the interpreter plane; say so, as the launcher does,
 # so the small-file fast path is exercised here too.
@@ -93,13 +83,7 @@ else
 fi
 
 # 4 · corruption is caught
-python3 - "$DST/a/small.txt" <<'PY'
-import sys
-p = sys.argv[1]
-b = bytearray(open(p, 'rb').read())
-b[0] ^= 0xFF
-open(p, 'wb').write(b)
-PY
+flip_byte "$DST/a/small.txt" 0
 run verify "$SRC" "$DST"; rc=$?
 if [ $rc -eq 1 ] && grep -q 'mismatch' "$ROOT/out.log"; then pass "verify exits 1 and names the bad file"; else fail "verify missed a corrupted file (rc=$rc)"; fi
 
@@ -249,14 +233,7 @@ else
 fi
 
 # 13 · a tree deeper than the walk cap fails loudly instead of copying partially
-python3 - "$ROOT" <<'PY'
-import os, sys
-p = os.path.join(sys.argv[1], "deep", "src")
-for i in range(40):
-    p = os.path.join(p, "d%d" % i)
-os.makedirs(p)
-open(os.path.join(p, "deep.txt"), "w").write("deep")
-PY
+"$ROOT/fixture" deep "$ROOT" || exit 1
 run copy "$ROOT/deep/src" "$ROOT/deep/dst"; rc=$?
 if [ $rc -eq 1 ] && grep -q 'depth cap' "$ROOT/out.log"; then
   pass "depth-capped subtree fails the run instead of vanishing"
@@ -266,7 +243,7 @@ fi
 
 # 14 · manifest + check: clean tree passes, tampered chunk is named
 mkdir -p "$ROOT/msrc/sub"
-python3 -c "import os,sys; open(sys.argv[1],'wb').write(os.urandom(3*1024*1024+17))" "$ROOT/msrc/big.bin"
+head -c 3145745 /dev/urandom > "$ROOT/msrc/big.bin" || exit 1
 printf 'spaces' > "$ROOT/msrc/sub/name with spaces.txt"
 run manifest "$ROOT/msrc" "$ROOT/tree.manifest"; rc=$?
 run check "$ROOT/msrc" "$ROOT/tree.manifest"; rc2=$?
@@ -351,7 +328,7 @@ fi
 # pinning math is unit-checked in section 22 instead; the v2 wire
 # needs a two-machine test (docs/PROTOCOL-V2.md).
 mkdir -p "$ROOT/netsrc/sub" "$ROOT/netdst/sub"
-python3 -c "import os,sys; open(sys.argv[1],'wb').write(os.urandom(2*1024*1024+3))" "$ROOT/netsrc/big.bin"
+head -c 2097155 /dev/urandom > "$ROOT/netsrc/big.bin" || exit 1
 printf 'same' > "$ROOT/netsrc/sub/a.txt"
 cp "$ROOT/netsrc/sub/a.txt" "$ROOT/netdst/sub/a.txt"
 TALLOW="$TALLOW" "$HERE/tallowx" receive "$ROOT/netdst" 16931 --tcp >"$ROOT/recv.log" 2>&1 &
