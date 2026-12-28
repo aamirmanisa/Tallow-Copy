@@ -1188,6 +1188,16 @@ fn verify_tree(opts: Options) -> Result<i64> {
 // chunks per file. This is the artifact a network transfer negotiates
 // from: the receiver states which chunk hashes it already holds.
 
+/// The content root a manifest v1 or a pack records for a file: the tree hash
+/// of its chunks. An empty file has no chunks, and tree_hash aborts the
+/// program on an empty list, so its root is the BLAKE3 of zero bytes.
+fn content_root(path: String, chunks: []ChunkInfo) -> String {
+    if chunks.len() == 0 {
+        return Transfer.hash(path)
+    }
+    Transfer.tree_hash(chunks)
+}
+
 fn write_manifest(opts: Options) -> Result<i64> {
     let plan: Plan = enumerate(opts.src)?
     // v2 (CDC) when the engine carries fs.cdc_offsets + hash_range:
@@ -1216,7 +1226,7 @@ fn write_manifest(opts: Options) -> Result<i64> {
                 }
             } else {
                 let chunks: []ChunkInfo = Transfer.chunk(full, CHUNK_SIZE)
-                out = out + "file " + info.size.to_string() + " " + info.modified_at.to_string() + " " + Transfer.tree_hash(chunks) + " " + rel + "\n"
+                out = out + "file " + info.size.to_string() + " " + info.modified_at.to_string() + " " + content_root(full, chunks) + " " + rel + "\n"
                 for raw in chunks {
                     let c: ChunkInfo = raw
                     out = out + "chunk " + c.offset.to_string() + " " + c.size.to_string() + " " + c.hash + "\n"
@@ -1363,7 +1373,7 @@ fn check_manifest(opts: Options) -> Result<i64> {
             }
         } else {
             let chunks: []ChunkInfo = Transfer.chunk(full, CHUNK_SIZE)
-            if Transfer.tree_hash(chunks) == root {
+            if content_root(full, chunks) == root {
                 print("ok      " + rel)
             } else {
                 var changed: i64 = 0
@@ -1432,7 +1442,7 @@ fn pack_files(plan: Plan, rels: []String, out_path: String) -> Result<i64> {
         if fs.exists(full) {
             let info = fs.stat(full)?
             let chunks: []ChunkInfo = Transfer.chunk(full, CHUNK_SIZE)
-            header = header + "file " + info.size.to_string() + " " + info.modified_at.to_string() + " " + Transfer.tree_hash(chunks) + " " + offset.to_string() + " " + rel + "\n"
+            header = header + "file " + info.size.to_string() + " " + info.modified_at.to_string() + " " + content_root(full, chunks) + " " + offset.to_string() + " " + rel + "\n"
             for raw in chunks {
                 let c: ChunkInfo = raw
                 header = header + "chunk " + c.offset.to_string() + " " + c.size.to_string() + " " + c.hash + "\n"
@@ -1550,12 +1560,7 @@ fn unpack_tree(opts: Options) -> Result<i64> {
                     fs.write_file(part, "")?
                 }
                 let chunks: []ChunkInfo = Transfer.chunk(part, CHUNK_SIZE)
-                var intact = false
-                if chunks.len() > 0 {
-                    // tree_hash aborts the program on an empty list.
-                    intact = Transfer.tree_hash(chunks) == root
-                }
-                if !intact {
+                if content_root(part, chunks) != root {
                     fs.delete(part)
                     print("mismatch " + rel)
                     bad = bad + 1
