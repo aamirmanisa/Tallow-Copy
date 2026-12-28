@@ -563,7 +563,111 @@ else
   fail "a copy that failed verification changed the destination"; tail -3 "$ROOT/out.log"
 fi
 
-# 19e · without protocol v2, an unencrypted transfer needs an explicit --tcp.
+# 19e · two names for one folder, or one folder inside the other, are refused
+# before anything is written, however the paths are spelled.
+mkdir -p "$ROOT/ov/s/sub"
+printf 'one' > "$ROOT/ov/s/a"
+printf 'two' > "$ROOT/ov/s/sub/a"
+# Git Bash on Windows makes copies instead of links, so those cases need a probe.
+LINKS_OK=0
+ln -s s "$ROOT/ov/same" 2>/dev/null
+pairs=("s ./s" "s ./s/sub" "s ./s/new" "s/sub ./s")
+if [ -L "$ROOT/ov/same" ]; then
+  LINKS_OK=1
+  ln -s s/sub "$ROOT/ov/inner"
+  ln -s . "$ROOT/ov/outer"
+  pairs+=("s same" "same s" "s same/../s" "s inner" "s inner/new" "s outer" "s/sub inner/..")
+else
+  rm -rf "$ROOT/ov/same"
+  echo "skip  moves between linked folders: no symlinks on this platform"
+fi
+# find does not follow the links, one of which is a loop.
+ov_state() { ( cd "$ROOT/ov" && find . | LC_ALL=C sort && cat s/a s/sub/a ) 2>&1; }
+cp -RP "$ROOT/ov" "$ROOT/ov-want"
+ov_want=$(ov_state)
+for pair in "${pairs[@]}"; do
+  # shellcheck disable=SC2086
+  set -- $pair
+  for cmd in move "copy --delete"; do
+    ( cd "$ROOT/ov" || exit 9; run $cmd "$1" "$2" ); rc=$?
+    if [ "$rc" -eq 1 ] && [ "$(ov_state)" = "$ov_want" ]; then
+      pass "$cmd refuses $1 -> $2 and changes nothing"
+    else
+      fail "$cmd $1 -> $2 rc=$rc"; ov_state
+      rm -rf "$ROOT/ov"; cp -RP "$ROOT/ov-want" "$ROOT/ov"
+    fi
+  done
+done
+# The same for single files.
+printf 'solo' > "$ROOT/ov/f"
+names=(./f)
+if [ "$LINKS_OK" = 1 ]; then
+  ln -s f "$ROOT/ov/flink"
+  names+=(flink)
+fi
+for to in "${names[@]}"; do
+  ( cd "$ROOT/ov" || exit 9; run move f "$to" ); rc=$?
+  if [ "$rc" -eq 1 ] && [ "$(cat "$ROOT/ov/f")" = solo ]; then
+    pass "move of a file onto itself as $to keeps it"
+  else
+    fail "move f $to rc=$rc"; printf 'solo' > "$ROOT/ov/f"
+  fi
+done
+# A move onto identical files still empties the source, and only the source.
+mkdir -p "$ROOT/mi/src/sub/empty"
+printf 'data' > "$ROOT/mi/src/sub/f"
+cp -Rp "$ROOT/mi/src" "$ROOT/mi/dst"
+run move "$ROOT/mi/src" "$ROOT/mi/dst"; rc=$?
+if [ "$rc" -eq 0 ] && [ ! -e "$ROOT/mi/src" ] && [ "$(cat "$ROOT/mi/dst/sub/f")" = data ]; then
+  pass "move onto identical files removes the source folder"
+else
+  fail "move onto identical files rc=$rc"
+fi
+if [ "$LINKS_OK" = 1 ]; then
+# Links to folders are followed, then removed with the source; what a link
+# points at outside the source keeps its folder.
+mkdir -p "$ROOT/lk/src/real" "$ROOT/lk/ext"
+printf 'in' > "$ROOT/lk/src/real/x"
+printf 'out' > "$ROOT/lk/ext/y"
+ln -s real "$ROOT/lk/src/alias"
+ln -s ../ext "$ROOT/lk/src/away"
+run move "$ROOT/lk/src" "$ROOT/lk/dst"; rc=$?
+if [ "$rc" -eq 0 ] && [ ! -e "$ROOT/lk/src" ] && [ -d "$ROOT/lk/ext" ] && [ "$(cat "$ROOT/lk/dst/away/y")" = out ] && [ "$(cat "$ROOT/lk/dst/real/x" "$ROOT/lk/dst/alias/x" 2>/dev/null | cut -c1-2)" = in ]; then
+  pass "move of a folder with linked folders removes the source"
+else
+  fail "move with linked folders rc=$rc"; tail -5 "$ROOT/out.log"
+fi
+# What was not copied is not deleted: a dangling link keeps its folder.
+mkdir -p "$ROOT/dl/src"
+printf 'data' > "$ROOT/dl/src/f"
+ln -s nowhere "$ROOT/dl/src/broken"
+run move "$ROOT/dl/src" "$ROOT/dl/dst"; rc=$?
+if [ "$rc" -eq 1 ] && [ -L "$ROOT/dl/src/broken" ] && [ "$(cat "$ROOT/dl/dst/f")" = data ] && grep -q 'source folder kept' "$ROOT/out.log"; then
+  pass "move keeps a source folder that still holds something"
+else
+  fail "move with a dangling link rc=$rc"
+fi
+fi
+
+# 19f · names outside ASCII, where characters and bytes differ
+mkdir -p "$ROOT/uni/dü" "$ROOT/uni/src/ordnér"
+printf 'one' > "$ROOT/uni/f"
+printf 'two' > "$ROOT/uni/src/ordnér/naïve 文件.txt"
+( cd "$ROOT/uni" || exit 9; run copy f dü/ ); rc=$?
+if [ "$rc" -eq 0 ] && [ "$(cat "$ROOT/uni/dü/f")" = one ]; then
+  pass "copy into a non-ASCII folder with a trailing slash lands inside it"
+else
+  fail "copy into dü/ rc=$rc: $(grep '^copy  ' "$ROOT/out.log")"
+fi
+run pack "$ROOT/uni/src" "$ROOT/uni.pack"; rc=$?
+run unpack "$ROOT/uni.pack" "$ROOT/uni-out"; rc2=$?
+if [ "$rc" -eq 0 ] && [ "$rc2" -eq 0 ] && diff -r "$ROOT/uni/src" "$ROOT/uni-out" >/dev/null 2>&1; then
+  pass "pack/unpack keeps non-ASCII names"
+else
+  fail "pack/unpack of non-ASCII names rc=$rc/$rc2"
+fi
+
+# 19g · without protocol v2, an unencrypted transfer needs an explicit --tcp.
 # The capabilities are forced off so this holds on every engine.
 for side in "send $ROOT/esc-src 127.0.0.1:9" "receive $ROOT/clear-dst 16932"; do
   # shellcheck disable=SC2086

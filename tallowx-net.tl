@@ -275,11 +275,24 @@ fn dirname(path: String) -> String {
 /// Strip trailing slashes (keeping a lone "/") so prefix comparisons between
 /// source and destination are not defeated by `src/` vs `src`.
 fn trim_dir(path: String) -> String {
-    var p = path
-    while p.len() > 1 && p.ends_with("/") {
-        p = p.slice(0, p.len() - 1)
+    // Built from the parts, not cut by length: on the interpreter plane len()
+    // counts characters and slice() counts bytes, so a name like "dü/" lost
+    // more than its slash.
+    let parts = path.split("/")
+    var keep = parts.len()
+    while keep > 0 && parts[keep - 1] == "" {
+        keep = keep - 1
     }
-    p
+    if keep == 0 {
+        return if path == "" { "" } else { "/" }
+    }
+    var out = parts[0]
+    var i = 1
+    while i < keep {
+        out = out + "/" + parts[i]
+        i = i + 1
+    }
+    out
 }
 
 /// mkdir -p; an existing directory is not an error.
@@ -944,6 +957,119 @@ fn copy_one(src: String, dst: String, opts: Options, src_size: i64, src_mtime: i
     Ok(CopyOutcome { meta_restored: kept_meta, resumed_from: resumed, reused_chunks: 0 })
 }
 
+/// Remove a moved file's source, but only once `to` is known to be another
+/// file. The source is set aside under a temp name first: if `to` vanishes with
+/// it, both names were the same file, so it is put back. False means the source
+/// is still there.
+fn remove_source(from: String, to: String, json: bool) -> Result<bool> {
+    let aside = free_part(from)
+    fs.rename(from, aside)?
+    if !fs.exists(to) {
+        fs.rename(aside, from)?
+        if !json {
+            print("FAIL  source and destination are the same file: " + from)
+        }
+        return Ok(false)
+    }
+    // NOTE: on the native plane `fs.delete` fails loudly (exit 1) instead of
+    // returning Err, so verify by observation.
+    fs.delete(aside)
+    if fs.exists(aside) {
+        if !json {
+            print("FAIL  cannot remove source " + aside)
+        }
+        return Ok(false)
+    }
+    Ok(true)
+}
+
+/// Why these folders cannot be used together, or "" when they can. Refused
+/// when `dst` is the source folder, inside it, or around it under another
+/// spelling: a symlink, "./", "..", or a name differing only in case.
+/// Comparing the strings cannot tell, so a marker file is put in `dst` and
+/// looked for from the source's side. A `dst` that does not exist yet is judged
+/// by its nearest existing parent, before anything is created.
+fn overlap_reason(src: String, dirs: []String, dst: String) -> Result<String> {
+    let existed = fs.is_dir(dst)
+    var place = trim_dir(dst)
+    while !fs.is_dir(place) && place != "." && place != "/" {
+        place = dirname(place)
+    }
+    let marker = free_part(place + "/overlap")
+    fs.write_file(marker, "")?
+    let name = basename(marker)
+    var inside = fs.exists(src + "/" + name)
+    for d in dirs {
+        if fs.exists(src + "/" + d + "/" + name) {
+            inside = true
+        }
+    }
+    var around = false
+    var up = src
+    var i = 0
+    while i < 64 {
+        up = up + "/.."
+        if fs.exists(up + "/" + name) {
+            around = true
+        }
+        i = i + 1
+    }
+    fs.delete(marker)
+    var reason = ""
+    // A folder that does not exist cannot hold the source.
+    if around && existed {
+        reason = "source is inside the destination: " + src
+    }
+    if inside {
+        reason = "destination is inside the source: " + dst
+    }
+    Ok(reason)
+}
+
+/// Remove the folders a move emptied, deepest first. Anything still holding
+/// something is left alone, so nothing that was not copied can be deleted.
+fn remove_emptied_dirs(src: String, dirs: []String) -> Result<bool> {
+    // The walk follows links to folders, so a link listed here can point at a
+    // folder removed below. It then dangles and goes too.
+    var links: []String = []
+    for d in dirs {
+        let is_link = filter.file_info(src + "/" + d).is_symlink
+        if is_link {
+            links = links.push(src + "/" + d)
+        }
+    }
+    var pass = 0
+    var progress = true
+    while progress && pass < 64 {
+        progress = false
+        var i = dirs.len()
+        while i > 0 {
+            i = i - 1
+            let full = src + "/" + dirs[i]
+            if fs.is_dir(full) {
+                let left = fs.list_dir(full)?
+                if left.len() == 0 {
+                    fs.delete(full)
+                    progress = true
+                }
+            }
+        }
+        if progress {
+            for link in links {
+                if !fs.exists(link) {
+                    fs.delete(link)
+                }
+            }
+        }
+        pass = pass + 1
+    }
+    let left = fs.list_dir(src)?
+    if left.len() == 0 {
+        fs.delete(src)
+    }
+    Ok(!fs.exists(src))
+}
+
 /// Is the destination already this file?
 ///
 /// Size and mtime are a cheap guess, not proof: a destination corrupted in
@@ -1049,6 +1175,9 @@ fn process_file(from: String, to: String, opts: Options, dry: bool, single: bool
             s.link_inodes = s.link_inodes.push(info_inode)
             s.link_dsts = s.link_dsts.push(to)
         }
+        if opts.command == "move" && !remove_source(from, to, opts.json)? {
+            s.failed = s.failed + 1
+        }
         return Ok(s)
     }
     if dry {
@@ -1097,14 +1226,8 @@ fn process_file(from: String, to: String, opts: Options, dry: bool, single: bool
             if !opts.json {
                 print("link  " + from + " -> " + to)
             }
-            if opts.command == "move" {
-                fs.delete(from)
-                if fs.exists(from) {
-                    s.failed = s.failed + 1
-                    if !opts.json {
-                        print("FAIL  cannot remove source " + from)
-                    }
-                }
+            if opts.command == "move" && !remove_source(from, to, opts.json)? {
+                s.failed = s.failed + 1
             }
             return Ok(s)
         }
@@ -1132,18 +1255,8 @@ fn process_file(from: String, to: String, opts: Options, dry: bool, single: bool
             if !opts.json {
                 print("copy  " + from + " -> " + to)
             }
-            if opts.command == "move" {
-                // NOTE: on the native plane `fs.delete` fails loudly (exit 1)
-                // instead of returning Err, so a Result binding cannot be used
-                // here. Verify by observation: if the file is still there,
-                // the removal failed.
-                fs.delete(from)
-                if fs.exists(from) {
-                    s.failed = s.failed + 1
-                    if !opts.json {
-                        print("FAIL  cannot remove source " + from)
-                    }
-                }
+            if opts.command == "move" && !remove_source(from, to, opts.json)? {
+                s.failed = s.failed + 1
             }
         }
         Err(e) -> {
@@ -1206,6 +1319,10 @@ fn run(opts: Options) -> Result<Stats> {
 
     if !dry && !plan.single {
         // Even an empty source tree creates the destination.
+        let overlap = overlap_reason(opts.src, plan.dirs, dst)?
+        if overlap != "" {
+            bail overlap
+        }
         mkdir_p(dst)?
         for d in plan.dirs {
             mkdir_p(dst + "/" + d)?
@@ -1218,11 +1335,15 @@ fn run(opts: Options) -> Result<Stats> {
         stats = next
     }
 
-    // A move that copied everything must also remove the source TREE: the
-    // per-file deletions leave the directory skeleton behind. Guarded by
-    // `failed == 0` — never delete a source whose copy had a failure.
+    // Moving the files leaves the source's folders behind. Only empty ones go:
+    // a dangling link, or a file that appeared during the move, was not copied.
     if opts.command == "move" && !dry && stats.failed == 0 && !plan.single {
-        fs.delete(opts.src)
+        if !remove_emptied_dirs(opts.src, plan.dirs)? {
+            stats.failed = stats.failed + 1
+            if !opts.json {
+                print("FAIL  source folder kept, it still holds something that was not moved: " + opts.src)
+            }
+        }
     }
     // Mirror: remove what the source does not have. A failed copy means the
     // run is not trustworthy, so no prune happens at all.
@@ -1554,7 +1675,11 @@ fn pack_files(plan: Plan, rels: []String, out_path: String) -> Result<i64> {
     }
     // Header length is in the fixed-width first line, so it is known
     // before the header is written and data offsets stay relative.
-    let first = pack_header_line(header.len())
+    // It counts bytes, and len() counts characters on the interpreter plane,
+    // so the length is taken from the written file.
+    fs.write_file(out_path, header)?
+    let written = fs.stat(out_path)?
+    let first = pack_header_line(written.size)
     fs.write_file(out_path, first + header)?
     for rel in rels {
         let full = plan.root + "/" + rel
