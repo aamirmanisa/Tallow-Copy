@@ -7,13 +7,13 @@
 // BLAKE3 verification, resume state in DST/.tallowx-resume, and an
 // adaptive stream/connection controller (scripts/protocol-v2.tl.inc).
 //
-// Protocol v1 otherwise (or with --tcp): the receiver states what it
-// already has (its manifest), the sender packs only the files whose
-// chunk root differs, and scripts/tallowx-net.rs (Rust, std only)
-// carries the pack over TCP. No encryption: trusted LAN only. v2 never
-// silently downgrades to v1 -- a failed v2 handshake is an error naming
-// --tcp as the explicit escape, because silent downgrade would defeat
-// pinning.
+// Protocol v1 only with --tcp: the receiver states what it already has
+// (its manifest), the sender packs only the files whose chunk root
+// differs, and scripts/tallowx-net.rs (Rust, std only) carries the pack
+// over TCP. No encryption: trusted LAN only. Nothing downgrades to v1 on
+// its own: an engine without v2 refuses, and a failed v2 handshake is an
+// error. Both name --tcp as the explicit escape, because a silent
+// downgrade would defeat pinning.
 
 fn net_helper() -> Result<String> {
     let home = env.get_or("TALLOWX_HOME", "")
@@ -114,7 +114,7 @@ fn ctrl_read_line(stream_id: i64, buffered_hex: String) -> LineRead {
 @legal(basis: .research, purpose: "user-directed verified file transfer between the operator's own devices")
 fn discover_peers(opts: Options) -> Result<i64> {
     if !opts.quic_ok {
-        bail "discover needs a QuicSession/Mdns-capable engine (this engine has none; send/receive fall back to TCP v1)"
+        bail "discover needs a QuicSession/Mdns-capable engine (this engine has none; send/receive need --tcp, which is unencrypted)"
     }
     let peers = Mdns.browse(3000)
     var n: i64 = 0
@@ -878,7 +878,7 @@ fn receive_v2(opts: Options) -> Result<i64> {
     var fi = 0
     while fi < manifest.rels.len() {
         let rel = manifest.rels[fi]
-        if rel.starts_with("/") || rel == ".." || rel.starts_with("../") || rel.ends_with("/..") || str_find(rel, "/../") >= 0 {
+        if !rel_is_contained(rel) {
             bail "refused path escapes destination: " + rel
         }
         let to = opts.src + "/" + rel
@@ -1042,7 +1042,7 @@ fn send_tree(opts: Options) -> Result<i64> {
         bail "TCP v1 cannot satisfy TALLOW_QUIC_REQUIRE_HYBRID; refusing plaintext transfer"
     }
     if !opts.tcp {
-        print("note  protocol v2 unavailable on this engine; using TCP v1 (no encryption, trusted LAN only)")
+        bail "protocol v2 (encrypted QUIC) is unavailable on this engine; refusing an unencrypted transfer. Pass --tcp on both sides to accept TCP v1 on a trusted LAN"
     }
     send_tree_v1(opts)
 }
@@ -1058,7 +1058,7 @@ fn receive_tree(opts: Options) -> Result<i64> {
         bail "TCP v1 cannot satisfy TALLOW_QUIC_REQUIRE_HYBRID; refusing plaintext transfer"
     }
     if !opts.tcp {
-        print("note  protocol v2 unavailable on this engine; using TCP v1 (no encryption, trusted LAN only)")
+        bail "protocol v2 (encrypted QUIC) is unavailable on this engine; refusing an unencrypted transfer. Pass --tcp on both sides to accept TCP v1 on a trusted LAN"
     }
     receive_tree_v1(opts)
 }

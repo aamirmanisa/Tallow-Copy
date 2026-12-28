@@ -374,10 +374,10 @@ fn walk(root: String, rel: String, files: []String, dirs: []String, depth: i64, 
             // mis-lowers `var descend = info.is_dir` reassigned in a nested
             // block (directories land in the file list, and prune then
             // deletes them recursively). Found by tests/native.sh, 0.3.0.
-            var is_link = false
-            if info.is_dir && !follow_links {
-                let meta: FilterFileInfo = filter.file_info(full)
-                is_link = meta.is_symlink
+            let is_link = if info.is_dir && !follow_links {
+                filter.file_info(full).is_symlink
+            } else {
+                false
             }
             if info.is_dir && !is_link {
                 d = d.push(child)
@@ -524,7 +524,10 @@ fn apply_prune(dst: String, plan: PrunePlan, dry: bool) -> Result<i64> {
         if dry {
             print("prune   " + full)
         } else {
-            fs.delete(full)?
+            fs.delete(full)
+            if fs.exists(full) {
+                bail "prune failed: " + full
+            }
             n = n + 1
         }
     }
@@ -540,7 +543,10 @@ fn apply_prune(dst: String, plan: PrunePlan, dry: bool) -> Result<i64> {
                     if dry {
                         print("prune   " + full)
                     } else {
-                        fs.delete(full)?
+                        fs.delete(full)
+                        if fs.exists(full) {
+                            bail "prune failed: " + full
+                        }
                         n = n + 1
                     }
                     progress = true
@@ -1456,6 +1462,37 @@ fn pack_files(plan: Plan, rels: []String, out_path: String) -> Result<i64> {
     Ok(n)
 }
 
+/// True when a path named by a pack or a peer stays inside the destination:
+/// relative, not empty, and with no ".." component anywhere in it. Both
+/// separators count, because Windows resolves a backslash as one.
+fn rel_is_contained(rel: String) -> bool {
+    var ok = rel != "" && !rel.starts_with("/")
+    for by_slash in rel.split("/") {
+        for part in by_slash.split("\\") {
+            if part == ".." {
+                ok = false
+            }
+        }
+    }
+    ok
+}
+
+/// The path of a pack "file" line: everything after the fifth space, since
+/// a path may itself contain spaces.
+fn pack_line_rel(line: String) -> String {
+    let parts = line.split(" ")
+    var rel = ""
+    var i = 5
+    while i < parts.len() {
+        if i > 5 {
+            rel = rel + " "
+        }
+        rel = rel + parts[i]
+        i = i + 1
+    }
+    rel
+}
+
 fn unpack_tree(opts: Options) -> Result<i64> {
     let tmp = opts.dst + ".tallowx-header"
     if fs.exists(tmp) {
@@ -1472,6 +1509,16 @@ fn unpack_tree(opts: Options) -> Result<i64> {
     let header = fs.read_file(tmp)
     fs.delete(tmp)
     let data_start = 32 + header_len
+    // Check every path before writing anything: a pack that names one path
+    // outside the destination is refused whole.
+    for line in header.split("\n") {
+        if line.starts_with("file ") {
+            let named = pack_line_rel(line)
+            if !rel_is_contained(named) {
+                bail "refused path escapes destination: " + named
+            }
+        }
+    }
     mkdir_p(opts.dst)?
     var n: i64 = 0
     var bad: i64 = 0
@@ -1482,37 +1529,24 @@ fn unpack_tree(opts: Options) -> Result<i64> {
             let mtime = parts[2].to_int()
             let root = parts[3]
             let offset = parts[4].to_int()
-            var rel = ""
-            var i = 5
-            while i < parts.len() {
-                if rel != "" {
-                    rel = rel + " "
-                }
-                rel = rel + parts[i]
-                i = i + 1
+            let rel = pack_line_rel(line)
+            let to = opts.dst + "/" + rel
+            mkdir_p(dirname(to))?
+            if fs.exists(to) {
+                fs.delete(to)
             }
-            if rel.starts_with("/") || rel == ".." || rel.starts_with("../") || rel.ends_with("/..") {
-                print("refused path escapes destination: " + rel)
+            if size > 0 {
+                fs.copy_range(opts.src, to, data_start + offset, size)
+            } else {
+                fs.write_file(to, "")?
+            }
+            fs.set_mtime(to, mtime)?
+            let chunks: []ChunkInfo = Transfer.chunk(to, CHUNK_SIZE)
+            if Transfer.tree_hash(chunks) != root {
+                print("mismatch " + rel)
                 bad = bad + 1
             } else {
-                let to = opts.dst + "/" + rel
-                mkdir_p(dirname(to))?
-                if fs.exists(to) {
-                    fs.delete(to)
-                }
-                if size > 0 {
-                    fs.copy_range(opts.src, to, data_start + offset, size)
-                } else {
-                    fs.write_file(to, "")?
-                }
-                fs.set_mtime(to, mtime)?
-                let chunks: []ChunkInfo = Transfer.chunk(to, CHUNK_SIZE)
-                if Transfer.tree_hash(chunks) != root {
-                    print("mismatch " + rel)
-                    bad = bad + 1
-                } else {
-                    n = n + 1
-                }
+                n = n + 1
             }
         }
     }
@@ -1586,7 +1620,7 @@ fn usage() {
     print("  --pin FP     peer device fingerprint for protocol v2 (QUIC); recorded TOFU in ~/.tallowx/peers")
     print("  --yes        receive: accept an unknown sender fingerprint (recorded TOFU)")
     print("  --wan/--relay  protocol v2 connection cap profile (default LAN; also RTT-inferred)")
-    print("  --tcp        force protocol v1 (TCP wire helper, no encryption, trusted LAN only)")
+    print("  --tcp        allow protocol v1 on both sides (TCP, no encryption, trusted LAN only)")
 }
 
 // ── main ────────────────────────────────────────────────────────────────
@@ -2140,13 +2174,13 @@ fn ctrl_step(ctrl: Ctrl, now_ms: i64, rtt_us: i64, goodput: i64, loss_x100: i64,
 // BLAKE3 verification, resume state in DST/.tallowx-resume, and an
 // adaptive stream/connection controller (scripts/protocol-v2.tl.inc).
 //
-// Protocol v1 otherwise (or with --tcp): the receiver states what it
-// already has (its manifest), the sender packs only the files whose
-// chunk root differs, and scripts/tallowx-net.rs (Rust, std only)
-// carries the pack over TCP. No encryption: trusted LAN only. v2 never
-// silently downgrades to v1 -- a failed v2 handshake is an error naming
-// --tcp as the explicit escape, because silent downgrade would defeat
-// pinning.
+// Protocol v1 only with --tcp: the receiver states what it already has
+// (its manifest), the sender packs only the files whose chunk root
+// differs, and scripts/tallowx-net.rs (Rust, std only) carries the pack
+// over TCP. No encryption: trusted LAN only. Nothing downgrades to v1 on
+// its own: an engine without v2 refuses, and a failed v2 handshake is an
+// error. Both name --tcp as the explicit escape, because a silent
+// downgrade would defeat pinning.
 
 fn net_helper() -> Result<String> {
     let home = env.get_or("TALLOWX_HOME", "")
@@ -2247,7 +2281,7 @@ fn ctrl_read_line(stream_id: i64, buffered_hex: String) -> LineRead {
 @legal(basis: .research, purpose: "user-directed verified file transfer between the operator's own devices")
 fn discover_peers(opts: Options) -> Result<i64> {
     if !opts.quic_ok {
-        bail "discover needs a QuicSession/Mdns-capable engine (this engine has none; send/receive fall back to TCP v1)"
+        bail "discover needs a QuicSession/Mdns-capable engine (this engine has none; send/receive need --tcp, which is unencrypted)"
     }
     let peers = Mdns.browse(3000)
     var n: i64 = 0
@@ -3011,7 +3045,7 @@ fn receive_v2(opts: Options) -> Result<i64> {
     var fi = 0
     while fi < manifest.rels.len() {
         let rel = manifest.rels[fi]
-        if rel.starts_with("/") || rel == ".." || rel.starts_with("../") || rel.ends_with("/..") || str_find(rel, "/../") >= 0 {
+        if !rel_is_contained(rel) {
             bail "refused path escapes destination: " + rel
         }
         let to = opts.src + "/" + rel
@@ -3175,7 +3209,7 @@ fn send_tree(opts: Options) -> Result<i64> {
         bail "TCP v1 cannot satisfy TALLOW_QUIC_REQUIRE_HYBRID; refusing plaintext transfer"
     }
     if !opts.tcp {
-        print("note  protocol v2 unavailable on this engine; using TCP v1 (no encryption, trusted LAN only)")
+        bail "protocol v2 (encrypted QUIC) is unavailable on this engine; refusing an unencrypted transfer. Pass --tcp on both sides to accept TCP v1 on a trusted LAN"
     }
     send_tree_v1(opts)
 }
@@ -3191,7 +3225,7 @@ fn receive_tree(opts: Options) -> Result<i64> {
         bail "TCP v1 cannot satisfy TALLOW_QUIC_REQUIRE_HYBRID; refusing plaintext transfer"
     }
     if !opts.tcp {
-        print("note  protocol v2 unavailable on this engine; using TCP v1 (no encryption, trusted LAN only)")
+        bail "protocol v2 (encrypted QUIC) is unavailable on this engine; refusing an unencrypted transfer. Pass --tcp on both sides to accept TCP v1 on a trusted LAN"
     }
     receive_tree_v1(opts)
 }

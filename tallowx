@@ -102,12 +102,9 @@ PLANE="${TALLOWX_PLANE:-auto}"
 case "${1:-}" in
     send|receive|discover)
         # The Rust wire helper is protocol v1 only; v2 is pure Tallow
-        # over QuicSession. Build the helper only when v1 will run:
-        # engine without QUIC/CDC, or --tcp forced.
+        # over QuicSession. v1 is unencrypted, so it runs only when --tcp
+        # asks for it; build the helper only then.
         need_helper=0
-        if [ "$TALLOWX_QUIC" != "1" ] || [ "$TALLOWX_CDC" != "1" ]; then
-            need_helper=1
-        fi
         for a in "$@"; do
             if [ "$a" = "--tcp" ]; then need_helper=1; fi
         done

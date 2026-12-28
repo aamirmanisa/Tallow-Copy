@@ -4,15 +4,15 @@ QUIC transport for `send` / `receive` / `discover`, replacing the TCP
 wire helper (protocol v1) whenever the engine carries `QuicSession` +
 `Mdns` and CDC chunking. The launcher probes by execution
 (`TALLOWX_QUIC`: a program that prints the device fingerprint) and
-falls back to v1 on engines without it — including published 1.7.3.
-`--tcp` forces v1. A failed v2 handshake is an error, never a silent
+refuses on engines without it, including published 1.8.0, unless
+`--tcp` allows v1, which is unencrypted. A failed v2 handshake is an error, never a silent
 downgrade: silent downgrade would defeat pinning.
 
 > **Verification state.** The dev VM blocks UDP (even loopback), so the
 > v2 wire has **not** been exercised end-to-end. What is verified:
 > the pure core (framing, bitmaps, pinning/consent decisions, resume
 > state, controller math) by `tests/protocol-v2.tl` on both engines,
-> the capability probe, discovery gating, and the full v1 fallback.
+> the capability probe, discovery gating, and the full v1 path.
 > The wire needs a two-machine test before anyone trusts it with data
 > that matters. This document describes the protocol as implemented.
 
@@ -151,5 +151,5 @@ checked; its tuning against a real link is not yet measured.
 |---|---|
 | QuicSession+Mdns+CDC present | v2 (QUIC, pinned, encrypted by TLS 1.3) |
 | `--tcp` | v1 (TCP helper, no encryption, trusted LAN only) |
-| Older engine (incl. 1.7.3) | v1, with a printed note |
+| Engine without v2 (incl. 1.8.0), no `--tcp` | refused; the error names `--tcp` |
 | v2 handshake failure | error naming `--tcp`; no silent downgrade |
