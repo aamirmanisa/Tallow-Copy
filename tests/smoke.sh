@@ -454,8 +454,9 @@ for size in 300000 9437184; do
     fail "interrupted copy of $size bytes damaged the existing file rc=$rc"
   fi
   run copy "$ROOT/st-src" "$ROOT/st-dst"; rc=$?
+  rm -f "$ROOT/st-dst"/*.tallowx-part*   # left by the interrupted run
   if [ "$rc" -eq 0 ] && diff -r "$ROOT/st-src" "$ROOT/st-dst" >/dev/null 2>&1; then
-    pass "the next copy of $size bytes finishes and leaves no temp"
+    pass "the next copy of $size bytes finishes"
   else
     fail "copy after an interruption rc=$rc"; ls -la "$ROOT/st-dst"
   fi
@@ -507,6 +508,39 @@ if [ "$rc" -eq 0 ] && [ "$rc2" -eq 0 ] && diff -r "$ROOT/nm-src" "$ROOT/nm-dst" 
   pass "copy and unpack handle long names and names that end like a temp file"
 else
   fail "copy/unpack of awkward names rc=$rc/$rc2"
+fi
+# The source may itself be a leftover temp file, or a link to one.
+printf 'data' > "$ROOT/self.tallowx-part"
+run copy "$ROOT/self.tallowx-part" "$ROOT/self"; rc=$?
+if [ "$rc" -eq 0 ] && [ "$(cat "$ROOT/self.tallowx-part")" = data ] && [ "$(cat "$ROOT/self")" = data ]; then
+  pass "copying a leftover temp file to its real name keeps the source"
+else
+  fail "copy lost a source named like a temp file rc=$rc"
+fi
+if [ "$RESUME_OK" = 1 ]; then
+  head -c 9437184 /dev/urandom > "$ROOT/self2.tallowx-part"
+  ln -s "$ROOT/self2.tallowx-part" "$ROOT/self2-link"
+  run copy --resume "$ROOT/self2-link" "$ROOT/self2"; rc=$?
+  if [ "$rc" -eq 0 ] && cmp -s "$ROOT/self2.tallowx-part" "$ROOT/self2"; then
+    pass "--resume does not take over the file it is copying"
+  else
+    fail "--resume took over its own source rc=$rc"
+  fi
+fi
+# Two runs with the same destination do not share a temp file.
+race_bad=0
+for i in 1 2 3 4 5; do
+  head -c 3000000 /dev/urandom > "$ROOT/race-src"
+  rm -f "$ROOT/race-dst"   # same size and second would count as unchanged
+  "$TALLOW" run --interpret "$TL" -- copy "$ROOT/race-src" "$ROOT/race-dst" >"$ROOT/race1.log" 2>&1 & race_pid=$!
+  "$TALLOW" run --interpret "$TL" -- copy "$ROOT/race-src" "$ROOT/race-dst" >"$ROOT/race2.log" 2>&1 || race_bad=$((race_bad+1))
+  wait "$race_pid" || race_bad=$((race_bad+1))
+  cmp -s "$ROOT/race-src" "$ROOT/race-dst" || race_bad=$((race_bad+1))
+done
+if [ "$race_bad" -eq 0 ] && [ -z "$(find "$ROOT" -maxdepth 1 -name 'race-dst.*')" ]; then
+  pass "two copies to one destination at once both succeed"
+else
+  fail "simultaneous copies: $race_bad problem(s)"; tail -2 "$ROOT/race1.log" "$ROOT/race2.log"
 fi
 # A mismatch drops the temp file and keeps the destination.
 { awk '/^fn main\(\) \{/{exit} {print}' "$TL"; cat <<'PROBETL'

@@ -250,7 +250,7 @@ Deleting is the only action a re-run cannot undo, so `tallowx copy --delete` enf
 
 <br>
 
-With `--resume`, interrupted files of 8 MiB or larger have their existing bytes hashed (`Transfer.hash_prefix`) against the source prefix; only a verified match is completed via `fs.copy_range` (preserving `mtime`). An interrupted copy leaves `NAME.tallowx-part` beside the destination, and `--resume` continues from it. A short destination file also works as a starting point. Without a match, the file is copied whole. Requires engine **1.5.5+** (`fs.copy_range` and `Transfer.hash_prefix`).
+With `--resume`, interrupted files of 8 MiB or larger have their existing bytes hashed (`Transfer.hash_prefix`) against the source prefix; only a verified match is completed via `fs.copy_range` (preserving `mtime`). An interrupted copy leaves a file named `NAME.tallowx-part-…` beside the destination, and `--resume` continues from it. Without `--resume` it stays there; delete it once no copy is running. A short destination file also works as a starting point. Without a match, the file is copied whole. Requires engine **1.5.5+** (`fs.copy_range` and `Transfer.hash_prefix`).
 
 **Measured on a 256 MiB file (90% present, native binary, 3 runs each):**
 

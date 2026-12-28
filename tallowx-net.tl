@@ -574,35 +574,28 @@ const RESUME_MIN: i64 = 8388608
 /// mismatched file would produce a byte-wrong result that a size check alone
 /// would call complete.
 fn resumable_bytes(src: String, dst: String, size: i64) -> Result<i64> {
-    let have = proven_prefix(src, dst, size)?
-    if have < size { Ok(have) } else { Ok(0) }
-}
-
-/// The size of `path` when all of it is a prefix of `src`, else 0.
-fn proven_prefix(src: String, path: String, size: i64) -> Result<i64> {
-    if !fs.is_file(path) {
+    if !fs.exists(dst) {
         return Ok(0)
     }
-    let have = fs.stat(path)?
-    if have.size <= 0 || have.size > size {
+    let have = fs.stat(dst)?
+    if have.is_dir || have.size <= 0 || have.size >= size {
         return Ok(0)
     }
     let a = Transfer.hash_prefix(src, have.size)
-    let b = Transfer.hash_prefix(path, have.size)
+    let b = Transfer.hash_prefix(dst, have.size)
     if a == b { Ok(have.size) } else { Ok(0) }
 }
 
-/// The nth temp name beside `dst`. Long names are cut so that adding the
-/// suffix cannot push a legal name past the usual 255-byte limit. A name with
-/// a backslash may be a whole Windows path, so it is never cut.
-fn part_name(dst: String, n: i64) -> String {
+/// What every temp name beside `dst` starts with. Long names are cut so that
+/// adding the suffix cannot push a legal name past the usual 255-byte limit.
+/// A name with a backslash may be a whole Windows path, so it is never cut.
+fn part_stem(dst: String) -> String {
     let name = basename(dst)
     var base = dst
-    if name.len() > 60 && !name.contains("\\") {
-        base = dirname(dst) + "/" + name.slice(0, 60)
+    if name.len() > 50 && !name.contains("\\") {
+        base = dirname(dst) + "/" + name.slice(0, 50)
     }
-    let suffix = if n > 0 { n.to_string() } else { "" }
-    base + ".tallowx-part" + suffix
+    base + ".tallowx-part"
 }
 
 /// True when rewriting `path` would fail and its mode cannot be changed.
@@ -616,37 +609,48 @@ fn is_stuck_readonly(path: String, opts: Options) -> bool {
     info.is_readonly
 }
 
-/// A temp name beside `dst` that nothing uses yet.
+/// A temp name beside `dst` that nothing uses yet. The process id keeps two
+/// runs with the same destination apart. An existing file is never taken over:
+/// it could be someone's data, or even the source of this copy.
 fn free_part(dst: String) -> String {
+    let base = part_stem(dst) + "-" + process.pid().to_string()
+    var name = base
     var n: i64 = 0
-    while fs.exists(part_name(dst, n)) {
+    while fs.exists(name) {
         n = n + 1
+        name = base + "-" + n.to_string()
     }
-    part_name(dst, n)
+    name
 }
 
-/// The temp file to build `dst` in. A file already at that name is ours to
-/// resume or discard only when it is provably the start of `src`; anything
-/// else could be someone's data, so the next name is tried. A name the source
-/// tree uses itself is skipped for the same reason.
-fn copy_part(src: String, dst: String, size: i64) -> Result<String> {
-    var n: i64 = 0
-    var found = ""
-    while found == "" {
-        let candidate = part_name(dst, n)
-        if !fs.exists(part_name(src, n)) {
-            if !fs.exists(candidate) {
-                found = candidate
-            } else {
-                let ours = proven_prefix(src, candidate, size)?
-                if ours > 0 {
-                    found = candidate
+/// The longest temp file an interrupted copy of `src` to `dst` left behind, or
+/// "". It must be a proven, shorter start of `src`, which also means it cannot
+/// be `src` itself. Links and names the source folder also has are not ours.
+fn find_leftover(src: String, dst: String, size: i64) -> Result<String> {
+    let dir = dirname(dst)
+    let stem = basename(part_stem(dst))
+    var best = ""
+    var best_size: i64 = 0
+    if !fs.is_dir(dir) {
+        return Ok(best)
+    }
+    let entries = fs.list_dir(dir)?
+    for e in entries {
+        if e.starts_with(stem) && !fs.exists(dirname(src) + "/" + e) {
+            let path = dir + "/" + e
+            if fs.is_file(path) {
+                let is_link = filter.file_info(path).is_symlink
+                if !is_link {
+                    let have = resumable_bytes(src, path, size)?
+                    if have > best_size {
+                        best = path
+                        best_size = have
+                    }
                 }
             }
         }
-        n = n + 1
     }
-    Ok(found)
+    Ok(best)
 }
 
 /// Prove the finished temp file, then move it over the destination. Until the
@@ -732,14 +736,15 @@ fn copy_one(src: String, dst: String, opts: Options, src_size: i64, src_mtime: i
     var resumed: i64 = 0
     var kept_meta = false
 
-    let part = copy_part(src, dst, src_size)?
+    let part = free_part(dst)
     var in_part: i64 = 0
-    if fs.exists(part) {
-        let left = fs.stat(part)?
-        if opts.resume && src_size >= RESUME_MIN && !is_stuck_readonly(part, opts) {
+    if opts.resume && src_size >= RESUME_MIN {
+        let leftover = find_leftover(src, dst, src_size)?
+        if leftover != "" && !is_stuck_readonly(leftover, opts) {
+            // Claimed by renaming, so only one run can continue it.
+            fs.rename(leftover, part)?
+            let left = fs.stat(part)?
             in_part = left.size
-        } else {
-            fs.delete(part)
         }
     }
 
