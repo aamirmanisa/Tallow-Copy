@@ -1509,13 +1509,20 @@ fn unpack_tree(opts: Options) -> Result<i64> {
     let header = fs.read_file(tmp)
     fs.delete(tmp)
     let data_start = 32 + header_len
-    // Check every path before writing anything: a pack that names one path
-    // outside the destination is refused whole.
+    // Check every entry before writing anything. A pack that names one path
+    // outside the destination, or that is shorter than its header says, is
+    // refused whole: copy_range aborts the program on a short read.
+    let pack_info = fs.stat(opts.src)?
     for line in header.split("\n") {
         if line.starts_with("file ") {
             let named = pack_line_rel(line)
             if !rel_is_contained(named) {
                 bail "refused path escapes destination: " + named
+            }
+            let fields = line.split(" ")
+            let entry_end = data_start + fields[4].to_int() + fields[1].to_int()
+            if entry_end > pack_info.size {
+                bail "pack is truncated: " + opts.src
             }
         }
     }
@@ -1531,22 +1538,37 @@ fn unpack_tree(opts: Options) -> Result<i64> {
             let offset = parts[4].to_int()
             let rel = pack_line_rel(line)
             let to = opts.dst + "/" + rel
-            mkdir_p(dirname(to))?
-            if fs.exists(to) {
-                fs.delete(to)
-            }
-            if size > 0 {
-                fs.copy_range(opts.src, to, data_start + offset, size)
-            } else {
-                fs.write_file(to, "")?
-            }
-            fs.set_mtime(to, mtime)?
-            let chunks: []ChunkInfo = Transfer.chunk(to, CHUNK_SIZE)
-            if Transfer.tree_hash(chunks) != root {
-                print("mismatch " + rel)
+            if fs.is_dir(to) {
+                print("refused to replace a directory with a file: " + rel)
                 bad = bad + 1
             } else {
-                n = n + 1
+                // Unpack beside the target and verify there. Only a file that
+                // matches the pack replaces what is already in place.
+                let part = to + ".tallowx-part"
+                mkdir_p(dirname(to))?
+                if fs.exists(part) {
+                    fs.delete(part)
+                }
+                if size > 0 {
+                    fs.copy_range(opts.src, part, data_start + offset, size)
+                } else {
+                    fs.write_file(part, "")?
+                }
+                let chunks: []ChunkInfo = Transfer.chunk(part, CHUNK_SIZE)
+                var intact = false
+                if chunks.len() > 0 {
+                    // tree_hash aborts the program on an empty list.
+                    intact = Transfer.tree_hash(chunks) == root
+                }
+                if !intact {
+                    fs.delete(part)
+                    print("mismatch " + rel)
+                    bad = bad + 1
+                } else {
+                    fs.set_mtime(part, mtime)?
+                    fs.rename(part, to)?
+                    n = n + 1
+                }
             }
         }
     }

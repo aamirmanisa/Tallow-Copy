@@ -364,7 +364,48 @@ else
   fail "unpack refused a harmless dotted name rc=$rc"
 fi
 
-# 19c · without protocol v2, an unencrypted transfer needs an explicit --tcp.
+# 19c · a corrupt pack leaves the files already in the destination alone.
+mkdir -p "$ROOT/keep-src" "$ROOT/keep-dst"
+printf 'new-a' > "$ROOT/keep-src/a.txt"
+printf 'new-b' > "$ROOT/keep-src/b.txt"
+run pack "$ROOT/keep-src" "$ROOT/keep.pack"
+LC_ALL=C sed 's/new-a/bad-a/' "$ROOT/keep.pack" > "$ROOT/keep-bad.pack"
+printf 'precious' > "$ROOT/keep-dst/a.txt"
+printf 'old-b' > "$ROOT/keep-dst/b.txt"
+run unpack "$ROOT/keep-bad.pack" "$ROOT/keep-dst"; rc=$?
+if [ "$rc" -eq 1 ] && grep -q 'mismatch a.txt' "$ROOT/out.log" && [ "$(cat "$ROOT/keep-dst/a.txt")" = precious ] && [ "$(cat "$ROOT/keep-dst/b.txt")" = new-b ]; then
+  pass "corrupt pack entry leaves the existing file untouched"
+else
+  fail "corrupt pack entry damaged an existing file rc=$rc"
+fi
+# A pack cut short mid-data is the same promise.
+keep_len=$(($(wc -c < "$ROOT/keep.pack")))
+head -c $((keep_len-7)) "$ROOT/keep.pack" > "$ROOT/keep-short.pack"
+printf 'precious' > "$ROOT/keep-dst/a.txt"
+printf 'precious' > "$ROOT/keep-dst/b.txt"
+run unpack "$ROOT/keep-short.pack" "$ROOT/keep-dst"; rc=$?
+if [ "$rc" -eq 1 ] && grep -q 'pack is truncated' "$ROOT/out.log" && [ "$(cat "$ROOT/keep-dst/a.txt")" = precious ] && [ "$(cat "$ROOT/keep-dst/b.txt")" = precious ] && [ -z "$(find "$ROOT/keep-dst" -name '*.tallowx-part')" ]; then
+  pass "truncated pack leaves existing files untouched"
+else
+  fail "truncated pack damaged an existing file rc=$rc"
+fi
+run unpack "$ROOT/keep.pack" "$ROOT/keep-dst"; rc=$?
+if [ "$rc" -eq 0 ] && [ "$(cat "$ROOT/keep-dst/a.txt")" = new-a ] && [ -z "$(find "$ROOT/keep-dst" -name '*.tallowx-part')" ]; then
+  pass "intact pack replaces existing files and leaves no temp"
+else
+  fail "intact pack did not replace cleanly rc=$rc"
+fi
+rm "$ROOT/keep-dst/a.txt"
+mkdir "$ROOT/keep-dst/a.txt"
+printf 'inside' > "$ROOT/keep-dst/a.txt/inner"
+run unpack "$ROOT/keep.pack" "$ROOT/keep-dst"; rc=$?
+if [ "$rc" -eq 1 ] && [ "$(cat "$ROOT/keep-dst/a.txt/inner")" = inside ]; then
+  pass "unpack does not replace a directory with a file"
+else
+  fail "unpack replaced a directory rc=$rc"
+fi
+
+# 19d · without protocol v2, an unencrypted transfer needs an explicit --tcp.
 # The capabilities are forced off so this holds on every engine.
 for side in "send $ROOT/esc-src 127.0.0.1:9" "receive $ROOT/clear-dst 16932"; do
   # shellcheck disable=SC2086
