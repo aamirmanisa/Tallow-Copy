@@ -581,6 +581,92 @@ fn resumable_bytes(src: String, dst: String, size: i64) -> Result<i64> {
     if a == b { Ok(have.size) } else { Ok(0) }
 }
 
+/// What every temp name beside `dst` starts with. Long names are cut so that
+/// adding the suffix cannot push a legal name past the usual 255-byte limit.
+/// A name with a backslash may be a whole Windows path, so it is never cut.
+fn part_stem(dst: String) -> String {
+    let name = basename(dst)
+    var base = dst
+    if name.len() > 50 && !name.contains("\\") {
+        base = dirname(dst) + "/" + name.slice(0, 50)
+    }
+    base + ".tallowx-part"
+}
+
+/// True when rewriting `path` would fail and its mode cannot be changed.
+/// Interpreter only: a native build cannot read this record and stops with an
+/// error at the write instead, which leaves the destination alone.
+fn is_stuck_readonly(path: String, opts: Options) -> bool {
+    if opts.chmod_ok || !opts.fast_small {
+        return false
+    }
+    let info: FilterFileInfo = filter.file_info(path)
+    info.is_readonly
+}
+
+/// A temp name beside `dst` that nothing uses yet. The process id keeps two
+/// runs with the same destination apart. An existing file is never taken over:
+/// it could be someone's data, or even the source of this copy.
+fn free_part(dst: String) -> String {
+    let base = part_stem(dst) + "-" + process.pid().to_string()
+    var name = base
+    var n: i64 = 0
+    while fs.exists(name) {
+        n = n + 1
+        name = base + "-" + n.to_string()
+    }
+    name
+}
+
+/// The longest temp file an interrupted copy of `src` to `dst` left behind, or
+/// "". It must be a proven, shorter start of `src`, which also means it cannot
+/// be `src` itself. Links and names the source folder also has are not ours.
+fn find_leftover(src: String, dst: String, size: i64) -> Result<String> {
+    let dir = dirname(dst)
+    let stem = basename(part_stem(dst))
+    var best = ""
+    var best_size: i64 = 0
+    if !fs.is_dir(dir) {
+        return Ok(best)
+    }
+    let entries = fs.list_dir(dir)?
+    for e in entries {
+        if e.starts_with(stem) && !fs.exists(dirname(src) + "/" + e) {
+            let path = dir + "/" + e
+            if fs.is_file(path) {
+                let is_link = filter.file_info(path).is_symlink
+                if !is_link {
+                    let have = resumable_bytes(src, path, size)?
+                    if have > best_size {
+                        best = path
+                        best_size = have
+                    }
+                }
+            }
+        }
+    }
+    Ok(best)
+}
+
+/// Prove the finished temp file, then move it over the destination. Until the
+/// rename, whatever was at `dst` is untouched; a mismatch drops the temp file.
+fn publish(src: String, part: String, dst: String, verify: bool, what: String) -> Result<()> {
+    if verify && Transfer.hash(src) != Transfer.hash(part) {
+        fs.delete(part)
+        bail "blake3 mismatch after " + what + ", destination not changed: " + dst
+    }
+    fs.rename(part, dst)?
+    Ok(())
+}
+
+/// Create an empty temp file only the owner can read, so the content is never
+/// more exposed than the finished file. Needs fs.chmod.
+fn private_part(part: String) -> Result<()> {
+    fs.write_file(part, "")?
+    fs.chmod(part, 384)?
+    Ok(())
+}
+
 struct CopyOutcome {
     meta_restored: bool,
     resumed_from: i64,
@@ -634,7 +720,8 @@ fn cdc_chunks(path: String) -> Result<CdcChunks> {
     Ok(CdcChunks { offsets: offsets, sizes: sizes, hashes: hashes })
 }
 
-/// Copy one file, then verify by reading both sides back.
+/// Copy one file into a temp file beside `dst`, verify by reading both sides
+/// back, then rename it into place.
 /// `src_size`/`src_mtime` come from the caller's single stat; `need_parent`
 /// is true only for single-file jobs, since tree jobs pre-create every dir.
 fn copy_one(src: String, dst: String, opts: Options, src_size: i64, src_mtime: i64, src_mode: i64, need_parent: bool) -> Result<CopyOutcome> {
@@ -644,36 +731,46 @@ fn copy_one(src: String, dst: String, opts: Options, src_size: i64, src_mtime: i
     var resumed: i64 = 0
     var kept_meta = false
 
+    let part = free_part(dst)
+    var in_part: i64 = 0
+    if opts.resume && src_size >= RESUME_MIN {
+        let leftover = find_leftover(src, dst, src_size)?
+        if leftover != "" && !is_stuck_readonly(leftover, opts) {
+            // Claimed by renaming, so only one run can continue it.
+            fs.rename(leftover, part)?
+            let left = fs.stat(part)?
+            in_part = left.size
+        }
+    }
+
     if opts.fast_small && src_size < SMALL_FILE {
-        // Bytes path. Mode is the one thing write_bytes cannot set (there is
-        // no chmod primitive), so a fresh destination is first created by
-        // copy_metadata to inherit mode+mtime, then overwritten with real
-        // extents; an existing destination keeps its inode and mode through
-        // the overwrite. mtime is restored explicitly either way.
+        // Bytes path: real extents hash back faster than a reflink. Mode is
+        // the one thing write_bytes cannot set, so it comes from fs.chmod or,
+        // on older engines, from seeding the temp file with copy_metadata. A
+        // read-only seed cannot be rewritten and is already a full copy.
         let data = fs.read_bytes(src)?
         if opts.chmod_ok {
-            fs.write_bytes(dst, data)?
-            fs.chmod(dst, src_mode)?
+            private_part(part)?
+            fs.write_bytes(part, data)?
+            fs.set_mtime(part, src_mtime)?
+            fs.chmod(part, src_mode)?
             kept_meta = true
-        } else if !fs.exists(dst) {
-            // Older engines: seed mode via copy_metadata, then overwrite.
-            let r: CopyResult = FileCopy.copy_metadata(src, dst)
-            kept_meta = r.metadata_preserved
-            fs.write_bytes(dst, data)?
         } else {
-            kept_meta = true
-            fs.write_bytes(dst, data)?
-        }
-        fs.set_mtime(dst, src_mtime)?
-        if opts.verify {
-            if Transfer.hash(src) != Transfer.hash(dst) {
-                bail "blake3 mismatch after copy: " + dst
+            let r: CopyResult = FileCopy.copy_metadata(src, part)
+            kept_meta = r.metadata_preserved
+            if !is_stuck_readonly(part, opts) {
+                fs.write_bytes(part, data)?
+                fs.set_mtime(part, src_mtime)?
             }
         }
+        publish(src, part, dst, opts.verify, "copy")?
         return Ok(CopyOutcome { meta_restored: kept_meta, resumed_from: 0, reused_chunks: 0 })
     }
 
-    if opts.delta && opts.cdc_ok && src_size >= CDC_MIN && fs.is_file(dst) {
+    // Rebuilding from the destination needs its mode on a writable temp file.
+    let dst_usable = fs.is_file(dst) && !is_stuck_readonly(dst, opts)
+
+    if in_part == 0 && opts.delta && opts.cdc_ok && src_size >= CDC_MIN && dst_usable {
         // CDC delta: chunk both sides content-defined, match source
         // chunks by hash anywhere in the destination (an inserted prefix
         // shifts offsets, not chunk identity), rebuild into a sibling
@@ -710,12 +807,10 @@ fn copy_one(src: String, dst: String, opts: Options, src_size: i64, src_mtime: i
             return Ok(CopyOutcome { meta_restored: true, resumed_from: 0, reused_chunks: 0 })
         }
         if reused > 0 {
-            let part = dst + ".tallowx-part"
-            if fs.exists(part) {
-                fs.delete(part)
-            }
             var seeded_meta = true
-            if !opts.chmod_ok {
+            if opts.chmod_ok {
+                private_part(part)?
+            } else {
                 let seeded: CopyResult = FileCopy.copy_metadata(dst, part)
                 seeded_meta = seeded.metadata_preserved
                 fs.write_file(part, "")?
@@ -733,23 +828,17 @@ fn copy_one(src: String, dst: String, opts: Options, src_size: i64, src_mtime: i
                 }
                 k = k + 1
             }
-            fs.delete(dst)
-            fs.rename(part, dst)?
+            fs.set_mtime(part, src_mtime)?
             if opts.chmod_ok {
-                fs.chmod(dst, src_mode)?
+                fs.chmod(part, src_mode)?
             }
-            fs.set_mtime(dst, src_mtime)?
-            if opts.verify {
-                if Transfer.hash(src) != Transfer.hash(dst) {
-                    bail "blake3 mismatch after CDC delta copy: " + dst
-                }
-            }
+            publish(src, part, dst, opts.verify, "CDC delta copy")?
             return Ok(CopyOutcome { meta_restored: seeded_meta, resumed_from: 0, reused_chunks: reused })
         }
         // Nothing reusable: fall through to fixed delta / whole copy.
     }
 
-    if opts.delta && src_size >= CHUNK_SIZE && fs.is_file(dst) {
+    if in_part == 0 && opts.delta && src_size >= CHUNK_SIZE && dst_usable {
         // Delta rebuild: chunk both sides, reuse destination chunks whose
         // BLAKE3 matches the source chunk at the same offset, take the rest
         // from the source. copy_range appends, so the file is rebuilt into
@@ -777,16 +866,14 @@ fn copy_one(src: String, dst: String, opts: Options, src_size: i64, src_mtime: i
             return Ok(CopyOutcome { meta_restored: true, resumed_from: 0, reused_chunks: 0 })
         }
         if reused > 0 {
-            let part = dst + ".tallowx-part"
-            if fs.exists(part) {
-                fs.delete(part)
-            }
             // Inherit the destination's mode: copy_metadata creates the
             // temp with mode+mtime, write_file truncates it keeping the
             // inode, then chunk appends rebuild the content. With
-            // fs.chmod the mode is restored directly after the rename.
+            // fs.chmod the source's mode is set just before the rename.
             var seeded_meta = true
-            if !opts.chmod_ok {
+            if opts.chmod_ok {
+                private_part(part)?
+            } else {
                 let seeded: CopyResult = FileCopy.copy_metadata(dst, part)
                 seeded_meta = seeded.metadata_preserved
                 fs.write_file(part, "")?
@@ -808,48 +895,47 @@ fn copy_one(src: String, dst: String, opts: Options, src_size: i64, src_mtime: i
                 }
                 j = j + 1
             }
-            fs.delete(dst)
-            fs.rename(part, dst)?
+            fs.set_mtime(part, src_mtime)?
             if opts.chmod_ok {
-                fs.chmod(dst, src_mode)?
+                fs.chmod(part, src_mode)?
             }
-            fs.set_mtime(dst, src_mtime)?
-            if opts.verify {
-                if Transfer.hash(src) != Transfer.hash(dst) {
-                    bail "blake3 mismatch after delta copy: " + dst
-                }
-            }
+            publish(src, part, dst, opts.verify, "delta copy")?
             return Ok(CopyOutcome { meta_restored: seeded_meta, resumed_from: 0, reused_chunks: reused })
         }
         // Nothing reusable: fall through to a whole-file copy.
     }
 
     if opts.resume && src_size >= RESUME_MIN {
-        let off = resumable_bytes(src, dst, src_size)?
-        if off > 0 {
+        if in_part == 0 && dst_usable {
+            // A short destination, left by an older version or another tool,
+            // seeds the temp file rather than being appended to in place.
+            let off = resumable_bytes(src, dst, src_size)?
+            if off > 0 {
+                let seeded: CopyResult = FileCopy.copy_metadata(dst, part)
+                in_part = off
+            }
+        }
+        if in_part > 0 {
+            if opts.chmod_ok {
+                fs.chmod(part, 384)?
+            }
             // copy_range carries the source's mtime, so a resumed file is
             // indistinguishable from a whole-file copy on the next run.
-            fs.copy_range(src, dst, off, src_size - off)
-            resumed = off
+            fs.copy_range(src, part, in_part, src_size - in_part)
+            if opts.chmod_ok {
+                fs.chmod(part, src_mode)?
+            }
+            resumed = in_part
             kept_meta = true
         }
     }
 
     if resumed == 0 {
-        // Not resumable: replace a stale destination outright rather than
-        // appending to it.
-        if src_size >= RESUME_MIN && fs.exists(dst) {
-            fs.delete(dst)
-        }
-        let r: CopyResult = FileCopy.copy_metadata(src, dst)
+        let r: CopyResult = FileCopy.copy_metadata(src, part)
         kept_meta = r.metadata_preserved
     }
 
-    if opts.verify {
-        if Transfer.hash(src) != Transfer.hash(dst) {
-            bail "blake3 mismatch after copy: " + dst
-        }
-    }
+    publish(src, part, dst, opts.verify, "copy")?
     Ok(CopyOutcome { meta_restored: kept_meta, resumed_from: resumed, reused_chunks: 0 })
 }
 
@@ -900,24 +986,29 @@ fn empty_stats() -> Stats {
     Stats { copied: 0, deleted: 0, skipped: 0, failed: 0, verified: 0, metadata_ok: 0, resumed: 0, delta_chunks: 0, linked: 0, bytes: 0, skipped_bytes: 0, elapsed_ms: 0, link_inodes: [], link_dsts: [] }
 }
 
-/// One file through the pipeline: skip, plan, or copy (+ verify, + move's
-/// source removal). Mutates and returns the running stats.
-fn make_link(first_dst: String, to: String, single: bool) -> Result<bool> {
+/// Link `to` to a file this run already wrote. The link is made and checked
+/// under a temp name, so an existing `to` survives a failed link.
+fn make_link(from: String, first_dst: String, to: String, single: bool, verify: bool) -> Result<bool> {
     if single {
         mkdir_p(dirname(to))?
     }
-    if fs.exists(to) {
-        fs.delete(to)
-        if fs.exists(to) {
-            return Ok(false)
-        }
-    }
+    let part = free_part(to)
     // Verify by observation, not by Result: the native plane returns
     // an unwrapped Nil for fs.link, matching neither Ok nor Err.
-    fs.link(first_dst, to)
-    Ok(fs.exists(to))
+    fs.link(first_dst, part)
+    if !fs.exists(part) {
+        return Ok(false)
+    }
+    publish(from, part, to, verify, "link")?
+    // Renaming one link over another link to the same file does nothing.
+    if fs.exists(part) {
+        fs.delete(part)
+    }
+    Ok(true)
 }
 
+/// One file through the pipeline: skip, plan, or copy (+ verify, + move's
+/// source removal). Mutates and returns the running stats.
 fn process_file(from: String, to: String, opts: Options, dry: bool, single: bool, stats: Stats) -> Result<Stats> {
     var s: Stats = stats
     if !fs.exists(from) {
@@ -962,6 +1053,14 @@ fn process_file(from: String, to: String, opts: Options, dry: bool, single: bool
         }
         return Ok(s)
     }
+    // Renaming over a directory or a device would destroy it, not fill it.
+    if fs.exists(to) && !fs.is_file(to) {
+        s.failed = s.failed + 1
+        if !opts.json {
+            print("FAIL  " + from + ": destination is not a regular file: " + to)
+        }
+        return Ok(s)
+    }
     // Hardlink preservation: a source with nlink > 1 whose inode was
     // already materialised this run becomes a link to that destination
     // instead of a second copy of the bytes. Any link failure (e.g.
@@ -982,10 +1081,7 @@ fn process_file(from: String, to: String, opts: Options, dry: bool, single: bool
             }
             li = li + 1
         }
-        if first_dst != "" && first_dst != to && make_link(first_dst, to, single)? {
-            if opts.verify && Transfer.hash(from) != Transfer.hash(to) {
-                bail "blake3 mismatch after link: " + to
-            }
+        if first_dst != "" && first_dst != to && make_link(from, first_dst, to, single, opts.verify)? {
             s.copied = s.copied + 1
             s.linked = s.linked + 1
             s.bytes = s.bytes + info_size
@@ -1549,11 +1645,8 @@ fn unpack_tree(opts: Options) -> Result<i64> {
             } else {
                 // Unpack beside the target and verify there. Only a file that
                 // matches the pack replaces what is already in place.
-                let part = to + ".tallowx-part"
                 mkdir_p(dirname(to))?
-                if fs.exists(part) {
-                    fs.delete(part)
-                }
+                let part = free_part(to)
                 if size > 0 {
                     fs.copy_range(opts.src, part, data_start + offset, size)
                 } else {

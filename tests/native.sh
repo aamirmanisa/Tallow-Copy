@@ -265,5 +265,58 @@ else
   fail "native pack/unpack of empty files rc=$rc/$rc2"
 fi
 
+# 12 · copy builds beside the destination and replaces it only once verified.
+# A file-size limit stops the engine mid-write, as a full disk or a crash would.
+mkdir -p "$ROOT/st-src" "$ROOT/st-dst"
+for size in 300000 9437184; do
+  head -c "$size" /dev/urandom > "$ROOT/st-src/f.bin"
+  printf 'precious' > "$ROOT/st-dst/f.bin"
+  ( ulimit -f 64; run copy "$ROOT/st-src" "$ROOT/st-dst" ) >/dev/null 2>&1; rc=$?
+  if [ "$rc" -eq 0 ] && cmp -s "$ROOT/st-src/f.bin" "$ROOT/st-dst/f.bin"; then
+    echo "skip  interrupted copy of $size bytes: this platform does not enforce ulimit -f"
+  elif [ "$rc" -ne 0 ] && [ "$(cat "$ROOT/st-dst/f.bin")" = precious ]; then
+    pass "interrupted copy of $size bytes leaves the existing file untouched"
+  else
+    fail "interrupted copy of $size bytes damaged the existing file rc=$rc"
+  fi
+  run copy "$ROOT/st-src" "$ROOT/st-dst"; rc=$?
+  rm -f "$ROOT/st-dst"/*.tallowx-part*   # left by the interrupted run
+  if [ "$rc" -eq 0 ] && diff -r "$ROOT/st-src" "$ROOT/st-dst" >/dev/null 2>&1; then
+    pass "the next copy of $size bytes finishes"
+  else
+    fail "copy after an interruption rc=$rc"; ls -la "$ROOT/st-dst"
+  fi
+done
+if [ "$RESUME_OK" = 1 ]; then
+  # --resume picks up the temp file an interrupted copy left behind.
+  printf 'precious' > "$ROOT/st-dst/f.bin"
+  head -c 5242880 "$ROOT/st-src/f.bin" > "$ROOT/st-dst/f.bin.tallowx-part"
+  run copy --resume "$ROOT/st-src" "$ROOT/st-dst"; rc=$?
+  if [ "$rc" -eq 0 ] && grep -q 'resumed: 1' "$ROOT/out.log" && diff -r "$ROOT/st-src" "$ROOT/st-dst" >/dev/null 2>&1; then
+    pass "--resume continues from the interrupted temp file"
+  else
+    fail "--resume ignored the interrupted temp file rc=$rc"
+  fi
+fi
+# A file at the temp name that is not a piece of the source is someone's data.
+printf 'old' > "$ROOT/st-dst/f.bin"
+printf 'mine' > "$ROOT/st-dst/f.bin.tallowx-part"
+run copy "$ROOT/st-src" "$ROOT/st-dst"; rc=$?
+if [ "$rc" -eq 0 ] && cmp -s "$ROOT/st-src/f.bin" "$ROOT/st-dst/f.bin" && [ "$(cat "$ROOT/st-dst/f.bin.tallowx-part")" = mine ]; then
+  pass "copy keeps an unrelated file that uses the temp name"
+else
+  fail "copy destroyed an unrelated file at the temp name rc=$rc"
+fi
+# A directory in the way is refused, not deleted.
+rm "$ROOT/st-dst/f.bin"
+mkdir "$ROOT/st-dst/f.bin"
+printf 'inside' > "$ROOT/st-dst/f.bin/inner"
+run copy "$ROOT/st-src" "$ROOT/st-dst"; rc=$?
+if [ "$rc" -eq 1 ] && [ "$(cat "$ROOT/st-dst/f.bin/inner")" = inside ]; then
+  pass "copy does not replace a directory with a file"
+else
+  fail "copy replaced a directory with a file rc=$rc"
+fi
+
 printf '\nnative: %d check(s) failed\n' "$fails"
 [ "$fails" -eq 0 ]
