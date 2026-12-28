@@ -4,7 +4,7 @@
 
 ## Open
 
-- TX-01 · P0 · Verify staged copy and unpack before replacing existing files.
+- TX-01 · P0 · Verify staged copy before replacing existing files. Unpack now does this; `copy` still writes in place.
 - TX-02 · P0 · Require verified output before deleting move sources.
 - TX-05 · P1 · Verify two-device QUIC separately from TCP smoke tests.
 
