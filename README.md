@@ -51,7 +51,7 @@
   <tr>
     <td width="50%" valign="top">
       <strong>💾 Local Drives, NAS &amp; Network</strong><br>
-      Works across ext4, XFS, btrfs, ZFS, NFS, SMB/CIFS, and sshfs — plus direct peer-to-peer transfers over encrypted QUIC (Protocol v2) or sneakernet packs.
+      Works across ext4, XFS, btrfs, ZFS, NFS, SMB/CIFS, and sshfs — plus sneakernet packs, and peer-to-peer transfers over encrypted QUIC on engines that support it (published 1.8.0 does not yet).
     </td>
     <td width="50%" valign="top">
       <strong>🧾 Clean Human &amp; JSON Output</strong><br>
@@ -179,7 +179,7 @@ $ unzip tallow-windows-x86_64-1.8.0.zip -d tallow && setx PATH "%PATH%;%CD%\tall
 | **Check a backup for silent bit-rot** | `./tallowx verify ~/photos /mnt/nas/photos` |
 | **Create & check a portable manifest** | `./tallowx manifest ~/archive archive.manifest`<br>`./tallowx check /mnt/usb/archive archive.manifest` |
 | **Pack a verified sneakernet archive** | `./tallowx pack ~/project project.pack`<br>`./tallowx unpack project.pack ./restored` |
-| **Send over LAN/WAN (QUIC v2)** | `./tallowx receive ./inbox 9000 --name nas` *(receiver)*<br>`./tallowx send ~/photos nas` *(sender)* |
+| **Send over LAN/WAN (QUIC v2; needs a newer engine than published 1.8.0)** | `./tallowx receive ./inbox 9000 --name nas` *(receiver)*<br>`./tallowx send ~/photos nas` *(sender)* |
 
 ---
 
@@ -194,8 +194,8 @@ tallowx manifest SRC OUT.manifest           # Write a tree's chunk manifest
 tallowx check    SRC IN.manifest            # Verify a tree against a saved manifest
 tallowx pack     SRC OUT.pack               # Build a single verified archive (sneakernet)
 tallowx unpack   IN.pack DST                # Extract and verify every file
-tallowx send     SRC HOST:PORT|NAME         # Send via Protocol v2 (QUIC, pinned) or v1 (--tcp)
-tallowx receive  DST PORT [--name NAME] [--yes]
+tallowx send     SRC HOST:PORT|NAME         # Send via Protocol v2 (QUIC, pinned) or v1 (--tcp, unencrypted)
+tallowx receive  DST PORT [--name NAME] [--yes] [--tcp]
 tallowx discover                            # List tallowx peers on the local network (mDNS)
 ```
 
@@ -215,10 +215,10 @@ tallowx discover                            # List tallowx peers on the local ne
 | `--pin FP` | Pins peer device fingerprint for Protocol v2 (TOFU, stored in `~/.tallowx/peers`) | First contact or locking a receiver to one trusted sender |
 | `--yes` | `receive`: accepts and records an unknown sender fingerprint | First transfer from a new device (verify pairing code first) |
 | `--wan` / `--relay` | Protocol v2 connection-cap profiles (LAN `2` / WAN `8` / relay `4`) | Non-LAN links (WAN is also RTT-inferred) |
-| `--tcp` | Forces Protocol v1 (unencrypted TCP) | Older engines/peers without QUIC on a trusted LAN only |
+| `--tcp` | Allows Protocol v1 (**unencrypted** TCP); pass it on both sides | Engines without QUIC, including published 1.8.0, on a trusted LAN only |
 
 > [!TIP]
-> **Protocol v2 (QUIC) status:** When supported by the engine, `send`/`receive` uses QUIC with mutual device-fingerprint pinning (TOFU), CDC manifest + want-list negotiation, per-chunk BLAKE3 verification, and resume state in `DST/.tallowx-resume`. See [`docs/PROTOCOL-V2.md`](docs/PROTOCOL-V2.md) — note that the v2 wire still needs a live two-machine test (the dev VM blocks UDP).
+> **Protocol v2 (QUIC) status:** Published engine 1.8.0 does not include QUIC, so `send`/`receive` refuse to run there unless you pass `--tcp`, which is unencrypted. When supported by the engine, `send`/`receive` uses QUIC with mutual device-fingerprint pinning (TOFU), CDC manifest + want-list negotiation, per-chunk BLAKE3 verification, and resume state in `DST/.tallowx-resume`. See [`docs/PROTOCOL-V2.md`](docs/PROTOCOL-V2.md) — note that the v2 wire still needs a live two-machine test (the dev VM blocks UDP).
 
 ---
 

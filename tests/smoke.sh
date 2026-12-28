@@ -334,6 +334,48 @@ else
   fail "unpack missed tamper rc=$rc"
 fi
 
+# 19b · a pack that names a path outside the destination is refused whole.
+# Each replacement is as long as the original, so the header length holds.
+mkdir -p "$ROOT/esc-src/sub/aa/bb"
+printf 'pwned' > "$ROOT/esc-src/sub/aa/bb/evil.txt"
+printf 'fine' > "$ROOT/esc-src/a.txt"
+run pack "$ROOT/esc-src" "$ROOT/esc.pack"
+esc_n=0
+for rel in 'sub/../../evil.txt' '../aa/bb/cevil.txt' '/ub/aa/bb/evil.txt' 'sub/aa/bb/cevil/..' 'sub\\..\\..\\evil.txt'; do
+  esc_n=$((esc_n+1))
+  LC_ALL=C sed "s#sub/aa/bb/evil.txt#$rel#" "$ROOT/esc.pack" > "$ROOT/esc-bad.pack"
+  out="$ROOT/esc-$esc_n"
+  mkdir -p "$out"
+  run unpack "$ROOT/esc-bad.pack" "$out/dst"; rc=$?
+  if [ "$rc" -eq 1 ] && grep -q 'refused path escapes destination' "$ROOT/out.log" && [ -z "$(find "$out" -type f)" ]; then
+    pass "unpack refuses $rel and writes nothing"
+  else
+    fail "unpack accepted $rel rc=$rc"
+  fi
+done
+# Names that only look like traversal still work.
+mkdir -p "$ROOT/dots-src/..a/b..c"
+printf 'dots' > "$ROOT/dots-src/..a/b..c/d...txt"
+run pack "$ROOT/dots-src" "$ROOT/dots.pack"
+run unpack "$ROOT/dots.pack" "$ROOT/dots-dst"; rc=$?
+if [ "$rc" -eq 0 ] && cmp -s "$ROOT/dots-src/..a/b..c/d...txt" "$ROOT/dots-dst/..a/b..c/d...txt"; then
+  pass "unpack keeps names that merely contain dots"
+else
+  fail "unpack refused a harmless dotted name rc=$rc"
+fi
+
+# 19c · without protocol v2, an unencrypted transfer needs an explicit --tcp.
+# The capabilities are forced off so this holds on every engine.
+for side in "send $ROOT/esc-src 127.0.0.1:9" "receive $ROOT/clear-dst 16932"; do
+  # shellcheck disable=SC2086
+  TALLOWX_HOME="$ROOT/no-helper" TALLOWX_QUIC=0 TALLOWX_CDC=0 "$TALLOW" run --interpret "$HERE/tallowx-net.tl" -- $side >"$ROOT/out.log" 2>&1; rc=$?
+  if [ "$rc" -eq 1 ] && grep -q 'refusing an unencrypted transfer' "$ROOT/out.log" && [ ! -e "$ROOT/clear-dst" ]; then
+    pass "${side%% *} refuses cleartext without --tcp"
+  else
+    fail "${side%% *} did not refuse cleartext rc=$rc"
+  fi
+done
+
 # 20 · send/receive over loopback with manifest delta selection.
 # --tcp pins protocol v1: on a QUIC-capable engine the default is now
 # protocol v2 (UDP), which this suite cannot exercise end-to-end --

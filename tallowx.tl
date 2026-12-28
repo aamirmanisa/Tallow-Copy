@@ -1457,6 +1457,37 @@ fn pack_files(plan: Plan, rels: []String, out_path: String) -> Result<i64> {
     Ok(n)
 }
 
+/// True when a path named by a pack or a peer stays inside the destination:
+/// relative, not empty, and with no ".." component anywhere in it. Both
+/// separators count, because Windows resolves a backslash as one.
+fn rel_is_contained(rel: String) -> bool {
+    var ok = rel != "" && !rel.starts_with("/")
+    for by_slash in rel.split("/") {
+        for part in by_slash.split("\\") {
+            if part == ".." {
+                ok = false
+            }
+        }
+    }
+    ok
+}
+
+/// The path of a pack "file" line: everything after the fifth space, since
+/// a path may itself contain spaces.
+fn pack_line_rel(line: String) -> String {
+    let parts = line.split(" ")
+    var rel = ""
+    var i = 5
+    while i < parts.len() {
+        if i > 5 {
+            rel = rel + " "
+        }
+        rel = rel + parts[i]
+        i = i + 1
+    }
+    rel
+}
+
 fn unpack_tree(opts: Options) -> Result<i64> {
     let tmp = opts.dst + ".tallowx-header"
     if fs.exists(tmp) {
@@ -1473,6 +1504,16 @@ fn unpack_tree(opts: Options) -> Result<i64> {
     let header = fs.read_file(tmp)
     fs.delete(tmp)
     let data_start = 32 + header_len
+    // Check every path before writing anything: a pack that names one path
+    // outside the destination is refused whole.
+    for line in header.split("\n") {
+        if line.starts_with("file ") {
+            let named = pack_line_rel(line)
+            if !rel_is_contained(named) {
+                bail "refused path escapes destination: " + named
+            }
+        }
+    }
     mkdir_p(opts.dst)?
     var n: i64 = 0
     var bad: i64 = 0
@@ -1483,37 +1524,24 @@ fn unpack_tree(opts: Options) -> Result<i64> {
             let mtime = parts[2].to_int()
             let root = parts[3]
             let offset = parts[4].to_int()
-            var rel = ""
-            var i = 5
-            while i < parts.len() {
-                if rel != "" {
-                    rel = rel + " "
-                }
-                rel = rel + parts[i]
-                i = i + 1
+            let rel = pack_line_rel(line)
+            let to = opts.dst + "/" + rel
+            mkdir_p(dirname(to))?
+            if fs.exists(to) {
+                fs.delete(to)
             }
-            if rel.starts_with("/") || rel == ".." || rel.starts_with("../") || rel.ends_with("/..") {
-                print("refused path escapes destination: " + rel)
+            if size > 0 {
+                fs.copy_range(opts.src, to, data_start + offset, size)
+            } else {
+                fs.write_file(to, "")?
+            }
+            fs.set_mtime(to, mtime)?
+            let chunks: []ChunkInfo = Transfer.chunk(to, CHUNK_SIZE)
+            if Transfer.tree_hash(chunks) != root {
+                print("mismatch " + rel)
                 bad = bad + 1
             } else {
-                let to = opts.dst + "/" + rel
-                mkdir_p(dirname(to))?
-                if fs.exists(to) {
-                    fs.delete(to)
-                }
-                if size > 0 {
-                    fs.copy_range(opts.src, to, data_start + offset, size)
-                } else {
-                    fs.write_file(to, "")?
-                }
-                fs.set_mtime(to, mtime)?
-                let chunks: []ChunkInfo = Transfer.chunk(to, CHUNK_SIZE)
-                if Transfer.tree_hash(chunks) != root {
-                    print("mismatch " + rel)
-                    bad = bad + 1
-                } else {
-                    n = n + 1
-                }
+                n = n + 1
             }
         }
     }
@@ -1587,7 +1615,7 @@ fn usage() {
     print("  --pin FP     peer device fingerprint for protocol v2 (QUIC); recorded TOFU in ~/.tallowx/peers")
     print("  --yes        receive: accept an unknown sender fingerprint (recorded TOFU)")
     print("  --wan/--relay  protocol v2 connection cap profile (default LAN; also RTT-inferred)")
-    print("  --tcp        force protocol v1 (TCP wire helper, no encryption, trusted LAN only)")
+    print("  --tcp        allow protocol v1 on both sides (TCP, no encryption, trusted LAN only)")
 }
 
 // ── main ────────────────────────────────────────────────────────────────
