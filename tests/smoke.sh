@@ -334,6 +334,40 @@ else
   fail "unpack missed tamper rc=$rc"
 fi
 
+# 19a · empty files have no chunks to hash; they must still pack, alone or
+# beside others, and a pack that claims bytes for them must not verify.
+mkdir -p "$ROOT/zero-src/sub" "$ROOT/zero-only"
+: > "$ROOT/zero-src/empty.txt"
+: > "$ROOT/zero-src/sub/.keep"
+printf 'data' > "$ROOT/zero-src/sub/full.txt"
+: > "$ROOT/zero-only/one"
+for tree in zero-src zero-only; do
+  run pack "$ROOT/$tree" "$ROOT/$tree.pack"; rc=$?
+  run unpack "$ROOT/$tree.pack" "$ROOT/$tree-out"; rc2=$?
+  if [ "$rc" -eq 0 ] && [ "$rc2" -eq 0 ] && diff -r "$ROOT/$tree" "$ROOT/$tree-out" >/dev/null 2>&1; then
+    pass "pack/unpack keeps empty files ($tree)"
+  else
+    fail "pack/unpack of empty files ($tree) rc=$rc/$rc2"
+  fi
+done
+# The recorded hash of the empty file is checked, not assumed.
+LC_ALL=C sed 's/^\(file 0 [0-9]* \)af1349/\1000000/' "$ROOT/zero-only.pack" > "$ROOT/zero-bad.pack"
+run unpack "$ROOT/zero-bad.pack" "$ROOT/zero-bad-out"; rc=$?
+if [ "$rc" -eq 1 ] && grep -q 'mismatch one' "$ROOT/out.log" && [ ! -e "$ROOT/zero-bad-out/one" ]; then
+  pass "unpack rejects a wrong hash on an empty file"
+else
+  fail "unpack accepted a wrong hash on an empty file rc=$rc"
+fi
+run manifest "$ROOT/zero-src" "$ROOT/zero.manifest"; rc=$?
+run check "$ROOT/zero-src" "$ROOT/zero.manifest"; rc2=$?
+printf 'x' > "$ROOT/zero-src/empty.txt"
+run check "$ROOT/zero-src" "$ROOT/zero.manifest"; rc3=$?
+if [ "$rc" -eq 0 ] && [ "$rc2" -eq 0 ] && [ "$rc3" -eq 1 ] && grep -q 'changed empty.txt' "$ROOT/out.log"; then
+  pass "manifest/check cover empty files"
+else
+  fail "manifest/check with empty files rc=$rc/$rc2/$rc3"
+fi
+
 # 19b · a pack that names a path outside the destination is refused whole.
 # Each replacement is as long as the original, so the header length holds.
 mkdir -p "$ROOT/esc-src/sub/aa/bb"
@@ -427,6 +461,9 @@ mkdir -p "$ROOT/netsrc/sub" "$ROOT/netdst/sub"
 head -c 2097155 /dev/urandom > "$ROOT/netsrc/big.bin" || exit 1
 printf 'same' > "$ROOT/netsrc/sub/a.txt"
 cp "$ROOT/netsrc/sub/a.txt" "$ROOT/netdst/sub/a.txt"
+: > "$ROOT/netsrc/sub/empty-new"
+: > "$ROOT/netsrc/sub/empty-same"
+: > "$ROOT/netdst/sub/empty-same"
 TALLOW="$TALLOW" "$HERE/tallowx" receive "$ROOT/netdst" 16931 --tcp >"$ROOT/recv.log" 2>&1 &
 recv_pid=$!
 # The first launcher invocation builds the TCP helper. A fixed delay lets
@@ -449,7 +486,7 @@ if [ "$rc" -ne 0 ]; then
   kill "$recv_pid" 2>/dev/null || true
 fi
 wait "$recv_pid"; rc2=$?
-if [ $rc -eq 0 ] && [ $rc2 -eq 0 ] && cmp -s "$ROOT/netsrc/big.bin" "$ROOT/netdst/big.bin" && grep -q 'sending 1 of 2' "$ROOT/send.log"; then
+if [ $rc -eq 0 ] && [ $rc2 -eq 0 ] && cmp -s "$ROOT/netsrc/big.bin" "$ROOT/netdst/big.bin" && [ -f "$ROOT/netdst/sub/empty-new" ] && grep -q 'sending 2 of 4' "$ROOT/send.log"; then
   pass "send/receive transfers only what the receiver lacks, verified"
 else
   cat "$ROOT/recv.log" "$ROOT/send.log" >&2

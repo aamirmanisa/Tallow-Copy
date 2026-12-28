@@ -253,5 +253,17 @@ else
   fail "native CDC delta rc=$rc reused=${reused:-?}"
 fi
 
+# 11 · empty files survive pack and unpack on the native plane too
+mkdir -p "$ROOT/zero/sub"
+: > "$ROOT/zero/empty.txt"
+printf 'data' > "$ROOT/zero/sub/full.txt"
+run pack "$ROOT/zero" "$ROOT/zero.pack"; rc=$?
+run unpack "$ROOT/zero.pack" "$ROOT/zero-out"; rc2=$?
+if [ "$rc" -eq 0 ] && [ "$rc2" -eq 0 ] && diff -r "$ROOT/zero" "$ROOT/zero-out" >/dev/null 2>&1; then
+  pass "native pack/unpack keeps empty files"
+else
+  fail "native pack/unpack of empty files rc=$rc/$rc2"
+fi
+
 printf '\nnative: %d check(s) failed\n' "$fails"
 [ "$fails" -eq 0 ]
