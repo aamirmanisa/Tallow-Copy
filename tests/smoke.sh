@@ -439,7 +439,97 @@ else
   fail "unpack replaced a directory rc=$rc"
 fi
 
-# 19d · without protocol v2, an unencrypted transfer needs an explicit --tcp.
+# 19d · copy builds beside the destination and replaces it only once verified.
+# A file-size limit stops the engine mid-write, as a full disk or a crash would.
+mkdir -p "$ROOT/st-src" "$ROOT/st-dst"
+for size in 300000 9437184; do
+  head -c "$size" /dev/urandom > "$ROOT/st-src/f.bin"
+  printf 'precious' > "$ROOT/st-dst/f.bin"
+  ( ulimit -f 64; run copy "$ROOT/st-src" "$ROOT/st-dst" ) >/dev/null 2>&1; rc=$?
+  if [ "$rc" -eq 0 ] && cmp -s "$ROOT/st-src/f.bin" "$ROOT/st-dst/f.bin"; then
+    echo "skip  interrupted copy of $size bytes: this platform does not enforce ulimit -f"
+  elif [ "$rc" -ne 0 ] && [ "$(cat "$ROOT/st-dst/f.bin")" = precious ]; then
+    pass "interrupted copy of $size bytes leaves the existing file untouched"
+  else
+    fail "interrupted copy of $size bytes damaged the existing file rc=$rc"
+  fi
+  run copy "$ROOT/st-src" "$ROOT/st-dst"; rc=$?
+  if [ "$rc" -eq 0 ] && diff -r "$ROOT/st-src" "$ROOT/st-dst" >/dev/null 2>&1; then
+    pass "the next copy of $size bytes finishes and leaves no temp"
+  else
+    fail "copy after an interruption rc=$rc"; ls -la "$ROOT/st-dst"
+  fi
+done
+if [ "$RESUME_OK" = 1 ]; then
+  # --resume picks up the temp file an interrupted copy left behind.
+  printf 'precious' > "$ROOT/st-dst/f.bin"
+  head -c 5242880 "$ROOT/st-src/f.bin" > "$ROOT/st-dst/f.bin.tallowx-part"
+  run copy --resume "$ROOT/st-src" "$ROOT/st-dst"; rc=$?
+  if [ "$rc" -eq 0 ] && grep -q 'resumed: 1' "$ROOT/out.log" && diff -r "$ROOT/st-src" "$ROOT/st-dst" >/dev/null 2>&1; then
+    pass "--resume continues from the interrupted temp file"
+  else
+    fail "--resume ignored the interrupted temp file rc=$rc"
+  fi
+fi
+# A file at the temp name that is not a piece of the source is someone's data.
+printf 'old' > "$ROOT/st-dst/f.bin"
+printf 'mine' > "$ROOT/st-dst/f.bin.tallowx-part"
+run copy "$ROOT/st-src" "$ROOT/st-dst"; rc=$?
+if [ "$rc" -eq 0 ] && cmp -s "$ROOT/st-src/f.bin" "$ROOT/st-dst/f.bin" && [ "$(cat "$ROOT/st-dst/f.bin.tallowx-part")" = mine ]; then
+  pass "copy keeps an unrelated file that uses the temp name"
+else
+  fail "copy destroyed an unrelated file at the temp name rc=$rc"
+fi
+# A directory in the way is refused, not deleted.
+rm "$ROOT/st-dst/f.bin"
+mkdir "$ROOT/st-dst/f.bin"
+printf 'inside' > "$ROOT/st-dst/f.bin/inner"
+run copy "$ROOT/st-src" "$ROOT/st-dst"; rc=$?
+if [ "$rc" -eq 1 ] && [ "$(cat "$ROOT/st-dst/f.bin/inner")" = inside ]; then
+  pass "copy does not replace a directory with a file"
+else
+  fail "copy replaced a directory with a file rc=$rc"
+fi
+# The temp name must not collide with source names or exceed the name limit.
+mkdir -p "$ROOT/nm-src"
+# Windows limits the whole path, so only the collision applies there.
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) long=short ;;
+  *) long=$(printf 'n%.0s' $(seq 1 250)) ;;
+esac
+printf 'long' > "$ROOT/nm-src/$long"
+printf 'abcdef' > "$ROOT/nm-src/x"
+printf 'abc' > "$ROOT/nm-src/x.tallowx-part"
+run copy "$ROOT/nm-src" "$ROOT/nm-dst"; rc=$?
+run pack "$ROOT/nm-src" "$ROOT/nm.pack"
+run unpack "$ROOT/nm.pack" "$ROOT/nm-out"; rc2=$?
+if [ "$rc" -eq 0 ] && [ "$rc2" -eq 0 ] && diff -r "$ROOT/nm-src" "$ROOT/nm-dst" >/dev/null 2>&1 && diff -r "$ROOT/nm-src" "$ROOT/nm-out" >/dev/null 2>&1; then
+  pass "copy and unpack handle long names and names that end like a temp file"
+else
+  fail "copy/unpack of awkward names rc=$rc/$rc2"
+fi
+# A mismatch drops the temp file and keeps the destination.
+{ awk '/^fn main\(\) \{/{exit} {print}' "$TL"; cat <<'PROBETL'
+fn main() {
+    let dir = env.args()[0]
+    fs.write_file(dir + "/pub-src", "good")?
+    fs.write_file(dir + "/pub-part", "evil")?
+    fs.write_file(dir + "/pub-dst", "precious")?
+    match publish(dir + "/pub-src", dir + "/pub-part", dir + "/pub-dst", true, "copy") {
+        Ok(done) -> { print("published") }
+        Err(e) -> { print("refused " + e) }
+    }
+}
+PROBETL
+} > "$ROOT/publish.tl"
+"$TALLOW" run --interpret "$ROOT/publish.tl" -- "$ROOT" >"$ROOT/out.log" 2>&1
+if grep -q 'refused blake3 mismatch' "$ROOT/out.log" && [ "$(cat "$ROOT/pub-dst")" = precious ] && [ ! -e "$ROOT/pub-part" ]; then
+  pass "a copy that fails verification never reaches the destination"
+else
+  fail "a copy that failed verification changed the destination"; tail -3 "$ROOT/out.log"
+fi
+
+# 19e · without protocol v2, an unencrypted transfer needs an explicit --tcp.
 # The capabilities are forced off so this holds on every engine.
 for side in "send $ROOT/esc-src 127.0.0.1:9" "receive $ROOT/clear-dst 16932"; do
   # shellcheck disable=SC2086
@@ -528,6 +618,16 @@ if [ "$LINK_OK" = 1 ]; then
     pass "hardlink preserved: same inode at destination, linked counted"
   else
     fail "hardlink not preserved rc=$rc inodes=$i1/$i2"
+  fi
+  # Both names exist now; new content must replace them and stay linked.
+  head -c 310000 /dev/urandom > "$ROOT/hsrc/orig.bin"
+  chmod 640 "$ROOT/hsrc/orig.bin"
+  run copy "$ROOT/hsrc" "$ROOT/hdst"; rc=$?
+  i1=$(stat -c %i "$ROOT/hdst/orig.bin"); i2=$(stat -c %i "$ROOT/hdst/sub/alias.bin")
+  if [ $rc -eq 0 ] && [ "$i1" = "$i2" ] && [ "$(stat -c %a "$ROOT/hdst/orig.bin")" = "$(stat -c %a "$ROOT/hsrc/orig.bin")" ] && diff -r "$ROOT/hsrc" "$ROOT/hdst" >/dev/null 2>&1; then
+    pass "hardlinked files are replaced, stay linked, keep mode, leave no temp"
+  else
+    fail "hardlink replacement rc=$rc inodes=$i1/$i2"
   fi
 else
   echo "skip  hardlink: engine has no fs.link/FileInfo.inode"
