@@ -201,6 +201,8 @@ tallowx discover                            # List tallowx peers on the local ne
 
 **Overwriting:** replacing a file needs free space for the new copy while the old one is still there. If the destination name is a symlink, the link is replaced and its target is left alone.
 
+**Moving:** `move` deletes each source file only after its copy is verified, then removes the folders that are left empty. If something could not be moved, such as a dangling link, its folder stays and the run exits `1`. A folder cannot be copied or moved onto itself, or into or out of itself, even under another name.
+
 **Exit codes:** `0` ok &nbsp;·&nbsp; `1` failure or verification mismatch &nbsp;·&nbsp; `2` usage / unknown flag.
 
 ### Key Flags
