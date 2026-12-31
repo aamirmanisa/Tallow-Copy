@@ -143,24 +143,33 @@ impl Fingerprint {
             self.color_depth
         ));
 
-        // Canvas fingerprint noise
+        // Canvas fingerprint noise — deterministic, content-keyed (same
+        // algorithm as the mature engine in browser/stealth.rs): noise is a
+        // pure function of (image-content hash ^ per-profile seed) so two
+        // toDataURL() reads of an unchanged canvas return IDENTICAL bytes.
         js.push_str(&format!(r#"
-            const origToDataURL=HTMLCanvasElement.prototype.toDataURL;
-            HTMLCanvasElement.prototype.toDataURL=function(...args){{
-                if(this.width>0&&this.height>0){{
-                    const ctx=this.getContext('2d');
-                    if(ctx){{
-                        const img=ctx.getImageData(0,0,this.width,this.height);
-                        const noise={};
-                        for(let i=0;i<img.data.length;i+=4){{
-                            img.data[i]^=(noise>>(i%8))&1;
+            (()=>{{
+                const TALLOW_SEED={seed};
+                function __tallowHash(buf){{let h=0x811c9dc5;for(let i=0;i<buf.length;i++){{h^=buf[i];h=Math.imul(h,0x01000193);}}return h>>>0;}}
+                function __tallowRng(a){{return function(){{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;}};}}
+                const origToDataURL=HTMLCanvasElement.prototype.toDataURL;
+                HTMLCanvasElement.prototype.toDataURL=function(type,quality){{
+                    try{{
+                        const ctx=this.getContext('2d');
+                        if(ctx&&this.width>0&&this.height>0){{
+                            const img=ctx.getImageData(0,0,Math.min(this.width,16),Math.min(this.height,16));
+                            const key=(__tallowHash(img.data)^Number(TALLOW_SEED))>>>0;
+                            const rng=__tallowRng(key);
+                            for(let i=0;i<img.data.length;i+=4){{
+                                img.data[i]=(img.data[i]+(rng()>0.5?1:-1))&0xFF;
+                            }}
+                            ctx.putImageData(img,0,0);
                         }}
-                        ctx.putImageData(img,0,0);
-                    }}
-                }}
-                return origToDataURL.apply(this,args);
-            }};
-        "#, self.canvas_noise));
+                    }}catch(e){{}}
+                    return origToDataURL.call(this,type,quality);
+                }};
+            }})();
+        "#, seed = self.canvas_noise));
 
         // WebGL fingerprint noise
         js.push_str(&format!(r#"
@@ -170,25 +179,36 @@ impl Fingerprint {
                 if(p===37446)return'{}';
                 return origGetParam.call(this,p);
             }};
+            const __tallowDebugExt=Object.freeze({{UNMASKED_VENDOR_WEBGL:37445,UNMASKED_RENDERER_WEBGL:37446}});
             const origGetExt=WebGLRenderingContext.prototype.getExtension;
             WebGLRenderingContext.prototype.getExtension=function(name){{
-                if(name==='WEBGL_debug_renderer_info')return null;
+                if(name==='WEBGL_debug_renderer_info')return __tallowDebugExt;
                 return origGetExt.call(this,name);
             }};
         "#, self.webgl_vendor, self.webgl_renderer));
 
-        // Audio fingerprint noise
+        // Audio fingerprint noise — deterministic (no Math.random): sample i
+        // is perturbed by a pure function of (seed, channel, i), so repeated
+        // reads of the same buffer are identical.
         js.push_str(&format!(r#"
-            const origGetChannelData=AudioBuffer.prototype.getChannelData;
-            AudioBuffer.prototype.getChannelData=function(channel){{
-                const data=origGetChannelData.call(this,channel);
-                const f={:.6};
-                for(let i=0;i<Math.min(data.length,100);i++){{
-                    data[i]+=f*(Math.random()-0.5)*1e-6;
-                }}
-                return data;
-            }};
-        "#, self.audio_noise));
+            (()=>{{
+                const __tallowAudioSeed={seed};
+                function __tallowH(a){{let h=((__tallowAudioSeed>>>0)^0x811c9dc5);h=Math.imul(h^a,0x01000193);return h>>>0;}}
+                function __tallowR(a){{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;}}
+                const origGetChannelData=AudioBuffer.prototype.getChannelData;
+                AudioBuffer.prototype.getChannelData=function(channel){{
+                    const data=origGetChannelData.call(this,channel);
+                    if(!data.__tallowNoised){{
+                        const f={audio_noise:.6};
+                        for(let i=0;i<data.length;i++){{
+                            data[i]+=f*(__tallowR(__tallowH(channel*131072+i))-0.5)*1e-6;
+                        }}
+                        Object.defineProperty(data,'__tallowNoised',{{value:true}});
+                    }}
+                    return data;
+                }};
+            }})();
+        "#, seed = self.canvas_noise, audio_noise = self.audio_noise));
 
         // Font enumeration blocking
         js.push_str(r#"
@@ -205,10 +225,20 @@ impl Fingerprint {
 // ── Randomization helpers ──
 
 fn fast_random() -> u32 {
+    use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::SystemTime;
-    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
+    // SplitMix32 over (clock nanos ^ process-walk counter): back-to-back calls
+    // within the same nanosecond still diverge, and subsec_nanos alone is too
+    // predictable to seed a fingerprint profile with.
+    let nanos = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
         .map(|d| d.subsec_nanos())
-        .unwrap_or(42)
+        .unwrap_or(42);
+    let mut z = nanos ^ COUNTER.fetch_add(0x9E37_79B9, Ordering::Relaxed);
+    z = (z ^ (z >> 16)).wrapping_mul(0x85EB_CA6B);
+    z = (z ^ (z >> 13)).wrapping_mul(0xC2B2_AE35);
+    z ^ (z >> 16)
 }
 
 fn random_platform() -> (String, String, String, String) {

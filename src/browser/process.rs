@@ -182,6 +182,30 @@ fn normalize_proxy_scheme(url: &str) -> String {
     }
 }
 
+/// Engine-level egress hardening for the Chromium backend.
+///
+/// Applied whenever a proxy is configured **or** stealth mode is on: forcing
+/// `--force-webrtc-ip-handling-policy=disable_non_proxied_udp` keeps ICE off
+/// host-network UDP candidates so WebRTC cannot enumerate the real interface
+/// IP behind a proxy. This complements the JS `RTCPeerConnection` proxy in
+/// `stealth_v2` (which is JS-detectable and cannot reach workers) with an
+/// engine-level policy. Firefox-family backends get the equivalents as
+/// `user.js` prefs instead.
+fn egress_hardening_args(config: &BrowserConfig) -> Vec<&'static str> {
+    if config.backend != BrowserBackend::Chromium {
+        return Vec::new();
+    }
+    if !(config.proxy.is_some() || config.proxy_pac.is_some() || config.stealth) {
+        return Vec::new();
+    }
+    vec![
+        "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+        "--disable-quic",
+        "--dns-prefetch-disable",
+        "--no-pings",
+    ]
+}
+
 /// Proxy arguments for the Chromium backend.
 ///
 /// Chromium **ignores** `--proxy-pac-url`: a live test against
@@ -239,6 +263,31 @@ mod pac_arg_tests {
             let args = proxy_args(&config(backend, "socks5h://127.0.0.1:9150"));
             assert!(args.is_empty());
         }
+    }
+
+    #[test]
+    fn stealth_enables_engine_level_webrtc_hardening_without_proxy() {
+        // WebRTC leak hardening is engine-level and must also apply in stealth
+        // mode with no proxy configured (the JS RTCPeerConnection proxy alone
+        // is detectable and does not reach workers).
+        let mut cfg = BrowserConfig::default();
+        cfg.backend = BrowserBackend::Chromium;
+        cfg.stealth = true;
+        cfg.proxy = None;
+        cfg.proxy_pac = None;
+        let args = egress_hardening_args(&cfg);
+        assert!(args.iter().any(|a| *a == "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"));
+
+        cfg.stealth = false;
+        assert!(egress_hardening_args(&cfg).is_empty(), "no proxy + no stealth => nothing");
+    }
+
+    #[test]
+    fn proxy_still_enables_egress_hardening() {
+        let cfg = config(BrowserBackend::Chromium, "socks5h://127.0.0.1:9150");
+        assert!(!egress_hardening_args(&cfg).is_empty());
+        let ff = config(BrowserBackend::Firefox, "socks5h://127.0.0.1:9150");
+        assert!(egress_hardening_args(&ff).is_empty());
     }
 }
 
@@ -454,18 +503,9 @@ impl BrowserProcess {
         // gets the proxy directly and Firefox gets nothing on the command line.
         cmd.args(proxy_args(config));
 
-        // Egress-leak hardening whenever a proxy is configured (Chromium only;
-        // Firefox applies the equivalents as prefs in user.js).
-        if config.backend == BrowserBackend::Chromium
-            && (config.proxy.is_some() || config.proxy_pac.is_some())
-        {
-            cmd.args([
-                "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
-                "--disable-quic",
-                "--dns-prefetch-disable",
-                "--no-pings",
-            ]);
-        }
+        // Egress-leak hardening whenever a proxy is configured OR stealth is on
+        // (Chromium only; Firefox applies the equivalents as prefs in user.js).
+        cmd.args(egress_hardening_args(config));
 
         // User data directory — always use a temp dir to avoid conflicts with
         // user's Chrome. Pipe mode has no debug port to key the profile on, so

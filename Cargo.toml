@@ -194,7 +194,7 @@ target-lexicon = { version = "0.12", optional = true }
 # ureq/rustls path (whose rustls ClientHello is flagged by Akamai/Cloudflare).
 # To force the pure-rustls fallback, build with --no-default-features.
 # NOTE: enabling this requires `cmake` (BoringSSL via boring-sys2).
-default = ["stealth-http"]
+default = ["stealth-http", "http2-fingerprint"]
 packet-capture = ["dep:pcap"]
 # Real WireGuard (noise) tunnel — implemented via `snow` (see src/stdlib/net.rs)
 # instead of `boringtun` (which conflicts with curve25519-dalek 4.1 via
@@ -215,8 +215,9 @@ io-uring-backend = ["dep:io-uring"]
 stealth-http = ["dep:wreq", "dep:wreq-util"]
 # Enables the real `h2` HTTP/2 client in `src/browser/http2_fingerprint.rs`
 # that emits browser-accurate SETTINGS frames, pseudo-header ordering, and
-# the connection WINDOW_UPDATE delta. OFF by default so the ureq HTTP/1.1
-# path used by the interpreter/runtime stays byte-for-byte unchanged.
+# the connection WINDOW_UPDATE delta. ON by default (it was feature-gated and
+# off, which left raw HTTP requests with the default h2 fingerprint);
+# `--no-default-features` still builds the minimal ureq HTTP/1.1 runtime.
 http2-fingerprint = ["dep:h2"]
 # Real columnar (Arrow/Parquet) storage backend in `src/browser/storage.rs`.
 # When OFF (default), `ParquetBackend` remains the zero-dep JSON-lines stand-in.
